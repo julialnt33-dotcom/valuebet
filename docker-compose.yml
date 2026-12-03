@@ -1,0 +1,13 @@
+services:
+  web:
+    build: .
+    env_file: .env
+    ports: ["8000:8000"]
+    volumes: ["./data:/app/data"]
+    restart: unless-stopped
+  scheduler:
+    build: .
+    env_file: .env
+    command: python -m valuebet.scheduler
+    volumes: ["./data:/app/data"]
+    restart: unless-stopped

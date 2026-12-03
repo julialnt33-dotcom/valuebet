@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ValueBet · Comparateur de cotes et paris à jouer</title>
+<style>
+:root{
+  --bg:#070b14; --panel:#0d1424; --panel2:#111b30; --line:#1c2842; --text:#e6ebf5; --muted:#8a97b3;
+  --green:#22c55e; --green-bg:rgba(34,197,94,.12); --red:#ef4444; --red-bg:rgba(239,68,68,.12);
+  --amber:#f5b942; --amber-bg:rgba(245,185,66,.12); --blue:#5b8cff;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--blue);text-decoration:none}
+.app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+nav{background:var(--panel);border-right:1px solid var(--line);padding:18px 10px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 10px 18px;font-weight:700;letter-spacing:.2px}
+.brand .logo{width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#22c55e,#0e7a3a);display:grid;place-items:center;font-family:var(--mono);font-size:13px;color:#04120a}
+.brand small{display:block;color:var(--muted);font-weight:400;font-size:11px}
+nav button{display:flex;width:100%;align-items:center;gap:10px;background:none;border:0;color:var(--muted);padding:9px 10px;border-radius:8px;cursor:pointer;font:inherit;text-align:left}
+nav button:hover{background:var(--panel2);color:var(--text)}
+nav button.active{background:var(--panel2);color:var(--text);box-shadow:inset 2px 0 0 var(--green)}
+nav .num{font-family:var(--mono);font-size:11px;width:18px;color:#56627d}
+main{padding:22px 28px 60px;min-width:0}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+h1{font-size:20px;margin:0;font-weight:650}
+.sub{color:var(--muted);font-size:13px;margin-top:2px}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);padding:5px 10px;border-radius:999px;font-size:12px;color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.demo{background:var(--red-bg);border:1px solid rgba(239,68,68,.45);color:#fecaca;padding:10px 14px;border-radius:10px;margin-bottom:16px;font-size:13px}
+.grid{display:grid;gap:12px}
+.kpis{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .label{color:var(--muted);font-size:12px}
+.kpi .val{font-family:var(--mono);font-size:22px;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi .hint{color:var(--muted);font-size:11px;margin-top:2px}
+.pos{color:var(--green)} .neg{color:var(--red)} .mut{color:var(--muted)}
+.two{grid-template-columns:2fr 1fr} @media(max-width:1100px){.two{grid-template-columns:1fr}}
+.section-title{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin:22px 0 10px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+th{position:sticky;top:0;background:var(--panel2);color:var(--muted);font-weight:500;text-align:left;padding:9px 10px;white-space:nowrap;font-size:12px}
+td{padding:8px 9px;border-top:1px solid var(--line);white-space:nowrap}
+td.num,th.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+tr.row{cursor:pointer} tr.row:hover td{background:#0f1830}
+tr.detail td{background:#0a1120;white-space:normal}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+.b-high{background:var(--green-bg);color:var(--green)} .b-mid{background:var(--amber-bg);color:var(--amber)} .b-low{background:var(--red-bg);color:var(--red)}
+.args{margin:4px 0 4px 0;padding-left:18px;color:#c6cee0} .args li{margin:3px 0}
+.match{font-weight:550} .small{font-size:12px;color:var(--muted)}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+.empty strong{display:block;color:var(--text);font-size:16px;margin-bottom:6px}
+form.cfg{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)}
+input,select{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit}
+.btn{background:var(--green);color:#04120a;border:0;border-radius:8px;padding:9px 14px;font-weight:650;cursor:pointer;font:inherit;font-weight:650}
+.btn.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:wait}
+.row-flex{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+svg text{fill:var(--muted);font-size:11px;font-family:var(--mono)}
+.bar{height:8px;border-radius:4px;background:var(--panel2);overflow:hidden} .bar>i{display:block;height:100%;background:var(--green)}
+.note{color:var(--muted);font-size:12px;margin-top:8px}
+.help{background:#0b1730;border:1px solid #23355c;border-radius:12px;padding:0;margin:0 0 14px}
+.help summary{cursor:pointer;padding:11px 16px;color:#b9c7e6;font-weight:600;list-style:none}
+.help summary::before{content:"?";display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--blue);color:#fff;font-size:11px;margin-right:9px}
+.help .in{padding:0 18px 14px 43px;color:#c6cee0;font-size:13.5px} .help .in p{margin:6px 0} .help .in ul{margin:6px 0;padding-left:18px}
+.book{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:650;background:#1b2440;color:#dfe6f7}
+.book.Betclic{background:#3a0d12;color:#ff9aa5} .book.Winamax{background:#331018;color:#ff7c8f} .book.Unibet{background:#0f2d1c;color:#7ee2a5}
+.hero{background:linear-gradient(135deg,#0f2a1a,#0d1424);border:1px solid rgba(34,197,94,.35);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+.hero b.big{font-size:17px}
+.gl dt{font-weight:650;margin-top:12px} .gl dd{margin:3px 0 0 0;color:#c6cee0}
+.warn{background:var(--amber-bg);border:1px solid rgba(245,185,66,.4);color:#fde7b0;padding:10px 14px;border-radius:10px;font-size:13px;margin:10px 0}
+@media(max-width:820px){
+  .app{grid-template-columns:1fr}
+  nav{position:static;height:auto;display:flex;overflow-x:auto;padding:8px;gap:4px;border-right:0;border-bottom:1px solid var(--line)}
+  nav .brand{display:none} nav button{white-space:nowrap;width:auto}
+  main{padding:16px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav id="nav">
+    <div class="brand"><div class="logo">VB</div><div>ValueBet<small>Betclic · Winamax · Unibet</small></div></div>
+  </nav>
+  <main>
+    <div id="demo"></div>
+    <div class="topbar">
+      <div><h1 id="title">À jouer maintenant</h1><div class="sub" id="subtitle"></div></div>
+      <div class="row-flex" id="status"></div>
+    </div>
+    <div id="help"></div><div id="view"></div>
+  </main>
+</div>
+<script>
+const VIEWS = [
+  ["now","À jouer maintenant"],["value","Meilleures cotes du jour"],["errors","Erreurs des bookmakers"],
+  ["calendar","Matchs à venir"],["match","Analyse d'un match"],["history","Historique et résultats"],
+  ["perf","Fiabilité de l'IA"],["backtest","Test sur le passé"],["bankroll","Ma bankroll et mes limites"],
+  ["settings","Système et clés"],["glossary","Lexique"]];
+const SUBS = {
+  now:"Les paris à placer en ce moment, où et combien",
+  value:"Les cotes qui paient le plus par rapport à leur vraie chance de passer",
+  errors:"Les cotes Betclic, Winamax et Unibet plus hautes qu'elles ne devraient l'être",
+  calendar:"Tous les matchs suivis par le site", match:"Tout ce que le site sait d'un match",
+  history:"Tout ce que le site a conseillé, et ce que ça a donné",
+  perf:"Est-ce que les probabilités du site sont justes ?", backtest:"Rejouer la méthode sur les saisons passées",
+  bankroll:"Ton capital de jeu et les garde-fous", settings:"État du site, quotas et clés API", glossary:"Les mots du site expliqués simplement"};
+const HELP = {
+  now:`<p>Le site <b>tourne en continu</b> : il relève les cotes de <b>Betclic, Winamax et Unibet</b> en permanence, surtout dans l'heure qui précède chaque match (compositions, blessures : c'est là que les bookmakers ont du retard sur Pinnacle), les compare à la cote « juste » et t'envoie une <b>notification</b> dès qu'un pari vaut le coup.</p>
+    <ul><li><b>Où jouer</b> : le bookmaker qui paie le mieux ce pari.</li><li><b>Mise</b> : en % de ta bankroll (ton capital de jeu), calculée pour gagner sur la durée sans risque de ruine.</li>
+    <li><b>Ne pas jouer sous</b> : si la cote a baissé en dessous, le pari n'a plus d'intérêt.</li></ul><p>Liste vide = rien d'intéressant pour l'instant. C'est normal et voulu : le site ne force jamais un pari.</p>`,
+  value:`<p>Pour chaque pari, le site estime sa <b>vraie chance de passer</b> (à partir de Pinnacle, le bookmaker le plus précis au monde, et de son propre modèle statistique). Il prend la <b>meilleure cote</b> parmi Betclic, Winamax et Unibet et calcule l'<b>avantage</b> : combien tu gagnes en moyenne pour 100 € misés.</p>
+    <p>Le classement favorise les paris <b>sûrs et rentables</b> plutôt que les grosses cotes incertaines. En rouge : avantage négatif, à ne pas jouer.</p>`,
+  errors:`<p>Une « erreur » = un bookmaker propose une cote <b>plus haute que la cote juste</b>. Exemple : un pari a 50 % de chances, sa cote juste est 2,00 ; si Winamax propose 2,20, c'est une erreur de +10 % en ta faveur.</p>
+    <p>Ici, <b>chaque bookmaker a sa ligne</b> : tu vois qui se trompe, et de combien. Les erreurs sont rares et souvent petites (les bookmakers suivent Pinnacle de près). En rouge : la cote est en dessous de sa valeur, ce n'est pas une erreur exploitable.</p>`,
+  calendar:`<p>Les matchs des compétitions suivies. « Meilleur avantage » = le pari le plus intéressant trouvé sur ce match. Clique pour l'analyse complète.</p>`,
+  match:`<p>Forces des équipes calculées par le modèle (attaque/défense), scores les plus probables, statistiques, absents, et la comparaison des cotes de chaque bookmaker avec la probabilité estimée.</p>`,
+  history:`<p><b>Paris conseillés</b> : tout ce que le site a recommandé, avec une mise fictive (simulation) — pour juger la méthode sans risquer d'argent. <b>Mes vrais paris</b> : ceux que tu as déclarés avec « J'ai joué ce pari ». <b>Journal complet</b> : toutes les cotes analysées et la raison de chaque décision.</p>
+    <p><b>CLV</b> : compare ta cote à la cote finale juste avant le match. Positive = tu as eu un meilleur prix que le marché final ; c'est le meilleur signe qu'une méthode gagne sur la durée, même quand les résultats sont malchanceux.</p>`,
+  perf:`<p>Cette page vérifie si les probabilités du site sont <b>justes</b>, sur les matchs déjà joués.</p><ul>
+    <li><b>Brier et log loss</b> : notes d'erreur des probabilités, <b>plus c'est bas, mieux c'est</b>. On compare le modèle, Pinnacle et le mélange des deux ; le site ajuste seul le poids de chacun.</li>
+    <li><b>Calibration</b> : quand le site dit 60 %, est-ce que ça passe vraiment 6 fois sur 10 ? Les points doivent être proches de la diagonale.</li>
+    <li><b>Rendement</b> par marché, compétition et tranche de cote : où la méthode gagne ou perd.</li></ul>`,
+  backtest:`<p>Le test sur le passé <b>rejoue la méthode sur les saisons précédentes</b>, match par match, comme si on était à la date du match : le modèle ne voit jamais le résultat à l'avance. Ça répond à la question : <b>« si j'avais suivi ces règles l'an dernier, qu'est-ce que ça aurait donné ? »</b></p>
+    <ul><li>Choisis la période et clique sur « Lancer le test ». Les réglages avancés sont facultatifs.</li>
+    <li><b>Bénéfice / rendement</b> : gain total et gain pour 100 € misés. <b>Pire baisse</b> : la plus grosse chute de la bankroll pendant le test (le stress à supporter).</li>
+    <li>Limite : les cotes historiques disponibles gratuitement sont celles des grands bookmakers, pas toujours Betclic/Winamax/Unibet. Un bon résultat passé ne garantit rien.</li></ul>`,
+  bankroll:`<p>La <b>bankroll</b> est l'argent que tu réserves aux paris. Toutes les mises sont un pourcentage de ce montant : mets-le à jour pour que les mises en euros soient justes.</p><p>Les garde-fous limitent la mise par pari et le total misé par jour. Les réglages par défaut sont prudents.</p>`,
+  settings:`<p>Ici tu vois si tout fonctionne : dernière actualisation, crédits restants des sources de cotes, notifications. Tu n'as normalement <b>rien à faire</b> : le site tourne seul. Les boutons servent à forcer une étape.</p>`,
+  glossary:""};
+const GLOSSARY = `<div class="card" style="max-width:860px"><dl class="gl">
+<dt>Cote</dt><dd>Ce que le bookmaker te rend pour 1 € misé si tu gagnes. Cote 2,50 : 10 € misés rapportent 25 € (dont 15 € de gain).</dd>
+<dt>Probabilité / chance de gagner</dt><dd>La vraie chance estimée que le pari passe. Elle vient surtout de <b>Pinnacle</b> (le bookmaker le plus précis, qui accepte les gros parieurs) et du <b>modèle statistique</b> du site (forces d'attaque et de défense des équipes).</dd>
+<dt>Cote juste</dt><dd>La cote qui correspondrait exactement à cette chance : 1 ÷ probabilité. 50 % → 2,00 ; 40 % → 2,50. Un bookmaker honnête et sans marge proposerait cette cote.</dd>
+<dt>Marge du bookmaker</dt><dd>Les bookmakers baissent toutes leurs cotes de quelques % pour gagner à coup sûr. Le site retire cette marge pour comparer à armes égales.</dd>
+<dt>Avantage (value)</dt><dd>Combien tu gagnes en moyenne sur la durée : chance × cote − 1. +5 % = 5 € de gain moyen pour 100 € misés, si on répète ce type de pari. Négatif = tu perds en moyenne.</dd>
+<dt>Erreur de bookmaker</dt><dd>Une cote <b>au-dessus</b> de la cote juste, donc un avantage positif. C'est ce que le site chasse.</dd>
+<dt>Avantage prudent</dt><dd>Même calcul en retirant l'incertitude sur la probabilité. S'il est négatif, l'avantage n'est pas assez sûr : pas de pari.</dd>
+<dt>Fiabilité (confiance)</dt><dd>Élevée / moyenne / faible selon l'accord entre Pinnacle et le modèle, la quantité d'historique, la fraîcheur de la cote. Jamais de mise en fiabilité faible.</dd>
+<dt>Bankroll</dt><dd>L'argent réservé aux paris. Les mises sont un % de ce montant : quand elle monte, les mises montent ; quand elle baisse, elles baissent.</dd>
+<dt>Mise conseillée (Kelly fractionné)</dt><dd>Formule qui dose la mise selon l'avantage et la chance de gagner, divisée par 4 par prudence, plafonnée à 2 % par pari et 10 % par jour. Jamais de « rattrapage » des pertes.</dd>
+<dt>Ne pas jouer sous</dt><dd>La cote minimale à laquelle le pari garde un avantage d'au moins 3 %. Si le bookmaker a baissé sa cote en dessous, abstiens-toi.</dd>
+<dt>CLV (Closing Line Value)</dt><dd>Compare ta cote à la cote finale juste avant le coup d'envoi. Prendre régulièrement un meilleur prix que la clôture est le signe le plus fiable qu'une méthode gagne à long terme.</dd>
+<dt>Rendement (yield) et ROI</dt><dd>Rendement = bénéfice ÷ total misé. ROI = bénéfice ÷ bankroll de départ.</dd>
+<dt>Pire baisse (drawdown)</dt><dd>La plus forte chute de la bankroll depuis un sommet. Mesure le stress à encaisser.</dd>
+<dt>Test sur le passé (backtest)</dt><dd>Rejouer les règles sur les saisons passées comme si on y était, sans connaître les résultats, pour voir ce qu'elles auraient donné.</dd>
+<dt>1N2, Plus/Moins, Double chance, Draw No Bet</dt><dd>1N2 : victoire domicile, nul ou extérieur. Plus/Moins 2,5 : au moins 3 buts ou au plus 2. Double chance : deux issues sur trois. Draw No Bet : remboursé en cas de nul.</dd>
+</dl><div class="note">Rappel : le site réduit le hasard mais ne le supprime pas. Ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.</div></div>`;
+let state = {view:"now", match:null, status:null};
+function helpOpen(v){ try{ return localStorage.getItem("help:"+v)!=="0" }catch(e){ return true } }
+window.helpSave = (v,o)=>{ try{ localStorage.setItem("help:"+v, o?"1":"0") }catch(e){} };
+
+const $ = s => document.querySelector(s);
+const api = async (p, opt) => { const r = await fetch(p, opt); if(!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); };
+const pct = (x,d=1) => x==null||isNaN(x) ? "–" : (x*100).toFixed(d).replace(".",",")+" %";
+const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+pct(x,d);
+const num = (x,d=2) => x==null ? "–" : Number(x).toFixed(d).replace(".",",");
+const eur = x => x==null ? "–" : Number(x).toLocaleString("fr-FR",{style:"currency",currency:"EUR"});
+const cls = x => x>0 ? "pos" : x<0 ? "neg" : "mut";
+const dt = s => s ? new Date(s+(s.endsWith("Z")?"":"Z")).toLocaleString("fr-FR",{weekday:"short",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "–";
+const badge = c => `<span class="badge ${c==="élevée"?"b-high":c==="moyenne"?"b-mid":"b-low"}">${c||"–"}</span>`;
+const riskBadge = r => `<span class="badge ${r==="faible"?"b-high":r==="modéré"?"b-mid":"b-low"}">${r||"–"}</span>`;
+const esc = s => String(s??"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function nav(){
+  const n = $("#nav");
+  VIEWS.forEach(([k,label],i)=>{
+    const b=document.createElement("button"); b.dataset.view=k;
+    b.innerHTML=`<span class="num">${String(i+1).padStart(2,"0")}</span>${label}`;
+    b.onclick=()=>go(k); n.appendChild(b);
+  });
+}
+function go(view, extra){
+  state.view=view; if(extra) state.match=extra;
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active", b.dataset.view===view));
+  $("#title").textContent = VIEWS.find(v=>v[0]===view)[1]; $("#subtitle").textContent = SUBS[view];
+  $("#help").innerHTML = HELP[view] ? `<details class="help" ${helpOpen(view)?"open":""} ontoggle="helpSave('${view}',this.open)"><summary>À quoi sert cette page ? Comment la lire ?</summary><div class="in">${HELP[view]}</div></details>` : "";
+  $("#view").innerHTML = `<div class="empty">Chargement…</div>`;
+  ({now,errors,value,calendar,match,history:histView,perf,backtest,bankroll,settings,glossary})[view]()
+    .catch(e=>{$("#view").innerHTML=`<div class="empty"><strong>Erreur</strong>${esc(e.message)}</div>`});
+  window.scrollTo(0,0);
+}
+
+async function loadStatus(){
+  const s = await api("/api/status"); state.status=s;
+  $("#demo").innerHTML = s.demo ? `<div class="demo"><b>Mode démonstration.</b> Équipes, scores et cotes de la « Ligue fictive » sont générés aléatoirement pour tester la plateforme. Ne pas parier sur ces données. Ajoute ta clé API et lance les cycles réels depuis « Paramètres ».</div>` : "";
+  const last = s.runs.select || s.runs["demo-replay"];
+  const on = s.scheduler?.running;
+  $("#status").innerHTML = `<span class="pill"><span class="dot" style="background:${on?"var(--green)":"var(--red)"}"></span>${on?"Surveillance continue active":"Surveillance arrêtée"}</span>
+    <span class="pill">Cotes vérifiées ${dt(s.last_odds_refresh || s.last_odds_fetch || last)}</span>
+    <button class="btn ghost" style="padding:5px 10px;font-size:12px" onclick="refreshNow(this)">Actualiser les cotes</button>`;
+}
+
+/* ---------- graphiques SVG minimalistes ---------- */
+function lineChart(points, {h=220, fmt=v=>v.toFixed(0), ref=null}={}){
+  if(points.length<2) return `<div class="empty">Pas encore assez de données pour tracer la courbe.</div>`;
+  const W=760,H=h,P={l:52,r:12,t:12,b:26};
+  const ys=points.map(p=>p.y).concat(ref!=null?[ref]:[]); let mn=Math.min(...ys), mx=Math.max(...ys); if(mn===mx){mn-=1;mx+=1}
+  const pad=(mx-mn)*.08; mn-=pad; mx+=pad;
+  const X=i=>P.l+(W-P.l-P.r)*i/(points.length-1), Y=v=>P.t+(H-P.t-P.b)*(1-(v-mn)/(mx-mn));
+  const d=points.map((p,i)=>`${i?"L":"M"}${X(i).toFixed(1)},${Y(p.y).toFixed(1)}`).join("");
+  const up = points.at(-1).y >= (ref ?? points[0].y);
+  const col = up ? "var(--green)" : "var(--red)";
+  let grid=""; for(let k=0;k<=4;k++){const v=mn+(mx-mn)*k/4; grid+=`<line x1="${P.l}" x2="${W-P.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#1c2842"/><text x="${P.l-6}" y="${Y(v)+4}" text-anchor="end">${fmt(v)}</text>`}
+  const step=Math.max(1,Math.floor(points.length/6)); let xl="";
+  points.forEach((p,i)=>{ if(i%step===0) xl+=`<text x="${X(i)}" y="${H-6}" text-anchor="middle">${esc(p.x)}</text>` });
+  const refl = ref!=null ? `<line x1="${P.l}" x2="${W-P.r}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="#56627d" stroke-dasharray="4 4"/>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">${grid}${refl}<path d="${d}" fill="none" stroke="${col}" stroke-width="2"/>${xl}</svg>`;
+}
+function barsTable(rows, labelKey){
+  if(!rows||!rows.length) return `<div class="empty">Aucune donnée réglée pour l'instant.</div>`;
+  return `<table><thead><tr><th>${labelKey}</th><th class="num">Paris</th><th class="num">Misé</th><th class="num">Résultat</th><th class="num">Yield</th>${rows[0].clv!==undefined?'<th class="num">CLV moy.</th>':""}</tr></thead><tbody>${
+    rows.map(r=>`<tr><td>${esc(r.key||r.league)}</td><td class="num">${r.n}</td><td class="num">${eur(r.staked)}</td><td class="num ${cls(r.profit)}">${eur(r.profit)}</td><td class="num ${cls(r.yield)}">${spct(r.yield)}</td>${r.clv!==undefined?`<td class="num ${cls(r.clv)}">${spct(r.clv)}</td>`:""}</tr>`).join("")}</tbody></table>`;
+}
+function calibChart(cal){
+  if(!cal||!cal.length) return `<div class="empty">Calibration disponible après les premiers matchs réglés.</div>`;
+  const W=360,H=260,P=34, X=v=>P+(W-2*P)*v, Y=v=>H-P-(H-2*P)*v;
+  let s=`<line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(1)}" stroke="#56627d" stroke-dasharray="4 4"/>`;
+  for(let k=0;k<=4;k++){s+=`<text x="${X(k/4)}" y="${H-12}" text-anchor="middle">${k*25}%</text><text x="${P-6}" y="${Y(k/4)+4}" text-anchor="end">${k*25}%</text>`}
+  const mx=Math.max(...cal.map(c=>c.n));
+  cal.forEach(c=>{ s+=`<circle cx="${X(c.predicted)}" cy="${Y(c.observed)}" r="${3+7*Math.sqrt(c.n/mx)}" fill="rgba(34,197,94,.35)" stroke="var(--green)"><title>${c.bin} : prédit ${pct(c.predicted)}, observé ${pct(c.observed)} (${c.n})</title></circle>` });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:420px">${s}</svg><div class="note">Abscisse : probabilité prédite · ordonnée : fréquence observée. Sur la diagonale = bien calibré.</div>`;
+}
+
+/* ---------- tableaux d'opportunités ---------- */
+const bk = name => `<span class="book ${esc(name)}">${esc(name||"–")}</span>`;
+const others = r => (r.other_books||[]).length ? r.other_books.map(o=>`${esc(o.book)} ${num(o.odds)}`).join(" · ") : '<span class="mut">–</span>';
+function oppTable(rows, mode){
+  if(!rows.length) return `<div class="empty"><strong>Rien à afficher pour l'instant</strong>Pas de cote récente comparable à la référence Pinnacle. La liste se remplit à la prochaine actualisation.</div>`;
+  const cols = mode==="errors"
+    ? [["#",""],["Match",""],["Bookmaker",""],["Pari",""],["Cote proposée","num"],["Cote juste","num"],["Écart en ta faveur","num"],["Chance de gagner","num"],["Fiabilité",""],["Relevée",""]]
+    : [["#",""],["Match",""],["Pari",""],["Meilleure cote","num"],["Où",""],["Autres bookmakers",""],["Cote juste","num"],["Chance de gagner","num"],["Avantage","num"],["Gain moyen pour 100 €","num"],["Fiabilité",""],["Risque",""]];
+  const body = rows.map(r=>{
+    const m = `<td class="match">${esc(r.home)} – ${esc(r.away)}<div class="small">${esc(r.league)} · ${dt(r.commence_time)}</div></td>`;
+    const pari = `<td>${esc(r.label)}<div class="small">${esc(r.market_label)}</div></td>`;
+    const cells = mode==="errors"
+      ? `<td class="num">${r.rank_errors}</td>${m}<td>${bk(r.book_label)}</td>${pari}<td class="num"><b>${num(r.odds)}</b></td><td class="num">${num(r.fair_odds)}</td>
+         <td class="num ${cls(r.value)}"><b>${spct(r.value)}</b></td><td class="num">${pct(r.prob,0)}</td><td>${badge(r.confidence)}</td><td class="small">${dt(r.odds_fetched_at)}</td>`
+      : `<td class="num">${r.rank_value}</td>${m}${pari}<td class="num"><b>${num(r.odds)}</b></td><td>${bk(r.book_label)}</td><td class="small">${others(r)}</td><td class="num">${num(r.fair_odds)}</td>
+         <td class="num">${pct(r.prob,0)}</td><td class="num ${cls(r.value)}"><b>${spct(r.value)}</b></td><td class="num ${cls(r.ev_per_100)}">${r.ev_per_100>0?"+":""}${num(r.ev_per_100)} €</td><td>${badge(r.confidence)}</td><td>${riskBadge(r.risk)}</td>`;
+    return `<tr class="row" onclick="toggle(this)">${cells}</tr><tr class="detail" hidden><td colspan="${cols.length}">${detailBlock(r)}</td></tr>`;
+  }).join("");
+  return `<div class="tablewrap"><table><thead><tr>${cols.map(([c,k])=>`<th class="${k}">${c}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>
+  <div class="note">Clique sur une ligne pour voir le détail du calcul.</div>`;
+}
+function detailBlock(r){
+  return `<div class="row-flex" style="align-items:flex-start;gap:28px">
+    <div style="flex:2;min-width:280px"><b>Pourquoi ce chiffre</b><ul class="args">${r.arguments.map(a=>`<li>${esc(a)}</li>`).join("")}</ul></div>
+    <div style="flex:1;min-width:220px" class="small">
+      Chance selon Pinnacle (sans sa marge) : <b>${pct(r.prob_sharp)}</b><br>Chance selon le modèle du site : <b>${pct(r.prob_model)}</b><br>
+      Avantage prudent (en comptant l'incertitude) : <b class="${cls(r.value_low)}">${spct(r.value_low)}</b><br>
+      Cote ${esc(r.book_label)} : première relevée ${num(r.odds_initial)} → actuelle ${num(r.odds)}<br>
+      Autres bookmakers : ${others(r)}<br>
+      ${r.min_odds?`Ne pas jouer en dessous de <b>${num(r.min_odds)}</b><br>`:""}
+      <b>Décision :</b> <span class="${(r.decision||"").startsWith("retenu")?"pos":"mut"}">${esc(r.decision||"–")}</span><br>
+      <a href="#" onclick="event.stopPropagation();go('match','${esc(r.event_id)}');return false">Analyse complète du match →</a></div></div>`;
+}
+window.toggle = tr => { const d=tr.nextElementSibling; d.hidden=!d.hidden; };
+
+/* ---------- vues ---------- */
+async function now(){
+  const [s, d] = await Promise.all([api("/api/selections"), api("/api/dashboard")]);
+  const st = state.status || {}; const sc = st.scheduler || {};
+  const notif = (st.alert_channels||[]).length ? `<span class="pos">activées (${esc(st.alert_channels.join(", "))})</span>` : `<span class="neg">non configurées</span>`;
+  const rythme = `<div class="small" style="margin-top:6px;color:#c6cee0">Rythme actuel : toutes les <b>${st.watch?.near_min || 10} min</b> dans l'heure et demie avant un match (c'est là que les erreurs apparaissent), toutes les 30 min dans les 6 h, toutes les 3 h au-delà · ${Math.round(st.watch?.budget_today ?? 0)} crédits de cotes par jour${(st.watch?.budget_today ?? 0) < 100 ? " (offre gratuite : le rythme réel est limité par les crédits)" : ""}</div>`;
+  const hero = `<div class="hero"><b class="big">Le site surveille les cotes en continu</b>
+    <div class="small" style="margin-top:6px;color:#c6cee0">Bookmakers comparés : ${(st.target_books||["Betclic","Winamax","Unibet"]).map(bk).join(" ")} · référence Pinnacle ·
+    dernière vérification <b>${dt(st.last_odds_refresh || st.last_odds_fetch)}</b> · notifications téléphone ${notif}</div>
+    <div class="small" style="margin-top:6px;color:#c6cee0">${st.stream?.["état"]==="connecté"
+      ? `<b class="pos">Flux temps réel connecté</b> : chaque changement de cote est reçu dans la seconde et analysé dans les 2 secondes.`
+      : `Flux temps réel : <b>${esc(st.stream?.["état"]||"non démarré")}</b>${st.stream?.["détail"]?` (${esc(st.stream["détail"])})`:""} : le site utilise les relevés réguliers en attendant.`} Mac : ${esc(st.awake||"")}.</div>
+    ${st.stream?.["état"]==="connecté" ? "" : rythme}</div>`;
+  const a=d.perf_all;
+  const k=(label,val,hint,c="")=>`<div class="card kpi"><div class="label">${label}</div><div class="val ${c}">${val}</div><div class="hint">${hint||""}</div></div>`;
+  let bets;
+  if(!s.selections.length){
+    bets = `<div class="card empty"><strong>Aucun pari à jouer pour l'instant</strong>Aucune cote de Betclic, Winamax ou Unibet ne donne un avantage suffisant et fiable. Tu recevras une notification dès que ça change.</div>`;
+  } else {
+    const rows = s.selections.map((r,i)=>`<tr class="row" onclick="toggle(this)"><td class="num">${i+1}</td><td class="match">${esc(r.home)} – ${esc(r.away)}<div class="small">${esc(r.league)} · ${dt(r.commence_time)}</div></td>
+      <td><b>${esc(r.label)}</b><div class="small">${esc(r.market_label)}</div></td><td>${bk(r.book_label)} <b>${num(r.odds)}</b><div class="small">ailleurs : ${others(r)}</div></td>
+      <td class="num">${num(r.min_odds)}</td><td class="num"><b>${pct(r.stake_pct ?? r.stake/s.bankroll,1)}</b><div class="small">${eur(r.stake)}</div></td>
+      <td class="num">${pct(r.prob,0)}</td><td class="num pos">${spct(r.value)}</td><td>${badge(r.confidence)}</td>
+      <td><button class="btn ghost" style="padding:5px 9px;font-size:12px" onclick="event.stopPropagation();declareBet(${r.id},${r.odds},${r.stake},'${esc(r.book_label)}')">J'ai joué ce pari</button></td></tr>
+      <tr class="detail" hidden><td colspan="10">${detailBlock(r)}</td></tr>`).join("");
+    bets = `<div class="tablewrap"><table><thead><tr><th>#</th><th>Match</th><th>Pari</th><th>Où jouer</th><th class="num">Ne pas jouer sous</th><th class="num">Mise (% bankroll)</th><th class="num">Chance</th><th class="num">Avantage</th><th>Fiabilité</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="note">Total : ${pct(s.exposure_pct,1)} de la bankroll (${eur(s.total_stake)} sur ${eur(s.bankroll)}). Un seul pari par match. Vérifie la cote chez le bookmaker avant de valider : si elle est passée sous le minimum, ne joue pas.</div>`;
+  }
+  $("#view").innerHTML = hero + `<div class="section-title" style="margin-top:4px">Paris à jouer (${s.selections.length})</div>` + bets + `
+  <div class="section-title">Bilan de la méthode (simulation, mises fictives)</div>
+  <div class="grid kpis">
+    ${k("Paris conseillés terminés",a.n_bets,"depuis le début")}
+    ${k("Rendement",spct(a.yield),"gain pour 100 € misés",cls(a.yield))}
+    ${k("CLV moyenne",spct(a.avg_clv),"meilleur prix que la clôture ? (+ = bon signe)",cls(a.avg_clv))}
+    ${k("7 derniers jours",eur(d.perf_7d.profit),`${d.perf_7d.n_bets} paris`,cls(d.perf_7d.profit))}
+    ${k("Mes vrais paris",d.real.n_bets+d.real.pending,d.real.n_bets?`résultat ${eur(d.real.profit)}`:"déclare-les avec « J'ai joué ce pari »",cls(d.real.profit))}
+  </div>
+  <div class="grid two" style="margin-top:12px">
+    <div class="card"><div class="section-title" style="margin-top:0">Dernières notifications et alertes</div>${d.alerts.length?d.alerts.map(x=>`<div style="margin:10px 0"><span class="badge ${x.kind.startsWith("nouvelle")?"b-high":x.kind.startsWith("sélection")?"b-low":"b-mid"}">${esc(x.kind==="nouvelle opportunité"?"pari à jouer":x.kind)}</span> <span class="small">${dt(x.created_at)}</span>${x.title?`<div><b>${esc(x.title)}</b></div>`:""}<div class="small" style="white-space:pre-line">${esc(x.message)}</div></div>`).join(""):'<div class="mut">Aucune alerte.</div>'}</div>
+    <div class="card"><div class="section-title" style="margin-top:0">Mouvements de cotes suspects</div>${d.moves.length?d.moves.map(x=>`<div style="margin:8px 0" class="row" onclick="go('match','${esc(x.event_id)}')"><span class="badge b-mid">${esc(x.kind)}</span> <span class="small">${esc(x.home)} – ${esc(x.away)}</span><div class="small">${esc(x.detail)}</div></div>`).join(""):'<div class="mut">Aucun mouvement notable.</div>'}</div>
+  </div>`;
+}
+function noValueBanner(rows){ return rows.length && !rows.some(r=>r.value>0) ? `<div class="warn">En ce moment, aucune cote ne dépasse sa valeur juste : tout est en rouge (avantage négatif). Ne pas parier sur ces lignes ; le classement montre seulement les cotes les plus proches de leur valeur.</div>` : ""; }
+async function errors(){ const rows = await api("/api/top-errors"); $("#view").innerHTML = noValueBanner(rows) + oppTable(rows,"errors"); }
+async function value(){ const rows = await api("/api/top-value"); $("#view").innerHTML = noValueBanner(rows) + oppTable(rows,"value"); }
+async function calendar(){
+  const evs = await api("/api/matches");
+  if(!evs.length){ $("#view").innerHTML=`<div class="empty"><strong>Aucun match à venir</strong>Les matchs apparaissent dès la prochaine actualisation automatique.</div>`; return; }
+  $("#view").innerHTML = `<div class="tablewrap"><table><thead><tr><th>Date</th><th>Compétition</th><th>Match</th><th class="num">Meilleur avantage</th><th class="num">Paris à jouer</th><th></th></tr></thead><tbody>${
+    evs.map(e=>`<tr class="row" onclick="go('match','${esc(e.id)}')"><td>${dt(e.commence_time)}</td><td>${esc(e.league_name)}</td><td class="match">${esc(e.home)} – ${esc(e.away)}</td><td class="num ${cls(e.best_value)}">${spct(e.best_value)}</td><td class="num">${e.n_sel||""}</td><td class="small">analyser →</td></tr>`).join("")}</tbody></table></div>`;
+}
+async function match(){
+  if(!state.match){ const evs=await api("/api/matches"); if(!evs.length){$("#view").innerHTML=`<div class="empty">Aucun match.</div>`;return} state.match=evs[0].id; }
+  const d = await api("/api/matches/"+encodeURIComponent(state.match)); const e=d.event, m=d.model;
+  const evs = await api("/api/matches");
+  const picker = `<select onchange="go('match',this.value)">${evs.map(x=>`<option value="${esc(x.id)}" ${x.id===e.id?"selected":""}>${dt(x.commence_time)} · ${esc(x.home)} – ${esc(x.away)}</option>`).join("")}</select>`;
+  let model = `<div class="card"><b>Modèle statistique indisponible</b><div class="note">Pas d'historique gratuit pour cette compétition, ou équipes non reconnues. L'estimation repose alors sur le marché de référence seul.</div></div>`;
+  if(m){
+    const t=(name,s)=>`<div><div class="small">${esc(name)}</div><div>Attaque <b class="${cls(s.attack)}">${num(s.attack,2)}</b> · Défense <b class="${cls(s.defence)}">${num(s.defence,2)}</b> · ${s.matches} matchs</div></div>`;
+    model = `<div class="grid two"><div class="card"><div class="section-title" style="margin-top:0">Modèle Dixon-Coles</div>
+      <div class="row-flex" style="gap:30px"><div><div class="small">Buts attendus</div><div class="kpi"><span class="val">${num(m.lambda)}</span> <span class="mut">–</span> <span class="val">${num(m.mu)}</span></div></div>${t(e.home,m.home)}${t(e.away,m.away)}</div>
+      <div class="note">Forces relatives (0 = moyenne de la compétition) estimées sur ${m.train_size} matchs pondérés par ancienneté. Ajusté le ${dt(m.fitted_at)}.</div></div>
+      <div class="card"><div class="section-title" style="margin-top:0">Scores les plus probables</div>${m.top_scores.map(s=>`<div class="row-flex" style="gap:8px;margin:4px 0"><span style="width:34px;font-family:var(--mono)">${s.score}</span><div class="bar" style="flex:1"><i style="width:${(s.prob/m.top_scores[0].prob*100).toFixed(0)}%"></i></div><span class="small" style="width:52px;text-align:right">${pct(s.prob)}</span></div>`).join("")}</div></div>`;
+  }
+  const preds = d.predictions.length ? `<div class="tablewrap"><table><thead><tr><th>Marché</th><th>Pari</th><th>Bookmaker</th><th class="num">Cote</th><th class="num">Pinnacle sans marge</th><th class="num">Modèle</th><th class="num">Chance retenue</th><th class="num">Cote juste</th><th class="num">Avantage</th><th>Fiabilité</th></tr></thead><tbody>${
+    d.predictions.map(r=>`<tr class="row" onclick="toggle(this)"><td>${esc(r.market_label)}</td><td>${esc(r.label)}</td><td>${bk(r.book_label)}${r.best_price?' <span class="small pos">meilleure</span>':""}</td><td class="num">${num(r.odds)}</td><td class="num">${pct(r.prob_sharp)}</td><td class="num">${pct(r.prob_model)}</td><td class="num">${pct(r.prob)}</td><td class="num">${num(r.fair_odds)}</td><td class="num ${cls(r.value)}">${spct(r.value)}</td><td>${badge(r.confidence)}${(r.decision||"").startsWith("retenu")?' <span class="badge b-high">retenu</span>':""}</td></tr><tr class="detail" hidden><td colspan="10">${detailBlock(r)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Pas encore de cote Betclic, Winamax ou Unibet enregistrée pour ce match.</div>`;
+  const BN={betclic_fr:"Betclic",winamax_fr:"Winamax",unibet_fr:"Unibet"};
+  const moves = Object.entries(BN).map(([bkey,bname])=>{ const hist={}; d.odds_history.filter(o=>o.bookmaker===bkey&&o.market==="h2h").forEach(o=>{const a=(hist[o.selection]=hist[o.selection]||[]); if(!a.length||a.at(-1).price!==o.price) a.push(o)});
+    return Object.keys(hist).length?`<div style="margin:6px 0">${bk(bname)} ${Object.entries(hist).map(([s,arr])=>`<span class="pill">${s==="home"?esc(e.home):s==="away"?esc(e.away):"Nul"} : ${arr.slice(-6).map(o=>num(o.price)).join(" → ")}</span>`).join(" ")}</div>`:""}).join("");
+  const extra = m ? `<div class="section-title">Probabilités du modèle seul (tous marchés)</div><div class="tablewrap"><table><thead><tr><th>Marché</th><th>Sélection</th><th class="num">Probabilité</th><th class="num">Cote juste</th></tr></thead><tbody>${m.markets.map(x=>`<tr><td>${esc(x.market)}</td><td>${esc(x.label)}</td><td class="num">${pct(x.prob)}</td><td class="num">${num(1/x.prob)}</td></tr>`).join("")}</tbody></table></div>` : "";
+  let statsHtml = "";
+  if(d.stats){
+    const H=d.stats.home, A=d.stats.away;
+    const rowsDef=[["Forme (5 derniers)",x=>x.last5?.form],["Points/match (5)",x=>num(x.last5?.points_per_match)],["Points/match (10)",x=>num(x.last10?.points_per_match)],["Points/match (15)",x=>num(x.last15?.points_per_match)],
+      ["Buts marqués/match (saison)",x=>num(x.season?.goals_for)],["Buts encaissés/match (saison)",x=>num(x.season?.goals_against)],["Buts mi-temps/match",x=>num(x.season?.ht_goals_for)],
+      ["Bilan V-N-D saison",x=>x.season?`${x.season.wins}-${x.season.draws}-${x.season.losses}`:"–"],["À domicile : pts/match",x=>num(x.home?.points_per_match)],["À l'extérieur : pts/match",x=>num(x.away?.points_per_match)],
+      ["Clean sheets (saison)",x=>x.season?.clean_sheets],["Matchs sans marquer",x=>x.season?.failed_to_score],["Matchs à +2,5 buts",x=>x.season?.over_2_5],["Les deux marquent",x=>x.season?.btts],
+      ["Tirs/match",x=>num(x.season?.shots_for)],["Tirs cadrés/match",x=>num(x.season?.shots_on_target_for)],["Corners obtenus/match",x=>num(x.season?.corners_for)],["Corners concédés/match",x=>num(x.season?.corners_against)],
+      ["Fautes/match",x=>num(x.season?.fouls_for)],["Cartons jaunes/match",x=>num(x.season?.yellows_for)]];
+    statsHtml = `<div class="section-title">Statistiques des équipes</div><div class="grid two"><div class="tablewrap"><table><thead><tr><th>Indicateur</th><th class="num">${esc(e.home)}</th><th class="num">${esc(e.away)}</th></tr></thead><tbody>${
+      rowsDef.map(([l,f])=>`<tr><td>${l}</td><td class="num">${H.available?(f(H)??"n/d"):"n/d"}</td><td class="num">${A.available?(f(A)??"n/d"):"n/d"}</td></tr>`).join("")}</tbody></table></div>
+      <div class="card"><b>Face-à-face</b>${d.stats.h2h.length?`<table style="margin-top:6px"><tbody>${d.stats.h2h.map(g=>`<tr><td class="small">${g.date}</td><td>${esc(g.home)} – ${esc(g.away)}</td><td class="num">${g.score}</td></tr>`).join("")}</tbody></table>`:'<div class="mut">Aucune confrontation dans l\'historique.</div>'}
+      <div class="note">Source : ${esc(d.stats.source)} · fichier téléchargé le ${esc(d.stats.retrieved_at)} · fiabilité : ${esc(d.stats.reliability)}. « n/d » = statistique absente de la source, jamais estimée.</div></div></div>`;
+  }
+  const ab = d.absences;
+  const absHtml = ab ? `<div class="section-title">Absents connus (blessures, suspensions)</div><div class="grid two"><div class="card"><b>${esc(e.home)}</b>${ab.home.length?`<ul class="args">${ab.home.map(x=>`<li>${esc(x.player)} <span class="small">${esc(x.type||"")} · ${esc(x.reason||"")}</span></li>`).join("")}</ul>`:'<div class="mut small">aucun absent signalé</div>'}</div><div class="card"><b>${esc(e.away)}</b>${ab.away.length?`<ul class="args">${ab.away.map(x=>`<li>${esc(x.player)} <span class="small">${esc(x.type||"")} · ${esc(x.reason||"")}</span></li>`).join("")}</ul>`:'<div class="mut small">aucun absent signalé</div>'}</div></div><div class="note">Source : ${esc(ab.source)}, mis à jour ${dt(ab.retrieved_at)}. Information affichée, pas encore utilisée par le modèle.</div>` : "";
+  const movesHtml = d.moves.length ? `<div class="section-title">Mouvements détectés sur ce match</div>${d.moves.map(x=>`<div style="margin:6px 0"><span class="badge b-mid">${esc(x.kind)}</span> <span class="small">${dt(x.detected_at)}</span> ${esc(x.detail)}</div>`).join("")}` : "";
+  $("#view").innerHTML = `<div class="row-flex" style="justify-content:space-between;margin-bottom:12px"><div><div class="match" style="font-size:18px">${esc(e.home)} – ${esc(e.away)}</div><div class="small">${esc(e.league_name)} · ${dt(e.commence_time)}${e.completed?` · score final ${e.home_score}-${e.away_score}`:""}</div></div>${picker}</div>
+    ${model}${statsHtml}${absHtml}<div class="section-title">Cotes des bookmakers comparées aux probabilités calculées</div>${preds}${movesHtml}
+    <div class="section-title">Évolution des cotes 1N2</div><div>${moves||'<span class="mut">Pas d\'historique</span>'}</div>${extra}
+    <div class="warn">Non couvert par les sources gratuites actuelles : xG/xGA, possession, compositions, blessures, statistiques joueurs, météo. Ces facteurs sont en partie intégrés indirectement via les cotes Pinnacle, qui réagissent aux informations d'équipe.</div>`;
+}
+async function glossary(){
+  $("#view").innerHTML = GLOSSARY;
+}
+async function histView(mode){
+  mode = mode || state.histMode || "sim"; state.histMode = mode;
+  const tabs = `<div class="row-flex" style="margin-bottom:12px">${[["sim","Paris conseillés (simulation)"],["real","Mes vrais paris"],["all","Journal complet"]].map(([k,l])=>`<button class="btn ${k===mode?"":"ghost"}" onclick="histView('${k}')">${l}</button>`).join("")}</div>`;
+  if(mode==="real"){
+    const b = await api("/api/bets");
+    $("#view").innerHTML = tabs + (b.bets.length ? `<div class="tablewrap"><table><thead><tr><th>Déclaré le</th><th>Match</th><th>Pari</th><th>Bookmaker</th><th class="num">Cote obtenue</th><th class="num">Mise</th><th>Score</th><th class="num">Résultat</th></tr></thead><tbody>${b.bets.map(r=>`<tr><td>${dt(r.created_at)}</td><td class="match">${esc(r.home)} – ${esc(r.away)}</td><td>${esc(r.label)}</td><td>${bk({betclic_fr:"Betclic",winamax_fr:"Winamax",unibet_fr:"Unibet"}[r.bookmaker]||r.bookmaker||"–")}</td><td class="num">${num(r.odds_taken)}</td><td class="num">${eur(r.stake)}</td><td>${r.home_score!=null?r.home_score+"-"+r.away_score:'<span class="mut">à venir</span>'}</td><td class="num ${cls(r.pnl)}">${r.settled_at?eur(r.pnl):"–"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><strong>Aucun pari réel déclaré</strong>Les performances affichées ailleurs sont des simulations. Déclare un pari avec le bouton « J'ai joué ce pari » de la page « À jouer maintenant » pour le suivre ici.</div>`);
+    return;
+  }
+  if(mode==="all"){
+    const rows = await api("/api/history?placed_only=false&limit=400");
+    $("#view").innerHTML = tabs + `<div class="tablewrap"><table><thead><tr><th>Date</th><th>Match</th><th>Pari</th><th>Bookmaker</th><th class="num">Cote</th><th class="num">Chance</th><th class="num">Avantage</th><th>Fiabilité</th><th>Décision du site</th><th class="num">Résultat pour 1 €</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${dt(r.commence_time)}</td><td class="match">${esc(r.home)} – ${esc(r.away)}</td><td>${esc(r.label)}</td><td>${bk(r.book_label)}</td><td class="num">${num(r.odds)}</td><td class="num">${pct(r.prob)}</td><td class="num ${cls(r.value)}">${spct(r.value)}</td><td>${badge(r.confidence)}</td><td class="small" style="white-space:normal;min-width:220px">${esc(r.decision||"")}</td><td class="num ${cls(r.unit_pnl)}">${r.unit_pnl==null?"–":num(r.unit_pnl)}</td></tr>`).join("")}</tbody></table></div><div class="note">Dernière prédiction avant le coup d'envoi pour chaque sélection réglée, recommandée ou non, avec la raison de la décision.</div>`;
+    return;
+  }
+  const rows = await api("/api/history");
+  if(!rows.length){ $("#view").innerHTML=tabs+`<div class="empty"><strong>Aucune recommandation enregistrée</strong></div>`; return; }
+  $("#view").innerHTML = tabs + `<div class="warn">Paris conseillés par le site avec des mises fictives : c'est une simulation pour juger la méthode, pas de l'argent réel.</div><div class="tablewrap"><table><thead><tr><th>Date</th><th>Match</th><th>Pari</th><th>Bookmaker</th><th class="num">Cote prise</th><th class="num">Cote finale</th><th class="num">Chance</th><th class="num">Avantage</th><th class="num">Mise fictive</th><th>Score</th><th class="num">Résultat</th><th class="num">CLV</th></tr></thead><tbody>${
+    rows.map(r=>`<tr><td>${dt(r.commence_time)}</td><td class="match">${esc(r.home)} – ${esc(r.away)}</td><td>${esc(r.label)}<div class="small">${esc(r.market_label)}</div></td><td>${bk(r.book_label)}</td><td class="num">${num(r.odds)}</td><td class="num">${num(r.closing_odds)}</td><td class="num">${pct(r.prob)}</td><td class="num">${spct(r.value)}</td><td class="num">${eur(r.stake)}</td><td>${r.score_final||'<span class="mut">à venir</span>'}</td><td class="num ${cls(r.pnl)}">${r.result==null?"–":eur(r.pnl)}</td><td class="num ${cls(r.clv)}">${spct(r.clv)}</td></tr>`).join("")}</tbody></table></div>
+  <div class="note">Toutes les prédictions (y compris non recommandées) sont conservées en base pour mesurer la qualité du modèle : voir « Performances de l'IA ».</div>`;
+}
+async function perf(){
+  const p = await api("/api/performance"); const q=p.quality;
+  const qrows = Object.entries(q).filter(([k])=>!["n","n_compared"].includes(k));
+  const best = qrows.length ? qrows.reduce((a,b)=>a[1].log_loss<b[1].log_loss?a:b)[0] : null;
+  $("#view").innerHTML = `<div class="grid kpis">
+    <div class="card kpi"><div class="label">Probabilités vérifiées</div><div class="val">${q.n}</div><div class="hint">matchs joués, pari conseillé ou non</div></div>
+    <div class="card kpi"><div class="label">CLV moyenne</div><div class="val ${cls(p.avg_clv_all_predictions)}">${spct(p.avg_clv_all_predictions)}</div><div class="hint">toutes cotes analysées, marge des bookmakers incluse</div></div>
+    <div class="card kpi"><div class="label">Rendement des paris conseillés</div><div class="val ${cls(p.summary.yield)}">${spct(p.summary.yield)}</div><div class="hint">${p.summary.n_bets} paris</div></div>
+    <div class="card kpi"><div class="label">Taux de réussite</div><div class="val">${pct(p.summary.hit_rate)}</div><div class="hint">cote moyenne ${num(p.summary.avg_odds)}</div></div>
+    <div class="card kpi"><div class="label">Pire baisse</div><div class="val">${pct(p.summary.max_drawdown)}</div></div></div>
+  <div class="grid two" style="margin-top:12px"><div class="card"><div class="section-title" style="margin-top:0">Note d'erreur des probabilités (plus bas = meilleur)</div>
+    ${qrows.length?`<table><thead><tr><th>Qui prédit</th><th class="num">Brier</th><th class="num">Log loss</th></tr></thead><tbody>${qrows.map(([k,v])=>`<tr><td>${esc(k)} ${k===best?'<span class="badge b-high">meilleur</span>':""}</td><td class="num">${num(v.brier,4)}</td><td class="num">${num(v.log_loss,4)}</td></tr>`).join("")}</tbody></table>`:'<div class="empty">Pas encore de prédictions comparables réglées.</div>'}
+    <div class="note">Mesuré sur ${q.n_compared} prédictions. Le poids marché/modèle est recalibré automatiquement à partir de 300 prédictions réglées, en minimisant la log loss (et non le nombre de paris gagnés).</div></div>
+    <div class="card"><div class="section-title" style="margin-top:0">Calibration</div>${calibChart(p.calibration)}</div></div>
+  <div class="section-title">Rendement par marché</div><div class="tablewrap">${barsTable(p.groups.market,"Marché")}</div>
+  <div class="section-title">Rendement par compétition</div><div class="tablewrap">${barsTable(p.groups.league,"Compétition")}</div>
+  <div class="section-title">Rendement par niveau de cote</div><div class="tablewrap">${barsTable(p.groups.band,"Cote")}</div>
+  <div class="section-title">Modèles statistiques par compétition (réentraînés chaque jour)</div><div class="tablewrap"><table><thead><tr><th>Compétition</th><th>Version</th><th>Entraîné le</th><th>Actif</th></tr></thead><tbody>${p.models.map(m=>`<tr><td>${esc(m.league)}</td><td>${esc(m.version)}</td><td>${dt(m.created_at)}</td><td>${m.active?'<span class="badge b-high">actif</span>':""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+async function backtest(){
+  const f = (n,l,v,t="number",step="any")=>`<label class="f">${l}<input name="${n}" type="${t}" value="${v}" step="${step}"></label>`;
+  $("#view").innerHTML = `<form class="card" id="btf">
+    <div class="cfg" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">
+    ${f("start","Depuis le (vide = tout l'historique)","","date")}${f("end","Jusqu'au","","date")}
+    <label class="f">Types de paris<select name="markets"><option value="h2h,totals">Victoire/nul + nombre de buts</option><option value="h2h">Victoire/nul seulement (1N2)</option><option value="totals">Nombre de buts seulement (Plus/Moins 2,5)</option></select></label>
+    ${f("bankroll","Bankroll de départ (€)",1000)}
+    <div class="row-flex" style="align-self:end"><button class="btn" type="submit">Lancer le test</button></div></div>
+    <details style="margin-top:12px"><summary class="small" style="cursor:pointer">Réglages avancés (facultatif)</summary>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:10px">
+    ${f("min_odds","Cote minimale",1.3)}${f("max_odds","Cote maximale",6)}${f("min_value","Avantage minimal (0,03 = 3 %)",0.03)}${f("min_prob","Chance minimale (0,2 = 20 %)",0.2)}
+    <label class="f">Fiabilité minimale<select name="min_confidence"><option>moyenne</option><option>élevée</option><option>faible</option></select></label>
+    <label class="f">Calcul des mises<select name="staking"><option value="kelly">Kelly fractionné (comme le site)</option><option value="flat">Mise fixe</option><option value="confidence">Selon la fiabilité</option></select></label>
+    ${f("kelly_fraction","Fraction de Kelly (0,25 = prudent)",0.25)}${f("weight_sharp","Poids de Pinnacle dans la probabilité (0 à 1)",0.75)}
+    <label class="f">Tester le modèle seul, sans Pinnacle<select name="model_only"><option value="">Non</option><option value="1">Oui</option></select></label></div></details></form><div id="btres"></div>`;
+  $("#btf").onsubmit = async ev => {
+    ev.preventDefault(); const b=ev.target.querySelector("button"); b.disabled=true; $("#btres").innerHTML=`<div class="empty">Test en cours : le modèle est réentraîné semaine par semaine sur le passé (1 à 2 minutes)…</div>`;
+    const fd = Object.fromEntries(new FormData(ev.target)); const body={};
+    for(const [k,v] of Object.entries(fd)){ if(v==="") continue; body[k] = ["markets"].includes(k)? v.split(",") : ["min_confidence","staking","start","end"].includes(k)? v : k==="model_only"? !!v : Number(v); }
+    try{
+      const r = await api("/api/backtest",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); const s=r.total;
+      const curve = [{x:"départ",y:body.bankroll||1000}].concat(r.bets.map((x,i)=>({x:x.date.slice(2),y:s.curve[s.curve.length-r.bets.length+i]})));
+      const verdict = s.n_bets<30 ? "Trop peu de paris pour conclure : élargis la période ou assouplis les réglages avancés." : s.yield>0 && (s.avg_clv??0)>=0 ? "Résultat positif sur cette période, avec des cotes meilleures que la clôture : signe encourageant (pas une garantie)." : s.yield>0 ? "Positif, mais la CLV est négative : le gain vient peut-être de la chance." : "Négatif sur cette période : la méthode n'aurait pas gagné d'argent avec ces réglages.";
+      $("#btres").innerHTML = `<div class="hero" style="margin-top:12px"><b class="big">En résumé</b><div style="margin-top:4px">${verdict}</div></div><div class="warn">${esc(r.warning)}</div><div class="grid kpis">
+        ${[["Paris qui auraient été joués",s.n_bets],["Gagnés",s.wins],["Perdus",s.losses],["Taux de réussite",pct(s.hit_rate)],["Bénéfice",eur(s.profit),cls(s.profit)],["Rendement (pour 100 € misés)",spct(s.yield),cls(s.yield)],["Évolution de la bankroll",spct(s.roi),cls(s.roi)],["Pire baisse",pct(s.max_drawdown)],["CLV moyenne",spct(s.avg_clv),cls(s.avg_clv)]].map(([l,v,c])=>`<div class="card kpi"><div class="label">${l}</div><div class="val ${c||""}">${v}</div></div>`).join("")}</div>
+        <div class="card" style="margin-top:12px"><div class="section-title" style="margin-top:0">Évolution de la bankroll</div>${lineChart(curve,{fmt:v=>v.toFixed(0)+" €",ref:body.bankroll||1000})}</div>
+        ${r.per_league.map(l=>`<div class="section-title">Compétition ${esc(l.league)} · ${l.n_evaluated||0} probabilités évaluées</div>
+          ${l.error?`<div class="empty">${esc(l.error)}</div>`:`<div class="grid two"><div class="tablewrap">${barsTable(l.by_market,"Marché")}${barsTable(l.by_odds_band,"Cote")}</div>
+          <div class="card"><table><thead><tr><th>Source</th><th class="num">Brier</th><th class="num">Log loss</th></tr></thead><tbody>${Object.entries(l.quality).map(([k,v])=>`<tr><td>${{model:"Modèle du site",sharp:"Pinnacle",blend:"Mélange des deux"}[k]}</td><td class="num">${num(v.brier,4)}</td><td class="num">${num(v.log_loss,4)}</td></tr>`).join("")}</tbody></table></div></div>`}`).join("")}`;
+    }catch(e){ $("#btres").innerHTML=`<div class="empty"><strong>Erreur</strong>${esc(e.message)}</div>` }
+    b.disabled=false;
+  };
+}
+async function bankroll(){
+  const s = await api("/api/settings");
+  const f=(n,l,h)=>`<label class="f">${l}<input name="${n}" type="number" step="any" value="${s[n]}"><span class="small">${h}</span></label>`;
+  $("#view").innerHTML = `<form class="cfg card" id="bkf">
+    ${f("bankroll","Ma bankroll (€)","L'argent réservé aux paris : les mises en € des notifications en dépendent")}
+    <label class="f">Méthode de mise<select name="staking">${[["kelly","Kelly fractionné (recommandé)"],["flat","Mise fixe"],["confidence","Proportionnelle à la confiance"]].map(([v,l])=>`<option value="${v}" ${s.staking===v?"selected":""}>${l}</option>`).join("")}</select><span class="small">Kelly ajuste la mise à l'avantage estimé</span></label>
+    ${f("kelly_fraction","Fraction de Kelly","0,25 = quart de Kelly : divise fortement la volatilité")}
+    ${f("max_stake_pct","Risque max. par pari","0,02 = 2 % de la bankroll (plafond 5 %)")}
+    ${f("max_daily_exposure_pct","Exposition quotidienne max.","0,10 = 10 % misés au total par jour")}
+    ${f("min_value","Value minimale","0,03 = +3 %")}${f("min_prob","Probabilité minimale","Évite les paris trop improbables")}
+    ${f("max_odds","Cote maximale","Au-delà, l'incertitude explose")}${f("max_selections","Nombre max. de sélections","15 au plus, jamais forcé")}
+    <div class="row-flex" style="align-self:end"><button class="btn" type="submit">Enregistrer</button><span id="bkmsg" class="small"></span></div></form>
+    <div class="card" style="margin-top:12px"><b>Règles de sécurité appliquées</b><ul class="args">
+    <li>Aucune martingale : la mise ne dépend jamais des pertes précédentes, seulement de la bankroll et de l'avantage estimé.</li>
+    <li>Plafond par pari et plafond quotidien : si les mises dépassent l'exposition maximale, elles sont toutes réduites au prorata.</li>
+    <li>Les paris de confiance faible ne reçoivent jamais de mise.</li>
+    <li>Ne mise que de l'argent dont la perte ne te mettrait pas en difficulté. Aide : Joueurs Info Service, 09 74 75 13 13.</li></ul></div>`;
+  $("#bkf").onsubmit = async ev => { ev.preventDefault(); const fd=Object.fromEntries(new FormData(ev.target)); for(const k in fd) if(k!=="staking") fd[k]=Number(fd[k]);
+    try{ await api("/api/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(fd)}); $("#bkmsg").textContent="Enregistré. Appliqué au prochain cycle de sélection."; }
+    catch(e){ $("#bkmsg").textContent=e.message } };
+}
+async function settings(){
+  const s = await api("/api/status"); state.status=s;
+  const runBtn=(c,l)=>`<button class="btn ghost" onclick="runCycle('${c}',this)">${l}</button>`;
+  $("#view").innerHTML = `<div class="grid two"><div class="card"><div class="section-title" style="margin-top:0">État du moteur</div><table><tbody>
+    <tr><td>Clé The Odds API</td><td>${s.has_api_key?'<span class="badge b-high">configurée</span>':'<span class="badge b-low">absente</span>'}</td></tr>
+    <tr><td>Bookmakers comparés</td><td>${(s.target_books||[]).map(bk).join(" ")}</td></tr><tr><td>Référence de prix</td><td>Pinnacle</td></tr>
+    <tr><td>Flux temps réel (PulseScore)</td><td>${esc(s.stream?.["état"]||"non démarré")}${s.stream?.["détail"]?`<div class="small">${esc(s.stream["détail"])}</div>`:""}${s.stream?.["bookmakers à jour"]?.length?`<div class="small">à jour : ${esc(s.stream["bookmakers à jour"].join(", "))} · ${s.stream["cotes écrites"]||0} changements de cote, ${s.stream["suspensions"]||0} suspensions, ${s.stream["matchs suivis"]||0} matchs suivis</div>`:""}</td></tr>
+    <tr><td>Fonctionnement 24 h/24</td><td>${esc(s.awake||"")}<div class="small">Le service tourne sans le site ni Claude. Seule la fermeture de l'écran d'un MacBook l'interrompt.</div></td></tr>
+    <tr><td>Dernière actualisation</td><td>${dt(s.last_odds_refresh)}<div class="small">${esc(s.last_refresh_msg||"")}</div></td></tr>
+    <tr><td>Poids du marché de référence</td><td>${pct(s.weight_sharp,0)}</td></tr><tr><td>Version du modèle</td><td>${esc(s.model_version)}</td></tr>
+    <tr><td>Quotas</td><td>The Odds API : ${s.quotas?.the_odds_api??"?"} crédits restants ce mois · PulseScore : ${esc(s.quotas?.pulsescore_mois||"–")} requêtes ce mois · API-Football : ${esc(s.quotas?.api_football_jour||"–")} aujourd'hui</td></tr>
+    <tr><td>Surveillance continue</td><td>${s.scheduler.running?'<span class="badge b-high">active</span>':'<span class="badge b-low">arrêtée</span>'} · passage toutes les ${s.scheduler.tick_seconds} s, vérification visée toutes les ${s.watch?.near_min ?? "–"} min avant un match, de ${s.scheduler.first_hour} h à ${s.scheduler.last_hour} h · ${Math.round(s.watch?.budget_today ?? 0)} crédits/jour, ${s.watch?.tokens ?? "–"} disponibles · entretien des modèles chaque jour à ${s.scheduler.daily_hour} h (dernier : ${esc(s.last_daily||"jamais")})${s.scheduler.last_error?`<div class="small neg">${esc(s.scheduler.last_error)}</div>`:""}</td></tr>
+    <tr><td>Compétitions pénalisées (apprentissage)</td><td>${Object.entries(s.league_penalty||{}).filter(([,v])=>v).map(([k])=>esc(k)).join(", ")||'<span class="mut">aucune</span>'}</td></tr>
+    <tr><td>Canaux d'alerte</td><td>${s.alert_channels.length?esc(s.alert_channels.join(", ")):'<span class="mut">aucun (alertes visibles ici seulement)</span>'}</td></tr>
+    
+    ${Object.entries(s.runs).map(([k,v])=>`<tr><td>Dernier cycle « ${esc(k)} »</td><td>${dt(v)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="card"><div class="section-title" style="margin-top:0">Forcer une étape (facultatif)</div><div class="row-flex">
+    ${runBtn("odds-now","Actualiser les cotes maintenant")}${runBtn("select","Recalculer les paris à jouer")}${runBtn("post","Vérifier les résultats")}
+    ${runBtn("daily","Entretien complet (modèles + résultats)")}${runBtn("pulsescore","Tous les marchés via PulseScore")}${runBtn("extended","Explorer les petites compétitions")}</div>
+    <pre id="runout" class="small" style="white-space:pre-wrap;margin-top:12px"></pre></div></div>
+    <div class="card" style="margin-top:12px"><div class="section-title" style="margin-top:0">Clés API</div><div id="keys" class="small">Chargement…</div>
+    <div class="note">Colle chaque clé puis « Enregistrer ». Elle est stockée uniquement sur ton Mac (fichier .env) ; le site redémarre quelques secondes pour la prendre en compte.</div>
+    <div class="row-flex" style="margin-top:10px"><button class="btn ghost" onclick="testKeys(this)">Tester les clés</button><span id="keytest" class="small"></span></div></div>
+    <div class="note">Tout tourne seul : ces boutons ne servent qu'à forcer une étape. Les crédits gratuits sont répartis sur la journée pour garder des actualisations le soir.</div>`;
+  loadKeys();
+}
+window.refreshNow = async (b) => { b.disabled = true; b.textContent = "Actualisation…";
+  try { await api("/api/run/odds-now", {method:"POST"}); await loadStatus(); go(state.view); }
+  catch(e) { alert("Erreur : " + e.message); b.disabled = false; b.textContent = "Actualiser les cotes"; } };
+window.declareBet = async (id, odds, stake, book) => {
+  const o = prompt(`Cote réellement obtenue sur ${book||"le site du bookmaker"} :`, String(odds).replace(".",",")); if(o===null) return;
+  const m = prompt("Mise réellement engagée (€) :", String(stake).replace(".",",")); if(m===null) return;
+  try{ await api("/api/bets",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prediction_id:id,odds_taken:Number(o.replace(",",".")),stake:Number(m.replace(",","."))})});
+    alert("Pari réel enregistré. Il sera réglé automatiquement après le match."); }
+  catch(e){ alert("Erreur : "+e.message) }
+};
+async function loadKeys(){
+  const k = await api("/api/keys");
+  $("#keys").innerHTML = Object.entries(k).map(([name,v])=>`<div class="row-flex" style="margin:8px 0"><div style="min-width:320px">${esc(v.label)}<div class="small">${v.set?`<span class="pos">enregistrée ${esc(v.hint)}</span>`:'<span class="mut">non renseignée</span>'}</div></div>
+    <input id="key-${name}" type="password" placeholder="Colle la clé ici" style="flex:1;min-width:220px" autocomplete="off">
+    <button class="btn" onclick="saveKey('${name}', this)">Enregistrer</button></div>`).join("");
+}
+window.saveKey = async (name, b) => { const v = $("#key-"+name).value.trim(); if(!v) return; b.disabled = true; b.textContent = "Enregistrement…";
+  try { await api("/api/keys", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({name, value: v})});
+    b.textContent = "Redémarrage…"; for (let i=0;i<20;i++){ await new Promise(r=>setTimeout(r,1500)); try { await api("/api/status"); break; } catch(e){} }
+    await loadKeys(); }
+  catch(e){ alert("Erreur : " + e.message); b.disabled = false; b.textContent = "Enregistrer"; } };
+window.testKeys = async (b) => { b.disabled = true; $("#keytest").textContent = "Test en cours…";
+  try { const r = await api("/api/keys/test", {method:"POST"}); $("#keytest").innerHTML = Object.entries(r).map(([k,v])=>`${esc(k)} : ${esc(v)}`).join(" · ") || "Aucune clé à tester"; }
+  catch(e){ $("#keytest").textContent = e.message; } b.disabled = false; };
+window.runCycle = async (c,b) => { b.disabled=true; $("#runout").textContent="En cours…";
+  try{ $("#runout").textContent = JSON.stringify(await api("/api/run/"+c,{method:"POST"}),null,2); loadStatus(); }
+  catch(e){ $("#runout").textContent = "Erreur : "+e.message } b.disabled=false; };
+
+nav(); loadStatus().then(()=>go("now")).catch(e=>{$("#view").innerHTML=`<div class="empty"><strong>API injoignable</strong>${esc(e.message)}</div>`});
+</script>
+</body>
+</html>

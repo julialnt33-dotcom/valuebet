@@ -1,0 +1,480 @@
+"""Version en ligne, sans ordinateur : un passage toutes les 15 minutes sur GitHub Actions.
+
+    python -m valuebet.cloud --out live        (live/ = page web + état, publié sur GitHub Pages)
+
+À chaque passage :
+  1. une fois par jour : historique des résultats (football-data.co.uk) et réentraînement des modèles ;
+  2. calendrier des matchs (gratuit) ; choix des compétitions à vérifier selon l'heure du prochain match
+     et les crédits gratuits restants (répartis sur le mois, priorité aux avant-matchs) ;
+  3. cotes : tableaux complets PulseScore (tous les paris : 1N2, buts, buteurs, scores…) de Betclic,
+     Winamax, Unibet et PS3838 (Pinnacle), relevés au même moment ; 1N2 rapide via The Odds API ;
+  4. calcul des deux volets et de la page « À jouer » (board_engine.py) ;
+  5. notification ntfy pour chaque nouveau pari à jouer (jamais deux fois le même) ;
+  6. règlement des paris conseillés terminés et bilan ;
+  7. écriture de data.json, lu par la page web.
+Clés : variables d'environnement (secrets GitHub), jamais écrites dans les fichiers ni dans les journaux.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+import os
+import time
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import requests
+
+from . import board_engine, db, pipeline
+from .boards import EventIndex, Quote, _utc, event_quotes
+from .config import LEAGUES, settings
+from .teams import match_team, same_team
+
+log = logging.getLogger("valuebet.cloud")
+BOOKS = ("betclic", "winamax", "unibet-fr", "ps3838")
+ODDSAPI_BOOKS = {"betclic_fr": "betclic", "winamax_fr": "winamax", "unibet_fr": "unibet-fr", "pinnacle": "ps3838"}
+# Noms exacts des compétitions chez chaque bookmaker (PulseScore), vérifiés par les équipes au premier usage
+LEAGUE_NAMES = {
+    "soccer_france_ligue_one": {"betclic": ["Ligue 1 McDonald’s®", "Ligue 1 McDonald's®"], "winamax": ["Ligue 1 McDonald's®"],
+                                "unibet-fr": ["Ligue 1 McDonalds"], "ps3838": ["France - Ligue 1"]},
+    "soccer_france_ligue_two": {"betclic": ["Ligue 2 BKT®"], "winamax": ["Ligue 2 BKT®"], "unibet-fr": ["Ligue 2 BKT"],
+                                "ps3838": ["France - Ligue 2"]},
+    "soccer_epl": {"betclic": ["Angl. Premier League"], "winamax": ["Premier League", "Premier League "],
+                   "unibet-fr": ["Premier League"], "ps3838": ["England - Premier League"]},
+    "soccer_spain_la_liga": {"betclic": ["Espagne LaLiga"], "winamax": ["LaLiga"], "unibet-fr": ["LaLiga", "Liga"],
+                             "ps3838": ["Spain - La Liga", "Spain - LaLiga"]},
+    "soccer_italy_serie_a": {"betclic": ["Italie Serie A"], "winamax": ["Serie A"], "unibet-fr": ["Serie A"],
+                             "ps3838": ["Italy - Serie A"]},
+    "soccer_uefa_champs_league": {"betclic": ["Ligue des Champions"], "winamax": ["Ligue des Champions"],
+                                  "unibet-fr": ["Ligue des Champions"], "ps3838": ["UEFA - Champions League"]},
+}
+PS_BASE = "https://api.pulsescore.net/api"
+PS_MONTHLY = int(os.environ.get("PULSESCORE_MONTHLY", 500))
+PS_RESERVE = 15
+NEAR_MIN, MID_MIN, FAR_MIN = 15, 120, 480     # rythme visé : < 90 min du match, < 6 h, au-delà
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS c_events (id TEXT PRIMARY KEY, league TEXT, home TEXT, away TEXT, start TEXT, radar TEXT);
+CREATE TABLE IF NOT EXISTS c_quotes (event TEXT, book TEXT, market TEXT, period TEXT, line TEXT, outcome TEXT,
+  label TEXT, odds REAL, fetched_at TEXT, PRIMARY KEY (event, book, market, period, line, outcome));
+CREATE TABLE IF NOT EXISTS c_picks (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, event TEXT, match TEXT,
+  league TEXT, start TEXT, market TEXT, label TEXT, book TEXT, odds REAL, prob REAL, value REAL, stake_pct REAL,
+  confidence TEXT, boost INTEGER, kind TEXT, notified INTEGER DEFAULT 0, result TEXT, profit_pct REAL, settled_at TEXT,
+  period TEXT, line TEXT, outcome TEXT,
+  UNIQUE(event, label, book));
+"""
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+
+
+# ------------------------------------------------------------------ sources
+class PS:
+    """PulseScore (requêtes REST) avec compteur mensuel."""
+
+    def __init__(self, con, key: str):
+        self.con, self.key, self.last = con, key, 0.0
+
+    def used(self) -> int:
+        return db.kv_get(self.con, f"ps_used:{utcnow():%Y-%m}", 0)
+
+    def budget_today(self) -> int:
+        now = utcnow()
+        nxt = (now.replace(day=28) + timedelta(days=4)).replace(day=1)
+        days_left = max(1, (nxt - now).days + 1)
+        left = max(0, PS_MONTHLY - PS_RESERVE - self.used())
+        spent_today = db.kv_get(self.con, f"ps_day:{now:%Y-%m-%d}", 0)
+        return max(0, int(left / days_left + 0.999) - spent_today) if PS_MONTHLY else 10_000
+
+    def get(self, book: str, path: str, **params):
+        wait = 1.2 - (time.time() - self.last)
+        if wait > 0:
+            time.sleep(wait)
+        r = requests.get(f"{PS_BASE}/{book}/{path}", params=params, timeout=60,
+                         headers={"X-Secret": self.key, "Accept-Encoding": "gzip"})
+        self.last = time.time()
+        now = utcnow()
+        db.kv_set(self.con, f"ps_used:{now:%Y-%m}", self.used() + 1)
+        db.kv_set(self.con, f"ps_day:{now:%Y-%m-%d}", db.kv_get(self.con, f"ps_day:{now:%Y-%m-%d}", 0) + 1)
+        r.raise_for_status()
+        return r.json()
+
+    def events(self, book: str, league_name: str) -> list[dict]:
+        from urllib.parse import quote
+        return self.get(book, f"soccer/leagues/{quote(league_name, safe='')}/events", page=1, limit=50).get("events") or []
+
+
+def _reference_teams(con, league: str) -> list[str]:
+    m = pipeline.get_model(con, league)
+    teams = list(m.teams) if m is not None else []
+    teams += [r["home"] for r in db.rows(con, "SELECT home FROM c_events WHERE league=?", (league,))]
+    return teams
+
+
+def _teams_overlap(evs: list[dict], ref: list[str]) -> float:
+    if not evs or not ref:
+        return 1.0 if evs else 0.0
+    hits = sum(1 for e in evs if any(same_team(e.get("home", ""), t) for t in ref))
+    return hits / len(evs)
+
+
+def fetch_league(con, ps: PS, idx: EventIndex, league: str) -> dict:
+    """Relève les 4 bookmakers d'une compétition au même moment et remplace leurs cotes en base."""
+    rep, now_iso = {}, utcnow().isoformat()
+    for book in BOOKS:
+        names = db.kv_get(con, f"c_name:{book}:{league}")
+        cands = [names] if names else LEAGUE_NAMES.get(league, {}).get(book, [])
+        evs = []
+        for name in cands:
+            try:
+                evs = ps.events(book, name)
+            except requests.HTTPError as e:
+                rep[book] = f"erreur {e.response.status_code}"
+                continue
+            if evs and _teams_overlap(evs, _reference_teams(con, league)) >= 0.4:
+                db.kv_set(con, f"c_name:{book}:{league}", name)
+                break
+            evs = []
+        quotes = []
+        for ev in evs:
+            if ev.get("live"):
+                continue
+            eid = idx.resolve(ev, league)
+            quotes += event_quotes(book, ev, eid, now_iso)
+        _store(con, idx, league, book, quotes, replace=True)
+        rep[book] = f"{len(evs)} matchs, {len(quotes)} cotes"
+    return rep
+
+
+def fetch_oddsapi(con, idx: EventIndex, league: str, key: str) -> str:
+    """1N2 des 3 bookmakers + Pinnacle en 1 crédit (The Odds API), entre deux relevés complets."""
+    books = ",".join(ODDSAPI_BOOKS)
+    r = requests.get(f"https://api.the-odds-api.com/v4/sports/{league}/odds", timeout=30,
+                     params={"apiKey": key, "markets": "h2h", "bookmakers": books, "oddsFormat": "decimal", "dateFormat": "iso"})
+    if r.status_code != 200:
+        return f"erreur {r.status_code}"
+    db.kv_set(con, "oddsapi_remaining", int(float(r.headers.get("x-requests-remaining", 0) or 0)))
+    now_iso, quotes = utcnow().isoformat(), []
+    for ev in r.json():
+        eid = idx.resolve({"home": ev["home_team"], "away": ev["away_team"], "startTime": ev["commence_time"]}, league)
+        for bk in ev.get("bookmakers", []):
+            book = ODDSAPI_BOOKS.get(bk["key"])
+            for mk in bk.get("markets", []):
+                for oc in mk.get("outcomes", []):
+                    o = "HOME" if oc["name"] == ev["home_team"] else "AWAY" if oc["name"] == ev["away_team"] else "DRAW"
+                    lab = {"HOME": "1 (domicile)", "DRAW": "Nul", "AWAY": "2 (extérieur)"}[o]
+                    quotes.append(Quote(eid, book, "MATCH_RESULT", "FULL_TIME", "", o, f"Résultat : {lab}",
+                                        float(oc["price"]), now_iso))
+    _store(con, idx, league, None, quotes, replace=False)
+    return f"{len(quotes)} cotes 1N2"
+
+
+def _store(con, idx: EventIndex, league: str, book: str | None, quotes: list[Quote], replace: bool) -> None:
+    for eid, e in idx.events.items():
+        con.execute("INSERT OR REPLACE INTO c_events(id, league, home, away, start, radar) VALUES(?,?,?,?,?,?)",
+                    (eid, e["league"], e["home"], e["away"], e["start"].isoformat(),
+                     next((r for r, i in idx.by_radar.items() if i == eid), None)))
+    if replace and book:
+        ids = {q.event for q in quotes}
+        for eid in ids:          # une cote absente du nouveau tableau n'est plus proposée (retirée ou suspendue)
+            con.execute("DELETE FROM c_quotes WHERE event=? AND book=?", (eid, book))
+    con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)",
+                    [(q.event, q.book, q.market, q.period, q.line, q.outcome, q.label, q.odds, q.fetched_at) for q in quotes])
+    con.commit()
+
+
+def load_index(con) -> EventIndex:
+    idx = EventIndex()
+    for r in db.rows(con, "SELECT * FROM c_events"):
+        idx.events[r["id"]] = {"home": r["home"], "away": r["away"], "start": datetime.fromisoformat(r["start"]),
+                               "league": r["league"]}
+        if r["radar"]:
+            idx.by_radar[r["radar"]] = r["id"]
+    return idx
+
+
+# ------------------------------------------------------------------ planification
+def schedule(con, key: str) -> dict[str, float]:
+    """Minutes avant le prochain match de chaque compétition (endpoint gratuit /events, toutes les 3 h)."""
+    cache = db.kv_get(con, "c_schedule") or {}
+    if cache.get("at", "") < (utcnow() - timedelta(hours=3)).isoformat() and key:
+        out = {}
+        for lg in LEAGUE_NAMES:
+            try:
+                r = requests.get(f"https://api.the-odds-api.com/v4/sports/{lg}/events", timeout=30,
+                                 params={"apiKey": key, "dateFormat": "iso"})
+                times = sorted(e["commence_time"] for e in r.json()) if r.status_code == 200 else []
+            except Exception:
+                times = []
+            out[lg] = [t for t in times]
+        cache = {"at": utcnow().isoformat(), "kickoffs": out}
+        db.kv_set(con, "c_schedule", cache)
+    now = utcnow()
+    mins = {}
+    for lg, times in (cache.get("kickoffs") or {}).items():
+        fut = [(_utc(t) - now).total_seconds() / 60 for t in times if _utc(t) > now]
+        if fut:
+            mins[lg] = min(fut)
+    return mins
+
+
+def due(con, mins: dict[str, float], source: str) -> list[str]:
+    now, out = utcnow(), []
+    for lg, m in sorted(mins.items(), key=lambda kv: kv[1]):
+        if m > 72 * 60:
+            continue
+        target = NEAR_MIN if m <= 90 else MID_MIN if m <= 360 else FAR_MIN
+        last = db.kv_get(con, f"c_last:{source}:{lg}")
+        if last is None or (now - datetime.fromisoformat(last)).total_seconds() / 60 >= target:
+            out.append(lg)
+    return out
+
+
+# ------------------------------------------------------------------ calcul, notifications, bilan
+def matrices(con, idx: EventIndex, events: dict) -> dict:
+    out = {}
+    for eid, e in events.items():
+        m = pipeline.get_model(con, e["league"])
+        if m is None:
+            continue
+        h, a = match_team(e["home"], m.teams), match_team(e["away"], m.teams)
+        if h and a:
+            out[eid] = m.score_matrix(h, a)
+    return out
+
+
+def compute(con, idx: EventIndex) -> dict:
+    now = utcnow()
+    events = {k: v for k, v in idx.events.items() if v["start"] > now}
+    quotes = [Quote(r["event"], r["book"], r["market"], r["period"], r["line"], r["outcome"], r["label"], r["odds"],
+                    r["fetched_at"]) for r in db.rows(con, "SELECT * FROM c_quotes")
+              if r["event"] in events]
+    cfg = {"min_value": float(os.environ.get("MIN_VALUE", 0.03)), "kelly": float(os.environ.get("KELLY", 0.25)),
+           "max_stake": float(os.environ.get("MAX_STAKE", 0.025)), "max_day": float(os.environ.get("MAX_DAY", 0.10))}
+    return board_engine.evaluate(quotes, events, matrices(con, idx, events), now, cfg)
+
+
+def notify(title: str, body: str, priority: str = "high") -> bool:
+    url = os.environ.get("NTFY_URL")
+    if not url:
+        return False
+    try:
+        requests.post(url, data=body.encode("utf-8"), timeout=20,
+                      params={"title": title, "priority": priority, "tags": "soccer",
+                              **({"click": os.environ["SITE_URL"]} if os.environ.get("SITE_URL") else {})})
+        return True
+    except Exception:
+        return False
+
+
+def _fr(x: float, d: int = 2) -> str:
+    return f"{x:.{d}f}".replace(".", ",")
+
+
+def record_picks(con, play: list) -> int:
+    """Enregistre les nouveaux paris à jouer et envoie une notification pour chacun (une seule fois)."""
+    sent = 0
+    bankroll = float(os.environ.get("BANKROLL", 0) or 0)
+    for b in play:
+        cur = con.execute("INSERT OR IGNORE INTO c_picks(created_at, event, match, league, start, market, label, book, odds,"
+                          " prob, value, stake_pct, confidence, boost, kind, period, line, outcome)"
+                          " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (utcnow().isoformat(), b.event, b.match, b.league, b.start, b.market, b.label, b.book, b.odds,
+                           b.prob, b.value, b.stake_pct, b.confidence, int(b.boost), b.kind, b.period, b.line, b.outcome))
+        if cur.rowcount == 0:
+            continue
+        start = datetime.fromisoformat(b.start).replace(tzinfo=timezone.utc).astimezone(_paris())
+        jours = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."]
+        book = board_engine.NAMES.get(b.book, b.book)
+        min_odds = 1.03 / b.prob
+        lines = [f"{b.match} ({LEAGUES.get(b.league, {}).get('name', b.league)}, {jours[start.weekday()]} {start:%d/%m %H:%M})",
+                 f"Pari : {b.label}",
+                 f"Cote {book} : {_fr(b.odds)} (ne pas jouer sous {_fr(min_odds)})",
+                 f"Mise : {_fr(b.stake_pct * 100, 1)} % de ta bankroll" + (f", soit {_fr(b.stake_pct * bankroll)} €" if bankroll else ""),
+                 f"Chance de gagner {_fr(b.prob * 100, 0)} % · avantage {_fr(b.value * 100, 1)} % · fiabilité {b.confidence}"]
+        if b.boost:
+            lines.append(f"Cote {_fr(b.above_market * 100, 0)} % au-dessus des autres bookmakers : cote boostée ou erreur")
+        if b.others:
+            lines.append("Ailleurs : " + " · ".join(f"{board_engine.NAMES.get(k, k)} {_fr(v)}" for k, v in
+                                                    sorted(b.others.items(), key=lambda kv: -kv[1])))
+        if notify(f"A jouer sur {book} : {_fr(b.stake_pct * 100, 1)} % de ta bankroll", "\n".join(lines)):
+            con.execute("UPDATE c_picks SET notified=1 WHERE event=? AND label=? AND book=?", (b.event, b.label, b.book))
+            sent += 1
+    con.commit()
+    return sent
+
+
+def _paris():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("Europe/Paris")
+    except Exception:
+        return timezone(timedelta(hours=1))
+
+
+def settle(con) -> int:
+    """Règle les paris conseillés terminés quand le pari se déduit du score final (résultats football-data)."""
+    from .board_engine import model_prob
+    import numpy as np
+    from .sources import football_data
+    pending = db.rows(con, "SELECT * FROM c_picks WHERE result IS NULL AND start < ?",
+                      ((utcnow() - timedelta(hours=3)).isoformat(),))
+    if not pending:
+        return 0
+    n = 0
+    frames = {}
+    for p in pending:
+        code = LEAGUES.get(p["league"], {}).get("fd")
+        if not code:
+            continue
+        if code not in frames:
+            try:
+                frames[code] = football_data.load(code)
+            except Exception:
+                frames[code] = None
+        df = frames[code]
+        if df is None or df.empty:
+            continue
+        e = db.rows(con, "SELECT * FROM c_events WHERE id=?", (p["event"],))
+        if not e:
+            continue
+        e = e[0]
+        day = datetime.fromisoformat(e["start"]).date()
+        hit = None
+        for _, r in df.iterrows():
+            d = r.get("Date")
+            d = d.date() if hasattr(d, "date") else None
+            if d and abs((d - day).days) <= 1 and same_team(str(r.get("HomeTeam")), e["home"]) and same_team(str(r.get("AwayTeam")), e["away"]):
+                hit = (int(r["FTHG"]), int(r["FTAG"]))
+                break
+        if hit is None:
+            if datetime.fromisoformat(p["start"]) < utcnow() - timedelta(days=10):
+                con.execute("UPDATE c_picks SET result='non vérifiable', settled_at=? WHERE id=?", (utcnow().isoformat(), p["id"]))
+            continue
+        m = np.zeros((11, 11))
+        m[min(hit[0], 10), min(hit[1], 10)] = 1.0
+        pr = model_prob(p["market"], p["period"] or "FULL_TIME", p["line"] or "", p["outcome"] or "", m)
+        if p["market"] == "DRAW_NO_BET" and hit[0] == hit[1]:
+            res, profit = "remboursé", 0.0
+        elif pr is None:
+            res, profit = "non vérifiable", None
+        elif pr >= 0.999:
+            res, profit = "gagné", p["stake_pct"] * (p["odds"] - 1)
+        elif pr <= 0.001:
+            res, profit = "perdu", -p["stake_pct"]
+        else:
+            res, profit = "remboursé", 0.0
+        con.execute("UPDATE c_picks SET result=?, profit_pct=?, settled_at=? WHERE id=?", (res, profit, utcnow().isoformat(), p["id"]))
+        n += 1
+    con.commit()
+    return n
+
+
+def summary(con) -> dict:
+    rows = db.rows(con, "SELECT * FROM c_picks WHERE result IN ('gagné','perdu','remboursé')")
+    staked = sum(r["stake_pct"] for r in rows)
+    profit = sum(r["profit_pct"] or 0 for r in rows)
+    return {"paris": len(rows), "gagnés": sum(r["result"] == "gagné" for r in rows),
+            "perdus": sum(r["result"] == "perdu" for r in rows), "bénéfice_pct_bankroll": round(profit * 100, 2),
+            "rendement": round(profit / staked, 4) if staked else None,
+            "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL")[0]["n"]}
+
+
+def export(con, res: dict, out: Path, status: dict) -> None:
+    def pack(lst, n):
+        return [b.to_dict() for b in lst[:n]]
+    recent = db.rows(con, "SELECT * FROM c_picks ORDER BY id DESC LIMIT 40")
+    data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
+            "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
+            "play": pack(res["play"], 15), "history": recent, "summary": summary(con),
+            "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk"}
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = out / "data.json.tmp"
+    tmp.write_text(json.dumps(data, ensure_ascii=False, default=str))
+    tmp.replace(out / "data.json")
+
+
+# ------------------------------------------------------------------ un passage
+def run(out: Path) -> dict:
+    t0 = time.time()
+    settings.db_path = str(out / "state.db")
+    con = db.connect()
+    con.executescript(SCHEMA)
+    ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
+    now = utcnow()
+    status = {"passage": now.isoformat() + "Z", "étapes": {}}
+
+    # 1. entretien quotidien
+    if db.kv_get(con, "c_daily") != f"{now:%Y-%m-%d}":
+        try:
+            status["étapes"]["modèles"] = pipeline.cycle_prepare(con)
+        except Exception as e:
+            status["étapes"]["modèles"] = f"erreur : {e}"
+        con.execute("DELETE FROM c_quotes WHERE event IN (SELECT id FROM c_events WHERE start < ?)",
+                    ((now - timedelta(hours=6)).isoformat(),))
+        con.execute("DELETE FROM c_events WHERE start < ?", ((now - timedelta(days=14)).isoformat(),))
+        db.kv_set(con, "c_daily", f"{now:%Y-%m-%d}")
+        con.commit()
+
+    idx = load_index(con)
+    mins = schedule(con, oa_key)
+    fetched = {}
+    # 2. tableaux complets PulseScore : 4 requêtes par compétition, budget réparti sur le mois
+    if ps_key:
+        ps = PS(con, ps_key)
+        for lg in due(con, mins, "ps"):
+            if ps.budget_today() < len(BOOKS):
+                status["étapes"]["PulseScore"] = "crédits du jour utilisés"
+                break
+            try:
+                fetched[lg] = fetch_league(con, ps, idx, lg)
+            except Exception as e:
+                fetched[lg] = f"erreur : {type(e).__name__}"
+            db.kv_set(con, f"c_last:ps:{lg}", utcnow().isoformat())
+            if len(fetched) >= 2:
+                break
+        status["PulseScore"] = {"utilisées ce mois": ps.used(), "limite": PS_MONTHLY}
+    # 3. 1N2 rapide The Odds API (1 crédit par compétition), surtout avant les matchs
+    if oa_key:
+        remaining = db.kv_get(con, "oddsapi_remaining", 500)
+        days_left = max(1, ((now.replace(day=28) + timedelta(days=4)).replace(day=1) - now).days + 1)
+        per_day = max(0, (remaining - 40) / days_left)
+        spent = db.kv_get(con, f"oa_day:{now:%Y-%m-%d}", 0)
+        for lg in due(con, mins, "oa"):
+            if spent + 1 > per_day:
+                break
+            fetched[f"{lg} (1N2)"] = fetch_oddsapi(con, idx, lg, oa_key)
+            spent += 1
+            db.kv_set(con, f"c_last:oa:{lg}", utcnow().isoformat())
+        db.kv_set(con, f"oa_day:{now:%Y-%m-%d}", spent)
+        status["The Odds API"] = {"crédits restants": db.kv_get(con, "oddsapi_remaining")}
+    status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
+
+    # 4-6. calcul, notifications, bilan
+    res = compute(con, idx)
+    status["étapes"]["notifications"] = record_picks(con, res["play"])
+    status["étapes"]["paris réglés"] = settle(con)
+    status["prochains matchs (min)"] = {LEAGUES.get(k, {}).get("name", k): round(v) for k, v in sorted(mins.items(), key=lambda kv: kv[1])}
+    status["dernières cotes"] = db.rows(con, "SELECT MAX(fetched_at) t FROM c_quotes")[0]["t"]
+    status["durée (s)"] = round(time.time() - t0, 1)
+    export(con, res, out, status)
+    con.commit()
+    con.close()
+    return status
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="live")
+    a = ap.parse_args()
+    st = run(Path(a.out))
+    print(json.dumps(st, ensure_ascii=False, indent=1, default=str))
+
+
+if __name__ == "__main__":
+    main()

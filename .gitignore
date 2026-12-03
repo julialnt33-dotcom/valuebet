@@ -1,0 +1,9 @@
+.env
+*.db
+*.db-*
+data/
+live/
+mcp/
+__pycache__/
+.venv/
+*.log
