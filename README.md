@@ -43,6 +43,16 @@ prédictions et mesure sa propre qualité dans le temps.
 - Niveaux affichés : débutant (< 50), en apprentissage, fiable (≥ 300 vérifiés et CLV > 0), à surveiller (CLV < 0).
 - Correctif : le règlement des paris utilisait des noms de colonnes que le chargeur football-data renomme, donc aucun pari n'était réglé. C'est corrigé, et les paris de mi-temps sont maintenant réglés aussi.
 
+**Application (téléphone et ordinateur)**
+- Le site est une application installable (PWA) : `manifest.webmanifest`, icônes, `sw.js` (fonctionne hors ligne avec la dernière copie des données, affiche les notifications).
+- Installation : iPhone, Safari → Partager → Sur l'écran d'accueil (iOS 16.4 ou plus récent pour les notifications) ; Mac, Safari → Fichier → Ajouter au Dock, ou Chrome → icône d'installation ; Android, Chrome → Installer l'application.
+- Notifications de l'application (Web Push, `valuebet/push.py`) :
+  - clés VAPID dérivées d'un secret existant (`VAPID_SEED`, sinon `NTFY_URL`), jamais écrites ;
+  - l'application dépose son abonnement sur un canal ntfy relais, relevé à chaque passage (15 min) ; une notification de bienvenue confirme l'activation ;
+  - seuls les services officiels (Apple, Google, Mozilla, Microsoft) sont acceptés, 30 appareils au maximum ;
+  - ntfy n'est plus utilisé dès qu'au moins un appareil est abonné (secours sinon).
+- Changer le secret `NTFY_URL` change les clés : il faut alors réactiver les notifications sur chaque appareil.
+
 **Réglages GitHub**
 - Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
 - Mise en service le 4 décembre 2026 : premier passage réussi (≈ 20 000 cotes sur 4 bookmakers, 6 paris à jouer). Le service local du Mac est passé en `AUTO_SCHEDULER=0` (plus de relevés ni de notifications en double) ; son site reste consultable sur http://localhost:8000.

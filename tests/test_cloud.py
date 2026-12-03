@@ -134,3 +134,20 @@ def test_clv_needs_newer_odds():
     clv = {r["book"]: r["clv"] for r in con.execute("SELECT * FROM c_track")}
     assert clv["betclic"] is not None and clv["betclic"] > 0.1      # Pinnacle a baissé ensuite : la cote prise battait la clôture
     assert clv["winamax"] is None                                    # aucune cote plus récente que le pronostic
+
+
+def test_push_keys_and_subscriptions(monkeypatch):
+    import sqlite3
+    from valuebet import push
+    monkeypatch.setenv("NTFY_URL", "https://ntfy.sh/secret-topic")
+    priv, pub = push.keys()
+    priv2, pub2 = push.keys()
+    assert pub == pub2 and len(pub) == 87                    # clé déterministe, point P-256 non compressé
+    assert push.topic(pub).startswith("valuebet-sub-")
+    ok = {"endpoint": "https://web.push.apple.com/abc", "keys": {"p256dh": "B" * 87, "auth": "a" * 22}}
+    bad = {"endpoint": "https://evil.example.com/abc", "keys": {"p256dh": "B" * 87, "auth": "a" * 22}}
+    assert push._valid(ok) and not push._valid(bad)
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(push.SCHEMA)
+    assert push.count(con) == 0 and push.send(con, "t", "b") == 0

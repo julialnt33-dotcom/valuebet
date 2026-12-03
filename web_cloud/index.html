@@ -5,12 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>ValueBet</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#16181d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ValueBet">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <style>
 :root{--bg:#f6f4ef;--card:#fff;--ink:#16181d;--mut:#6b6f78;--line:#e7e3da;--green:#0f7a4a;--green-bg:#e3f3ea;
   --amber:#a35a00;--amber-bg:#fff1dc;--red:#b3261e;--red-bg:#fde8e6;--ink2:#2b2f38}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-header{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 16px 0;border-bottom:1px solid var(--line)}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(14px + env(safe-area-inset-top)) 16px 0;border-bottom:1px solid var(--line)}
+.bell{border:1px solid var(--line);background:var(--card);border-radius:10px;width:36px;height:36px;display:grid;place-items:center;cursor:pointer;position:relative;flex:none}
+.bell.on::after{content:"";position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--green)}
+.bell.off::after{content:"";position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:#e08a00}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 14px}
+.panel h3{margin:0 0 6px;font-size:15px}
+.panel ol{margin:6px 0 0;padding-left:20px;font-size:13.5px}
+.btn{border:0;border-radius:10px;padding:10px 14px;font:600 14px inherit;background:var(--ink);color:#fff;cursor:pointer;margin-top:10px}
+.btn.ghost{background:none;color:var(--mut);border:1px solid var(--line)}
 .top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;max-width:860px;margin:0 auto}
 h1{font-size:20px;margin:0;letter-spacing:-.02em}
 h1 span{color:var(--green)}
@@ -65,7 +81,8 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px}
 </head>
 <body>
 <header>
-  <div class="top"><h1>Value<span>Bet</span></h1><div class="upd" id="upd">chargement…</div></div>
+  <div class="top"><h1>Value<span>Bet</span></h1><div style="display:flex;gap:10px;align-items:center"><div class="upd" id="upd">chargement…</div>
+    <button class="bell" id="bell" aria-label="Notifications" title="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button></div></div>
   <nav>
     <button data-v="stats">Meilleures cotes<span class="n" id="n-stats">–</span></button>
     <button data-v="errors">Erreurs &amp; boosts<span class="n" id="n-errors">–</span></button>
@@ -82,7 +99,9 @@ const pct = (x,d=0) => x==null ? "–" : (x*100).toFixed(d).replace(".", ",")+" 
 const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replace(".", ",")+" %";
 const when = s => { const d=new Date(s.endsWith("Z")?s:s+"Z"); return d.toLocaleDateString("fr-FR",{weekday:"short",day:"2-digit",month:"2-digit"})+" "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-new Date(s.endsWith("Z")?s:s+"Z"))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-let DATA=null, view=(()=>{try{return localStorage.getItem("v")||"play"}catch(e){return "play"}})();
+const VIEWS=["stats","errors","play","learn"];
+let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{return localStorage.getItem("v")||"play"}catch(e){return "play"}})();
+let showPanel=false;
 let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
 
 function book(b){ return `<span class="book ${esc(b)}">${esc(b)}</span>`; }
@@ -123,9 +142,9 @@ function cardPlay(b){
 function render(){
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on", x.dataset.v===view));
   if(!DATA){ $("#main").innerHTML=`<div class="empty"><b>Chargement…</b></div>`; return; }
-  if(view==="learn"){ $("#main").innerHTML = learnBlock(); return; }
+  if(view==="learn"){ $("#main").innerHTML = (showPanel ? pushPanel() : "") + learnBlock(); bindPanel(); return; }
   const list = DATA[view]||[];
-  let h = `<p class="intro">${INTRO[view]}</p>`;
+  let h = (showPanel ? pushPanel() : "") + `<p class="intro">${INTRO[view]}</p>`;
   if(view==="play") h += `<label class="bank">Ma bankroll : <input id="bk" type="number" min="0" step="10" value="${bankroll||""}" placeholder="ex. 500"> €</label>`;
   if(!list.length){
     h += `<div class="empty"><b>${view==="play"?"Aucun pari à jouer pour l'instant":"Rien pour l'instant"}</b>${view==="play"?"Aucune cote ne donne un avantage assez net et sûr. Le site continue de surveiller et t'enverra une notification dès qu'il y en a une.":"La liste se remplit à la prochaine vérification des cotes."}</div>`;
@@ -138,6 +157,7 @@ function render(){
     <details><summary>État du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(st,null,1))}</pre></details>
     Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.</div>`;
   $("#main").innerHTML = h;
+  bindPanel();
   const bk=$("#bk"); if(bk) bk.onchange=()=>{ bankroll=+bk.value||0; try{localStorage.setItem("bankroll",bankroll)}catch(e){}; render(); };
 }
 const LVL = {"débutant":"Il commence : il lui faut une cinquantaine de pronostics vérifiés avant de tirer des conclusions.",
@@ -173,6 +193,68 @@ function historyBlock(){
   <div><b>${s["en_attente"]??0}</b><span>en attente</span></div></div>
   ${hist.length?`<table><tr><th>Match</th><th>Pari</th><th>Cote</th><th>Mise</th><th>Résultat</th></tr>${hist.slice(0,20).map(p=>`<tr><td>${esc(p.match)}</td><td>${esc(p.label)}<br><span class="match">${esc({"betclic":"Betclic","winamax":"Winamax","unibet-fr":"Unibet"}[p.book]||p.book)}</span></td><td>${num(p.odds)}</td><td>${num(p.stake_pct*100,1)} %</td><td>${esc(p.result||"en attente")}</td></tr>`).join("")}</table>`:""}`;
 }
+// ------------------------------------------------------------ application et notifications
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const LS = (k,v) => { try{ if(v===undefined) return localStorage.getItem(k); if(v===null) localStorage.removeItem(k); else localStorage.setItem(k,v);}catch(e){} };
+let pushState = "inconnu", pushMsg = "";
+function b64u8(s){ s=s.replace(/-/g,"+").replace(/_/g,"/"); s+= "=".repeat((4-s.length%4)%4); const r=atob(s); return Uint8Array.from(r, c=>c.charCodeAt(0)); }
+function device(){ const u=navigator.userAgent; return (/iPhone/.test(u)?"iPhone":/iPad/.test(u)?"iPad":/Android/.test(u)?"Android":/Mac/.test(u)?"Mac":/Windows/.test(u)?"PC":"appareil")+(standalone?" (app)":" (navigateur)"); }
+async function refreshPush(){
+  if(!pushOK){ pushState = isIOS && !standalone ? "installer" : "impossible"; return paintBell(); }
+  if(isIOS && !standalone){ pushState="installer"; return paintBell(); }
+  const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+  pushState = Notification.permission==="denied" ? "refusé" : (sub && LS("pushKey")===DATA?.push?.key ? "actif" : "inactif");
+  if(pushState==="actif" && Date.now()-(+LS("pushSent")||0) > 7*864e5) sendSub(sub);   // rappel hebdomadaire
+  paintBell();
+}
+async function sendSub(sub, action){
+  const P = DATA?.push; if(!P) throw new Error("serveur pas prêt");
+  const r = await fetch("https://ntfy.sh/"+P.topic, {method:"POST", body: JSON.stringify({sub: sub.toJSON(), device: device(), action})});
+  if(!r.ok) throw new Error("relais "+r.status);
+  if(!action) LS("pushSent", String(Date.now()));
+}
+async function enablePush(){
+  try{
+    pushMsg = "Activation…"; render();
+    const P = DATA?.push; if(!P?.key) throw new Error("le serveur n'a pas encore publié sa clé, réessaie dans 15 min");
+    const perm = await Notification.requestPermission();
+    if(perm!=="granted"){ pushMsg="Notifications refusées. Autorise-les dans les réglages de l'appareil pour ValueBet."; return refreshPush().then(render); }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if(sub && LS("pushKey")!==P.key){ await sub.unsubscribe(); sub=null; }
+    if(!sub) sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:b64u8(P.key)});
+    await sendSub(sub); LS("pushKey", P.key);
+    pushMsg = "C'est fait. Une notification de bienvenue arrive dans les 15 minutes : elle confirme que tout marche.";
+  }catch(e){ pushMsg = "Échec : "+e.message; }
+  await refreshPush(); render();
+}
+async function disablePush(){
+  try{ const reg=await navigator.serviceWorker.ready; const sub=await reg.pushManager.getSubscription();
+    if(sub){ await sendSub(sub,"remove").catch(()=>{}); await sub.unsubscribe(); } LS("pushKey",null); pushMsg="Notifications désactivées sur cet appareil."; }
+  catch(e){ pushMsg="Échec : "+e.message; }
+  await refreshPush(); render();
+}
+function paintBell(){ const b=$("#bell"); b.classList.toggle("on", pushState==="actif"); b.classList.toggle("off", pushState!=="actif"); }
+function pushPanel(){
+  let h = `<div class="panel"><h3>Notifications de l'application</h3>`;
+  if(pushState==="installer") h += `<div class="match">Sur iPhone, les notifications ne marchent que depuis l'application installée :</div>
+    <ol><li>Ouvre cette page dans <b>Safari</b>.</li><li>Touche <b>Partager</b> (carré avec une flèche), puis <b>Sur l'écran d'accueil</b>, puis <b>Ajouter</b>.</li>
+    <li>Ouvre <b>ValueBet</b> depuis l'écran d'accueil et touche la cloche.</li></ol>`;
+  else if(pushState==="impossible") h += `<div class="match">Ce navigateur ne gère pas les notifications. Utilise Safari, Chrome ou Edge, de préférence avec l'application installée.</div>`;
+  else if(pushState==="refusé") h += `<div class="match">Les notifications ont été refusées pour ValueBet. Réautorise-les dans les réglages de l'appareil (Notifications → ValueBet), puis reviens ici.</div><button class="btn" data-a="on">Réessayer</button>`;
+  else if(pushState==="actif") h += `<div class="match">Activées sur cet appareil (${esc(device())}). Tu es prévenu dès qu'un pari mérite au moins ${num((DATA.min_stake||0.01)*100,0)} % de ta bankroll.${DATA.push?.devices!=null?` Appareils enregistrés : ${DATA.push.devices}.`:""}</div><button class="btn ghost" data-a="off">Désactiver sur cet appareil</button>`;
+  else h += `<div class="match">Reçois une notification sur cet appareil dès qu'un pari mérite au moins ${num((DATA?.min_stake||0.01)*100,0)} % de ta bankroll.</div><button class="btn" data-a="on">Activer les notifications</button>`;
+  if(!standalone && pushState!=="installer") h += `<div class="match" style="margin-top:10px">Astuce : installe ValueBet comme une application. Sur Mac avec Safari : menu Fichier → <b>Ajouter au Dock</b>. Avec Chrome : icône d'installation dans la barre d'adresse. Sur Android : menu ⋮ → <b>Installer l'application</b>.</div>`;
+  if(pushMsg) h += `<div class="match" style="margin-top:8px;color:var(--ink)">${esc(pushMsg)}</div>`;
+  return h + `</div>`;
+}
+function bindPanel(){ document.querySelectorAll(".panel [data-a]").forEach(b=>b.onclick=()=> b.dataset.a==="on"?enablePush():disablePush()); }
+$("#bell").onclick = ()=>{ showPanel=!showPanel; render(); window.scrollTo(0,0); };
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+window.addEventListener("hashchange", ()=>{ const v=location.hash.slice(1); if(VIEWS.includes(v)){ view=v; render(); } });
+
 async function load(){
   try{
     const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
@@ -180,6 +262,7 @@ async function load(){
     for(const k of ["stats","errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
   }catch(e){ $("#upd").textContent = "données indisponibles"; }
   render();
+  if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
 }
 document.querySelectorAll("nav button").forEach(x=>x.onclick=()=>{ view=x.dataset.v; try{localStorage.setItem("v",view)}catch(e){}; render(); window.scrollTo(0,0); });
 load(); setInterval(load, 120000);

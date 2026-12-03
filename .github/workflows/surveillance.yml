@@ -59,7 +59,7 @@ jobs:
 
       - name: Publier la page et l'état
         run: |
-          cp web_cloud/index.html live/index.html
+          cp web_cloud/* live/
           touch live/.nojekyll
           cd live
           git init -q -b live

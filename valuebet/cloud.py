@@ -30,7 +30,7 @@ from pathlib import Path
 
 import requests
 
-from . import board_engine, db, learning, pipeline
+from . import board_engine, db, learning, pipeline, push
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .teams import match_team, same_team
@@ -264,7 +264,12 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
     return board_engine.evaluate(quotes, events, matrices(con, idx, events), now, cfg)
 
 
-def notify(title: str, body: str, priority: str = "high") -> bool:
+def notify(title: str, body: str, priority: str = "high", con=None, tag: str | None = None) -> bool:
+    """Notification de l'application ValueBet sur les appareils abonnés ; ntfy en secours s'il n'y en a aucun."""
+    if con is not None and push.count(con):
+        site = os.environ.get("SITE_URL")
+        if push.send(con, title, body, url=(site + "#play") if site else None, tag=tag):
+            return True
     url = os.environ.get("NTFY_URL")
     if not url:
         return False
@@ -307,7 +312,8 @@ def record_picks(con, play: list) -> int:
         if b.others:
             lines.append("Ailleurs : " + " · ".join(f"{board_engine.NAMES.get(k, k)} {_fr(v)}" for k, v in
                                                     sorted(b.others.items(), key=lambda kv: -kv[1])))
-        if notify(f"A jouer sur {book} : {_fr(b.stake_pct * 100, 1)} % de ta bankroll", "\n".join(lines)):
+        if notify(f"À jouer sur {book} : {_fr(b.stake_pct * 100, 1)} % de ta bankroll", "\n".join(lines), con=con,
+                  tag=f"{b.event}|{b.label}|{b.book}"[:60]):
             con.execute("UPDATE c_picks SET notified=1 WHERE event=? AND label=? AND book=?", (b.event, b.label, b.book))
             sent += 1
     con.commit()
@@ -392,7 +398,7 @@ def summary(con) -> dict:
             "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL")[0]["n"]}
 
 
-def export(con, res: dict, out: Path, status: dict, learn: dict | None = None) -> None:
+def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, vapid_pub: str | None = None) -> None:
     def pack(lst, n):
         return [b.to_dict() for b in lst[:n]]
     recent = db.rows(con, "SELECT * FROM c_picks ORDER BY id DESC LIMIT 40")
@@ -400,6 +406,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None) -
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
+            "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk"}
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / "data.json.tmp"
@@ -414,9 +421,13 @@ def run(out: Path) -> dict:
     con = db.connect()
     con.executescript(SCHEMA)
     con.executescript(learning.SCHEMA)
+    con.executescript(push.SCHEMA)
     ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
     now = utcnow()
     status = {"passage": now.isoformat() + "Z", "étapes": {}}
+    _, vapid_pub = push.keys()
+    if vapid_pub:
+        status["application"] = {"nouveaux appareils": push.collect(con, vapid_pub)}
 
     # 1. entretien quotidien
     if db.kv_get(con, "c_daily") != f"{now:%Y-%m-%d}":
@@ -486,7 +497,7 @@ def run(out: Path) -> dict:
     status["dernières cotes"] = db.rows(con, "SELECT MAX(fetched_at) t FROM c_quotes")[0]["t"]
     status["durée (s)"] = round(time.time() - t0, 1)
     status["apprentissage"] = {"niveau": learn["level"], "vérifiés": learn["n_vérifiés"], "clôturés": learn["n_clôturés"]}
-    export(con, res, out, status, learn)
+    export(con, res, out, status, learn, vapid_pub)
     con.commit()
     con.close()
     return status

@@ -1,0 +1,159 @@
+"""Notifications de l'application ValueBet (Web Push), sans serveur et sans nouveau secret.
+
+- Clés VAPID : dérivées de façon déterministe d'un secret déjà présent (VAPID_SEED, sinon NTFY_URL, sinon
+  PULSESCORE_KEY). La clé privée n'est jamais écrite nulle part ; seule la clé publique est publiée dans
+  data.json pour que l'application puisse s'abonner.
+- Abonnements : l'application installée (téléphone, ordinateur) envoie son abonnement sur un canal ntfy dédié
+  (relais public, les messages y restent 12 h). Chaque passage (15 min) les relève et les garde dans la base.
+  Seuls les abonnements des services de notification officiels (Apple, Google, Mozilla, Microsoft) sont acceptés.
+- Envoi : pywebpush. Un abonnement refusé par le service (appareil désinstallé : 404/410) est supprimé.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
+
+import requests
+
+from . import db
+
+log = logging.getLogger(__name__)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS c_subs (endpoint TEXT PRIMARY KEY, sub TEXT, device TEXT, added_at TEXT,
+  last_ok TEXT, fails INTEGER DEFAULT 0);
+"""
+PUSH_HOSTS = ("web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com", "notify.windows.com",
+              "push.services.mozilla.com", "android.googleapis.com")
+MAX_SUBS = 30
+NTFY = "https://ntfy.sh"
+
+
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _seed() -> bytes | None:
+    for k in ("VAPID_SEED", "NTFY_URL", "PULSESCORE_KEY"):
+        v = (os.environ.get(k) or "").strip()
+        if v:
+            return hashlib.sha256(b"valuebet-vapid-v1|" + v.encode()).digest()
+    return None
+
+
+def keys():
+    """(clé privée cryptography, clé publique base64url) ou (None, None) sans secret."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization
+    seed = _seed()
+    if seed is None:
+        return None, None
+    n = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551   # ordre de la courbe P-256
+    d = int.from_bytes(seed, "big") % (n - 1) + 1
+    priv = ec.derive_private_key(d, ec.SECP256R1())
+    pub = priv.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    return priv, _b64(pub)
+
+
+def topic(public_key: str) -> str:
+    """Canal ntfy où l'application dépose ses abonnements (dérivé de la clé publique, donc connu de la page)."""
+    return "valuebet-sub-" + hashlib.sha256(public_key.encode()).hexdigest()[:20]
+
+
+def _valid(sub: dict) -> bool:
+    try:
+        u = urlparse(sub["endpoint"])
+        return u.scheme == "https" and any(u.hostname == h or u.hostname.endswith("." + h) for h in PUSH_HOSTS) \
+            and len(sub["keys"]["p256dh"]) > 40 and len(sub["keys"]["auth"]) > 10
+    except Exception:
+        return False
+
+
+def collect(con, public_key: str) -> int:
+    """Relève les nouveaux abonnements déposés par l'application. Renvoie le nombre d'appareils ajoutés."""
+    since = db.kv_get(con, "push_since") or "13h"
+    try:
+        r = requests.get(f"{NTFY}/{topic(public_key)}/json", params={"poll": "1", "since": since}, timeout=20)
+        r.raise_for_status()
+    except Exception as e:
+        log.warning("Abonnements : relais injoignable (%s)", e)
+        return 0
+    added, last = [], None
+    for line in r.text.splitlines():
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("event") != "message":
+            continue
+        last = m.get("id") or last
+        try:
+            payload = json.loads(m.get("message", ""))
+        except ValueError:
+            continue
+        sub, device = payload.get("sub") or {}, str(payload.get("device", ""))[:60]
+        if payload.get("action") == "remove" and isinstance(sub, dict):
+            con.execute("DELETE FROM c_subs WHERE endpoint=?", (sub.get("endpoint"),))
+            continue
+        if not isinstance(sub, dict) or not _valid(sub):
+            continue
+        n = db.rows(con, "SELECT COUNT(*) n FROM c_subs")[0]["n"]
+        exists = db.rows(con, "SELECT 1 FROM c_subs WHERE endpoint=?", (sub["endpoint"],))
+        if exists:
+            con.execute("UPDATE c_subs SET sub=?, device=? WHERE endpoint=?", (json.dumps(sub), device, sub["endpoint"]))
+            continue
+        if n >= MAX_SUBS:
+            continue
+        con.execute("INSERT INTO c_subs(endpoint, sub, device, added_at) VALUES(?,?,?,?)",
+                    (sub["endpoint"], json.dumps(sub), device, datetime.now(timezone.utc).isoformat()))
+        added.append(sub)
+    if last:
+        db.kv_set(con, "push_since", last)
+    con.commit()
+    for sub in added:
+        send(con, "ValueBet", "Notifications activées sur cet appareil. Tu seras prévenu dès qu'un pari mérite au moins 1 % de ta bankroll.",
+             only=sub["endpoint"], tag="bienvenue")
+    return len(added)
+
+
+def count(con) -> int:
+    return db.rows(con, "SELECT COUNT(*) n FROM c_subs")[0]["n"]
+
+
+def send(con, title: str, body: str, url: str | None = None, tag: str | None = None, only: str | None = None) -> int:
+    """Envoie une notification à tous les appareils abonnés. Renvoie le nombre d'envois réussis."""
+    from pywebpush import WebPushException, webpush
+    from py_vapid import Vapid
+    priv, _ = keys()
+    if priv is None:
+        return 0
+    vapid = Vapid(private_key=priv)
+    subs = db.rows(con, "SELECT * FROM c_subs" + (" WHERE endpoint=?" if only else ""), (only,) if only else ())
+    data = json.dumps({"title": title, "body": body, "url": url or os.environ.get("SITE_URL", "./"), "tag": tag})
+    ok = 0
+    for s in subs:
+        try:
+            webpush(json.loads(s["sub"]), data, vapid_private_key=vapid, ttl=6 * 3600,
+                    vapid_claims={"sub": "mailto:valuebet@users.noreply.github.com"}, headers={"Urgency": "high"},
+                    timeout=20)
+            con.execute("UPDATE c_subs SET last_ok=?, fails=0 WHERE endpoint=?",
+                        (datetime.now(timezone.utc).isoformat(), s["endpoint"]))
+            ok += 1
+        except WebPushException as e:
+            code = getattr(e.response, "status_code", None)
+            if code in (404, 410):
+                con.execute("DELETE FROM c_subs WHERE endpoint=?", (s["endpoint"],))
+            else:
+                con.execute("UPDATE c_subs SET fails=fails+1 WHERE endpoint=?", (s["endpoint"],))
+                log.warning("Notification refusée (%s)", code)
+        except Exception as e:
+            con.execute("UPDATE c_subs SET fails=fails+1 WHERE endpoint=?", (s["endpoint"],))
+            log.warning("Notification impossible : %s", type(e).__name__)
+    con.execute("DELETE FROM c_subs WHERE fails >= 20")
+    con.commit()
+    return ok
