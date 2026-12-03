@@ -23,7 +23,8 @@ _load_dotenv(ROOT / ".env")
 
 
 def _env(name: str, default: str) -> str:
-    return os.environ.get(name, default)
+    v = os.environ.get(name)
+    return default if v is None or v.strip() == "" else v   # variable vide (ex. secret non défini) = valeur par défaut
 
 
 def _f(name: str, default: float) -> float:
