@@ -31,7 +31,9 @@ prédictions et mesure sa propre qualité dans le temps.
 3. **À jouer** : paris dont l'avantage reste positif une fois l'incertitude retirée. La mise est un Kelly fractionné (¼), plafonnée à 2,5 % par pari et 10 % par jour, et monte avec l'avantage.
 
 **Réglages GitHub**
-- Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`.
+- Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
+- Mise en service le 4 décembre 2026 : premier passage réussi (≈ 20 000 cotes sur 4 bookmakers, 6 paris à jouer). Le service local du Mac est passé en `AUTO_SCHEDULER=0` (plus de relevés ni de notifications en double) ; son site reste consultable sur http://localhost:8000.
+- Site : https://julialnt33-dotcom.github.io/valuebet/
 - Variable facultative : `BANKROLL`, pour afficher la mise en € dans les notifications.
 - Pages : branche `live`, dossier racine.
 
