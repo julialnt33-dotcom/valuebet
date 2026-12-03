@@ -59,3 +59,78 @@ def test_player_markets_match_across_books():
     qa = event_quotes("betclic", a, idx.resolve(a, "soccer_france_ligue_one"), T)
     qb = event_quotes("ps3838", b, idx.resolve(b, "soccer_france_ligue_one"), T)
     assert qa[0].sel == qb[0].sel
+
+
+# ------------------------------------------------------------------ apprentissage
+def test_learning_corrects_overconfident_category():
+    import sqlite3
+    from valuebet import learning
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(learning.SCHEMA)
+    # 200 pronostics « marché · joueurs » annoncés à 40 % qui ne gagnent que 25 % du temps, CLV négative
+    for i in range(200):
+        con.execute("INSERT INTO c_track(event,label,book,start,market,period,line,outcome,cat,prob,prob_raw,odds,clv,won)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (f"e{i}", "x", "winamax", "2026-01-01T00:00:00", "ANYTIME_GOALSCORER", "FULL_TIME", "", "p:x",
+                     "marché · joueurs", 0.4, 0.4, 2.8, -0.08, 1.0 if i % 4 == 0 else 0.0))
+    st = learning.fit(con)
+    c = st["cats"]["marché · joueurs"]
+    assert st["global_delta"] + c["delta"] < -0.4          # chances nettement baissées
+    assert c["trust"] < 0.85 and c["disabled"]               # mises réduites, type mis de côté
+    assert st["level"] == "à surveiller"
+
+
+def test_learning_shrinks_with_few_samples():
+    import sqlite3
+    from valuebet import learning
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(learning.SCHEMA)
+    for i in range(5):        # 5 pertes seulement : la correction doit rester faible
+        con.execute("INSERT INTO c_track(event,label,book,start,market,period,line,outcome,cat,prob,prob_raw,odds,clv,won)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"e{i}", "x", "betclic", "2026-01-01T00:00:00",
+                    "MATCH_RESULT", "FULL_TIME", "", "HOME", "Pinnacle · résultat", 0.5, 0.5, 2.1, 0.02, 0.0))
+    st = learning.fit(con)
+    c = st["cats"]["Pinnacle · résultat"]
+    assert abs(st["global_delta"] + c["delta"]) < 0.3 and not c["disabled"] and c["trust"] >= 1.0
+
+
+def test_learner_adjust_and_results():
+    from valuebet import learning
+    from valuebet.board_engine import Bet
+    b = Bet(event="e", match="A – B", league="l", start="2026-01-01T00:00:00", market="MATCH_RESULT", label="1",
+            book="betclic", odds=2.2, prob=0.5, fair_odds=2.0, value=0.1, value_low=0.05, confidence="élevée",
+            sources={"Pinnacle": 0.5, "modèle": None, "marché": 0.5}, outcome="HOME")
+    learning.Learner({"global_delta": 0.0, "cats": {"Pinnacle · résultat": {"delta": -0.2, "trust": 0.7, "n_res": 80}}}).adjust(b)
+    assert b.prob < 0.5 and b.prob_raw == 0.5 and b.trust == 0.7 and b.confidence == "moyenne"
+    assert learning.outcome_result("MATCH_RESULT", "FULL_TIME", "", "HOME", (2, 1, 0, 1)) == 1.0
+    assert learning.outcome_result("MATCH_RESULT", "FIRST_HALF", "", "HOME", (2, 1, 0, 1)) == 0.0
+    assert learning.outcome_result("OVER_UNDER", "SECOND_HALF", "2.5", "OVER", (2, 1, 0, 1)) == 0.0
+    assert learning.outcome_result("DRAW_NO_BET", "FULL_TIME", "", "HOME", (1, 1, 0, 0)) == 0.5
+
+
+def test_clv_needs_newer_odds():
+    """Sans cote relevée après le pronostic, pas de CLV (sinon le pronostic se validerait lui-même)."""
+    import sqlite3
+    from datetime import datetime
+    from valuebet import learning
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(learning.SCHEMA)
+    con.executescript("CREATE TABLE c_quotes (event TEXT, book TEXT, market TEXT, period TEXT, line TEXT, outcome TEXT,"
+                      " label TEXT, odds REAL, fetched_at TEXT)")
+    for t, home_ps in (("2026-01-01T10:00:00", 2.0), ("2026-01-01T19:00:00", 1.8)):
+        for bk, o in (("ps3838", home_ps), ("betclic", 2.2)):
+            con.execute("DELETE FROM c_quotes WHERE book=? AND outcome='HOME'", (bk,))
+            con.execute("INSERT INTO c_quotes VALUES('e',?,'MATCH_RESULT','FULL_TIME','','HOME','1',?,?)", (bk, o, t))
+            con.execute("DELETE FROM c_quotes WHERE book=? AND outcome='AWAY'", (bk,))
+            con.execute("INSERT INTO c_quotes VALUES('e',?,'MATCH_RESULT','FULL_TIME','','AWAY','2',?,?)", (bk, 1 / (1.03 - 1 / o), t))
+    for first in ("2026-01-01T10:00:00", "2026-01-01T19:00:00"):
+        con.execute("INSERT INTO c_track(event,label,book,start,market,period,line,outcome,cat,first_at,odds,prob,prob_raw)"
+                    " VALUES('e','1',?,?,'MATCH_RESULT','FULL_TIME','','HOME','x',?,2.2,0.5,0.5)",
+                    ("betclic" if first < "2026-01-01T12" else "winamax", "2026-01-01T20:00:00", first))
+    learning.close(con, datetime(2026, 1, 1, 21))
+    clv = {r["book"]: r["clv"] for r in con.execute("SELECT * FROM c_track")}
+    assert clv["betclic"] is not None and clv["betclic"] > 0.1      # Pinnacle a baissé ensuite : la cote prise battait la clôture
+    assert clv["winamax"] is None                                    # aucune cote plus récente que le pronostic

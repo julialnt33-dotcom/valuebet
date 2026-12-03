@@ -50,6 +50,7 @@ jobs:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
           BANKROLL: ${{ vars.BANKROLL }}
+          PLAY_MIN_STAKE: ${{ vars.PLAY_MIN_STAKE }}
           SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
           LEAGUES: soccer_france_ligue_one,soccer_epl,soccer_spain_la_liga,soccer_italy_serie_a,soccer_uefa_champs_league,soccer_france_ligue_two
           DEMO: "0"

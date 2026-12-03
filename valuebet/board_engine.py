@@ -62,6 +62,9 @@ class Bet:
     period: str = "FULL_TIME"
     line: str = ""
     outcome: str = ""
+    cat: str = ""                   # type de pari pour l'apprentissage (source · famille)
+    trust: float = 1.0              # multiplicateur de mise appris (×0,5 à ×1,5)
+    prob_raw: float = 0.0           # probabilité avant la correction apprise
 
     def to_dict(self) -> dict:
         d = self.__dict__.copy()
@@ -275,6 +278,8 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                     above_market=above, boost=boost, fetched_at=q.fetched_at, why=why,
                     period=sel[2], line=sel[3], outcome=sel[4],
                     market_edge=(q.odds * p_cons - 1) if p_cons is not None else 0.0)
+            if cfg.get("learner") is not None:
+                cfg["learner"].adjust(b)
             if (p_sharp is not None or p_model is not None) and conf != "faible":
                 stats.append(b)
             if p_cons is not None and n_ref >= 2 and q.odds <= MAX_ODDS_ERRORS:
@@ -308,7 +313,7 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
     for b in sorted(pool.values(), key=lambda b: -_score(b)):
         if per_match[b.event] >= 2 or any(p.event == b.event and p.label == b.label for p in play):
             continue
-        stake = min(cap, _kelly(p_low(b), b.odds, frac))
+        stake = min(cap, _kelly(p_low(b), b.odds, frac) * b.trust)
         stake = min(stake, day_cap - total)
         if stake < 0.002:
             continue

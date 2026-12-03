@@ -11,7 +11,9 @@
   4. calcul des deux volets et de la page « À jouer » (board_engine.py) ;
   5. notification ntfy pour chaque nouveau pari à jouer (jamais deux fois le même) ;
   6. règlement des paris conseillés terminés et bilan ;
-  7. écriture de data.json, lu par la page web.
+  7. apprentissage (learning.py) : chaque pronostic est suivi jusqu'à la clôture (CLV) et au résultat, et le
+     modèle corrige ses probabilités et ses mises par type de pari ;
+  8. écriture de data.json, lu par la page web.
 Clés : variables d'environnement (secrets GitHub), jamais écrites dans les fichiers ni dans les journaux.
 """
 from __future__ import annotations
@@ -28,7 +30,7 @@ from pathlib import Path
 
 import requests
 
-from . import board_engine, db, pipeline
+from . import board_engine, db, learning, pipeline
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .teams import match_team, same_team
@@ -54,6 +56,7 @@ LEAGUE_NAMES = {
 PS_BASE = "https://api.pulsescore.net/api"
 PS_MONTHLY = int(os.environ.get("PULSESCORE_MONTHLY", 500))
 PS_RESERVE = 15
+PLAY_MIN_STAKE = float(os.environ.get("PLAY_MIN_STAKE", 0.01) or 0.01)   # notification seulement à partir de 1 % de bankroll
 NEAR_MIN, MID_MIN, FAR_MIN = 15, 120, 480     # rythme visé : < 90 min du match, < 6 h, au-delà
 
 SCHEMA = """
@@ -247,14 +250,17 @@ def matrices(con, idx: EventIndex, events: dict) -> dict:
     return out
 
 
-def compute(con, idx: EventIndex) -> dict:
+def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> dict:
     now = utcnow()
     events = {k: v for k, v in idx.events.items() if v["start"] > now}
     quotes = [Quote(r["event"], r["book"], r["market"], r["period"], r["line"], r["outcome"], r["label"], r["odds"],
                     r["fetched_at"]) for r in db.rows(con, "SELECT * FROM c_quotes")
               if r["event"] in events]
     cfg = {"min_value": float(os.environ.get("MIN_VALUE", 0.03)), "kelly": float(os.environ.get("KELLY", 0.25)),
-           "max_stake": float(os.environ.get("MAX_STAKE", 0.025)), "max_day": float(os.environ.get("MAX_DAY", 0.10))}
+           "max_stake": float(os.environ.get("MAX_STAKE", 0.025)), "max_day": float(os.environ.get("MAX_DAY", 0.10)),
+           "learner": learner}
+    if learner is not None:
+        cfg.update({k: v for k, v in learner.weights.items() if k.startswith("w_")})
     return board_engine.evaluate(quotes, events, matrices(con, idx, events), now, cfg)
 
 
@@ -316,55 +322,57 @@ def _paris():
         return timezone(timedelta(hours=1))
 
 
-def settle(con) -> int:
-    """Règle les paris conseillés terminés quand le pari se déduit du score final (résultats football-data)."""
-    from .board_engine import model_prob
-    import numpy as np
+def final_scores(con, events: set[str]) -> dict:
+    """Score final et score à la mi-temps (football-data.co.uk) des matchs terminés : {event: (fh, fa, hh, ha)}."""
     from .sources import football_data
-    pending = db.rows(con, "SELECT * FROM c_picks WHERE result IS NULL AND start < ?",
-                      ((utcnow() - timedelta(hours=3)).isoformat(),))
-    if not pending:
-        return 0
-    n = 0
-    frames = {}
-    for p in pending:
-        code = LEAGUES.get(p["league"], {}).get("fd")
+    out, frames = {}, {}
+    for eid in events:
+        e = db.rows(con, "SELECT * FROM c_events WHERE id=?", (eid,))
+        if not e:
+            continue
+        e = e[0]
+        code = LEAGUES.get(e["league"], {}).get("fd")
         if not code:
             continue
         if code not in frames:
             try:
-                frames[code] = football_data.load(code)
+                df = football_data.load(code)
+                frames[code] = df[df["date"] >= datetime.now() - timedelta(days=40)] if not df.empty else None
             except Exception:
                 frames[code] = None
         df = frames[code]
         if df is None or df.empty:
             continue
-        e = db.rows(con, "SELECT * FROM c_events WHERE id=?", (p["event"],))
-        if not e:
-            continue
-        e = e[0]
         day = datetime.fromisoformat(e["start"]).date()
-        hit = None
         for _, r in df.iterrows():
-            d = r.get("Date")
-            d = d.date() if hasattr(d, "date") else None
-            if d and abs((d - day).days) <= 1 and same_team(str(r.get("HomeTeam")), e["home"]) and same_team(str(r.get("AwayTeam")), e["away"]):
-                hit = (int(r["FTHG"]), int(r["FTAG"]))
+            if abs((r["date"].date() - day).days) <= 1 and same_team(str(r["home"]), e["home"]) \
+                    and same_team(str(r["away"]), e["away"]):
+                try:
+                    hh = int(r["HTHG"]) if "HTHG" in r and r["HTHG"] == r["HTHG"] else None
+                    ha = int(r["HTAG"]) if "HTAG" in r and r["HTAG"] == r["HTAG"] else None
+                    out[eid] = (int(r["hg"]), int(r["ag"]), hh, ha)
+                except (TypeError, ValueError):
+                    pass
                 break
-        if hit is None:
+    return out
+
+
+def settle(con, scores: dict) -> int:
+    """Règle les paris conseillés terminés quand le pari se déduit du score (final ou mi-temps)."""
+    n = 0
+    for p in db.rows(con, "SELECT * FROM c_picks WHERE result IS NULL AND start < ?",
+                     ((utcnow() - timedelta(hours=3)).isoformat(),)):
+        sc = scores.get(p["event"])
+        if sc is None:
             if datetime.fromisoformat(p["start"]) < utcnow() - timedelta(days=10):
                 con.execute("UPDATE c_picks SET result='non vérifiable', settled_at=? WHERE id=?", (utcnow().isoformat(), p["id"]))
             continue
-        m = np.zeros((11, 11))
-        m[min(hit[0], 10), min(hit[1], 10)] = 1.0
-        pr = model_prob(p["market"], p["period"] or "FULL_TIME", p["line"] or "", p["outcome"] or "", m)
-        if p["market"] == "DRAW_NO_BET" and hit[0] == hit[1]:
-            res, profit = "remboursé", 0.0
-        elif pr is None:
+        r = learning.outcome_result(p["market"], p["period"] or "FULL_TIME", p["line"] or "", p["outcome"] or "", sc)
+        if r is None:
             res, profit = "non vérifiable", None
-        elif pr >= 0.999:
+        elif r == 1.0:
             res, profit = "gagné", p["stake_pct"] * (p["odds"] - 1)
-        elif pr <= 0.001:
+        elif r == 0.0:
             res, profit = "perdu", -p["stake_pct"]
         else:
             res, profit = "remboursé", 0.0
@@ -384,13 +392,14 @@ def summary(con) -> dict:
             "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL")[0]["n"]}
 
 
-def export(con, res: dict, out: Path, status: dict) -> None:
+def export(con, res: dict, out: Path, status: dict, learn: dict | None = None) -> None:
     def pack(lst, n):
         return [b.to_dict() for b in lst[:n]]
     recent = db.rows(con, "SELECT * FROM c_picks ORDER BY id DESC LIMIT 40")
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
-            "play": pack(res["play"], 15), "history": recent, "summary": summary(con),
+            "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
+            "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk"}
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / "data.json.tmp"
@@ -404,6 +413,7 @@ def run(out: Path) -> dict:
     settings.db_path = str(out / "state.db")
     con = db.connect()
     con.executescript(SCHEMA)
+    con.executescript(learning.SCHEMA)
     ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
     now = utcnow()
     status = {"passage": now.isoformat() + "Z", "étapes": {}}
@@ -454,14 +464,29 @@ def run(out: Path) -> dict:
         status["The Odds API"] = {"crédits restants": db.kv_get(con, "oddsapi_remaining")}
     status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
 
-    # 4-6. calcul, notifications, bilan
-    res = compute(con, idx)
+    # 4. apprentissage : clôture et règlement des pronostics suivis, puis ce qui en est tiré
+    learning.close(con, utcnow())
+    pending = {r["event"] for r in db.rows(
+        con, "SELECT event FROM c_track WHERE settled_at IS NULL AND start < ? UNION SELECT event FROM c_picks"
+             " WHERE result IS NULL AND start < ?", ((utcnow() - timedelta(hours=3)).isoformat(),) * 2)}
+    scores = final_scores(con, pending) if pending else {}
+    status["étapes"]["paris réglés"] = settle(con, scores)
+    status["étapes"]["pronostics vérifiés"] = learning.settle(con, scores, utcnow())
+    learning.prune(con, utcnow())
+    learn = learning.fit(con)
+    db.kv_set(con, "c_learning", {k: v for k, v in learn.items() if k != "cats"})
+
+    # 5-6. calcul (avec ce qui a été appris), suivi, notifications à partir de 1 % de bankroll
+    res = compute(con, idx, learning.Learner(learn))
+    res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
+    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
+    status["étapes"]["pronostics suivis (nouveaux)"] = learning.record(con, res["stats"] + res["errors"], res["play"], utcnow())
     status["étapes"]["notifications"] = record_picks(con, res["play"])
-    status["étapes"]["paris réglés"] = settle(con)
     status["prochains matchs (min)"] = {LEAGUES.get(k, {}).get("name", k): round(v) for k, v in sorted(mins.items(), key=lambda kv: kv[1])}
     status["dernières cotes"] = db.rows(con, "SELECT MAX(fetched_at) t FROM c_quotes")[0]["t"]
     status["durée (s)"] = round(time.time() - t0, 1)
-    export(con, res, out, status)
+    status["apprentissage"] = {"niveau": learn["level"], "vérifiés": learn["n_vérifiés"], "clôturés": learn["n_clôturés"]}
+    export(con, res, out, status, learn)
     con.commit()
     con.close()
     return status

@@ -52,6 +52,12 @@ main{max-width:860px;margin:0 auto;padding:14px 16px 60px}
 table{width:100%;border-collapse:collapse;font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}
 th{font-size:12px;color:var(--mut);font-weight:600}
+.lvl{display:flex;align-items:center;gap:12px;margin:4px 0 12px}
+.lvl b{font-size:20px;text-transform:capitalize}
+.bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden;margin:6px 0 2px}
+.bar i{display:block;height:100%;background:var(--green)}
+.tag{font-size:11.5px;padding:2px 7px;border-radius:999px;background:#f1efe9}
+.tag.g{background:var(--green-bg);color:var(--green)}.tag.r{background:var(--red-bg);color:var(--red)}
 .foot{font-size:12px;color:var(--mut);margin-top:24px}
 details summary{cursor:pointer;color:var(--mut);font-size:13px}
 @media (max-width:520px){.odds b{font-size:20px}.sum{grid-template-columns:repeat(2,1fr)}}
@@ -64,6 +70,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px}
     <button data-v="stats">Meilleures cotes<span class="n" id="n-stats">–</span></button>
     <button data-v="errors">Erreurs &amp; boosts<span class="n" id="n-errors">–</span></button>
     <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
+    <button data-v="learn">Progrès</button>
   </nav>
 </header>
 <main id="main"></main>
@@ -86,7 +93,8 @@ function head(b){ return `<div class="match">${esc(b.match)} · ${when(b.start)}
 const INTRO = {
   stats:"Les cotes qui paient le plus par rapport à la vraie chance du pari, estimée par les statistiques (Pinnacle, la référence du marché, et un modèle de buts). Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
   errors:"Les cotes qu'un bookmaker affiche plus haut que le reste du marché. Une cote très au-dessus de toutes les autres est signalée « boostée » : c'est presque toujours une cote trop haute, donc à saisir.",
-  play:"Les paris à placer, tirés des deux volets, avec la mise conseillée en % de ta bankroll : plus l'avantage est grand et sûr, plus la mise est élevée (2,5 % maximum par pari, 10 % par jour). Tu reçois une notification pour chacun."
+  play:"Les paris à placer, tirés des deux volets, avec la mise conseillée en % de ta bankroll : plus l'avantage est grand et sûr, plus la mise est élevée (2,5 % maximum par pari, 10 % par jour). Seuls les paris qui méritent au moins 1 % de ta bankroll sont retenus, et tu reçois une notification pour chacun.",
+  learn:"Le modèle suit chacun de ses pronostics : à la clôture (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il en tire, pour chaque type de pari, une correction de ses probabilités et de ses mises. Avec peu de matchs, il reste prudent ; plus les preuves s'accumulent, plus il ose corriger."
 };
 
 function cardStats(b){
@@ -115,6 +123,7 @@ function cardPlay(b){
 function render(){
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on", x.dataset.v===view));
   if(!DATA){ $("#main").innerHTML=`<div class="empty"><b>Chargement…</b></div>`; return; }
+  if(view==="learn"){ $("#main").innerHTML = learnBlock(); return; }
   const list = DATA[view]||[];
   let h = `<p class="intro">${INTRO[view]}</p>`;
   if(view==="play") h += `<label class="bank">Ma bankroll : <input id="bk" type="number" min="0" step="10" value="${bankroll||""}" placeholder="ex. 500"> €</label>`;
@@ -130,6 +139,31 @@ function render(){
     Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.</div>`;
   $("#main").innerHTML = h;
   const bk=$("#bk"); if(bk) bk.onchange=()=>{ bankroll=+bk.value||0; try{localStorage.setItem("bankroll",bankroll)}catch(e){}; render(); };
+}
+const LVL = {"débutant":"Il commence : il lui faut une cinquantaine de pronostics vérifiés avant de tirer des conclusions.",
+  "en apprentissage":"Il accumule des preuves et commence à corriger les types de paris où il se trompe.",
+  "fiable":"Plus de 300 pronostics vérifiés et des cotes qui battent le marché en moyenne.",
+  "à surveiller":"En moyenne, ses cotes ne battent pas encore le marché à la clôture : il réduit ses mises en conséquence."};
+function learnBlock(){
+  const L = DATA.learning||{}; const cats = Object.entries(L.cats||{}).sort((a,b)=>b[1].n-a[1].n);
+  let h = `<p class="intro">${INTRO.learn}</p>`;
+  h += `<div class="card"><div class="match">Niveau du modèle</div><div class="lvl"><b>${esc(L.level||"débutant")}</b></div>
+    <div class="match">${esc(LVL[L.level]||LVL["débutant"])}</div>
+    <div class="bar"><i style="width:${Math.round((L.progress||0)*100)}%"></i></div><div class="match">${L["n_vérifiés"]||0} / 300 pronostics vérifiés</div></div>`;
+  h += `<div class="sum"><div><b>${L.n_suivis??0}</b><span>pronostics suivis</span></div>
+    <div><b>${L.réussite!=null?pct(L.réussite):"–"}</b><span>réussite réelle${L.prévue!=null?` (prévue ${pct(L.prévue)})`:""}</span></div>
+    <div><b style="color:${(L.clv||0)>=0?"var(--green)":"var(--red)"}">${L.clv!=null?spct(L.clv):"–"}</b><span>valeur vs clôture</span></div>
+    <div><b>${L.conseillés_réussite!=null?pct(L.conseillés_réussite):"–"}</b><span>paris conseillés gagnés</span></div></div>`;
+  h += `<p class="match" style="margin:4px 0 10px">« Valeur vs clôture » : la cote prise comparée à la vraie chance du pari juste avant le match. Positive, elle montre que le modèle bat le marché, même quand le résultat ne suit pas (la chance compte beaucoup sur quelques matchs).</p>`;
+  if(L.weights) h += `<p class="match">Mélange appris : Pinnacle ${pct(L.weights.w_sharp)}, modèle ${pct(L.weights.w_model)}, autres bookmakers ${pct(L.weights.w_cons)} (sur ${L.weights.n} pronostics).</p>`;
+  if(cats.length){
+    h += `<h3 style="margin:20px 0 8px;font-size:15px">Par type de pari</h3><table><tr><th>Type</th><th>Suivis</th><th>Réussite (prévue)</th><th>Vs clôture</th><th>Ce que le modèle en fait</th></tr>`+
+    cats.map(([k,c])=>{ let act = c.disabled?`<span class="tag r">mis de côté</span>`:[];
+      if(!c.disabled){ if(Math.abs(c.delta)>=0.02) act.push(`chances ${c.delta>0?"relevées":"baissées"}`); if(Math.abs(c.trust-1)>=0.05) act.push(`mises ×${num(c.trust)}`);
+        act = act.length? `<span class="tag ${c.trust>=1?"g":"r"}">${act.join(", ")}</span>` : `<span class="tag">observe encore</span>`; }
+      return `<tr><td>${esc(k)}</td><td>${c.n}</td><td>${c.réussite!=null?`${pct(c.réussite)} (${pct(c.prévue)}) · ${c.n_res}`:"–"}</td><td>${c.clv!=null?spct(c.clv)+" · "+c.n_clv:"–"}</td><td>${act}</td></tr>`; }).join("")+`</table>`;
+  } else h += `<div class="empty"><b>Pas encore de pronostic terminé</b>Les premiers résultats arrivent après les matchs de ce week-end.</div>`;
+  return h + `<div class="foot">Mis à jour à chaque passage (toutes les 15 min). Les résultats viennent de football-data.co.uk, publiés avec un ou deux jours de retard ; les paris joueurs sont jugés sur la valeur à la clôture seulement.</div>`;
 }
 function historyBlock(){
   const s=DATA.summary||{}, hist=DATA.history||[];

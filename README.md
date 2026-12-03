@@ -28,7 +28,20 @@ prédictions et mesure sa propre qualité dans le temps.
 **Les trois pages**
 1. **Meilleures cotes** : meilleur prix des trois bookmakers comparé à la probabilité statistique (Pinnacle sans marge, plus le modèle de buts quand le pari se déduit du score).
 2. **Erreurs & boosts** : cote d'un bookmaker comparée aux autres bookmakers sans leur marge. Au-delà de +30 % au-dessus de la meilleure autre cote, elle est signalée « cote boostée probable ». Un écart que ce bookmaker a sur tous les matchs pour ce type de pari est ignoré : c'est un pari défini autrement, pas une erreur.
-3. **À jouer** : paris dont l'avantage reste positif une fois l'incertitude retirée. La mise est un Kelly fractionné (¼), plafonnée à 2,5 % par pari et 10 % par jour, et monte avec l'avantage.
+3. **À jouer** : paris dont l'avantage reste positif une fois l'incertitude retirée. La mise est un Kelly fractionné (¼), plafonnée à 2,5 % par pari et 10 % par jour, et monte avec l'avantage. Seuls les paris qui méritent **au moins 1 % de la bankroll** sont retenus et notifiés (variable `PLAY_MIN_STAKE`, 0.01 par défaut).
+4. **Progrès** : ce que le modèle a appris de ses pronostics passés.
+
+**Apprentissage continu (`valuebet/learning.py`)**
+- Chaque pronostic avec un avantage est suivi (table `c_track`), qu'il soit notifié ou non :
+  - au coup d'envoi : cote et probabilité de clôture, puis **CLV** (cote prise × probabilité de clôture − 1). Elle n'est calculée qu'avec des cotes relevées au moins 20 min après le pronostic, sinon le pronostic serait jugé sur ses propres données ;
+  - après le match : résultat réel (football-data.co.uk, score final et mi-temps).
+- À chaque passage, par type de pari (source Pinnacle / modèle / marché / boost × famille résultat / buts / joueurs / scores / autres), le modèle recalcule :
+  - une **correction de probabilité** (calibration logit bayésienne, a priori 0,2 global et 0,25 par type) : un type qui gagne moins souvent que prévu voit ses chances baissées ;
+  - une **confiance** ×0,5 à ×1,5 appliquée à la mise, tirée de la CLV moyenne ramenée vers 0 (30 pronostics fictifs à CLV nulle) ;
+  - la **mise de côté** d'un type qui perd nettement de la valeur (≥ 40 pronostics avec CLV < −4 %, ou ≥ 60 résultats et une correction < −0,35) ;
+  - à partir de 200 pronostics vérifiés, les **poids** Pinnacle / modèle / marché qui minimisent la log loss.
+- Niveaux affichés : débutant (< 50), en apprentissage, fiable (≥ 300 vérifiés et CLV > 0), à surveiller (CLV < 0).
+- Correctif : le règlement des paris utilisait des noms de colonnes que le chargeur football-data renomme, donc aucun pari n'était réglé. C'est corrigé, et les paris de mi-temps sont maintenant réglés aussi.
 
 **Réglages GitHub**
 - Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
