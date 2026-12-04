@@ -189,6 +189,15 @@ def close(con, now: datetime) -> int:
 
 def outcome_result(market: str, period: str, line: str, outcome: str, sc: tuple) -> float | None:
     """1 gagné, 0 perdu, 0,5 remboursé, None si le pari ne se déduit pas du score."""
+    r = _outcome_basic(market, period, line, outcome, sc)
+    if r is None and len(sc) >= 4 and sc[2] is not None:
+        # paris de déroulé (mi-temps/fin de match, 1re équipe à marquer, handicaps…) : règlement d'OddsMaker
+        from .oddsmaker.tracker import result
+        r = result(market, period, line, outcome, {"fh": sc[0], "fa": sc[1], "hh": sc[2], "ha": sc[3]})
+    return r
+
+
+def _outcome_basic(market: str, period: str, line: str, outcome: str, sc: tuple) -> float | None:
     fh, fa, hh, ha = sc
     if market in ("HALF_TIME_RESULT", "HALF_TIME_OVER_UNDER"):
         market, period = {"HALF_TIME_RESULT": "MATCH_RESULT", "HALF_TIME_OVER_UNDER": "OVER_UNDER"}[market], "FIRST_HALF"
