@@ -546,16 +546,20 @@ def run(out: Path) -> dict:
             status["étapes"]["modèles"] = pipeline.cycle_prepare(con)
         except Exception as e:
             status["étapes"]["modèles"] = f"erreur : {e}"
-        try:
-            status["étapes"]["OddsMaker"] = om.daily(con, list(LEAGUE_NAMES), now)
-        except Exception as e:
-            log.exception("OddsMaker : entraînement en échec")
-            status["étapes"]["OddsMaker"] = f"erreur : {e}"
         con.execute("DELETE FROM c_quotes WHERE event IN (SELECT id FROM c_events WHERE start < ?)",
                     ((now - timedelta(hours=6)).isoformat(),))
         con.execute("DELETE FROM c_events WHERE start < ?", ((now - timedelta(days=14)).isoformat(),))
         db.kv_set(con, "c_daily", f"{now:%Y-%m-%d}")
         con.commit()
+
+    # OddsMaker : entraînement quotidien, et tout de suite s'il n'a encore aucun modèle (première mise en service)
+    if db.kv_get(con, "om_daily") != f"{now:%Y-%m-%d}" or not db.kv_get(con, "om_version"):
+        try:
+            status["étapes"]["OddsMaker"] = om.daily(con, list(LEAGUE_NAMES), now)
+            db.kv_set(con, "om_daily", f"{now:%Y-%m-%d}")
+        except Exception as e:
+            log.exception("OddsMaker : entraînement en échec")
+            status["étapes"]["OddsMaker"] = f"erreur : {e}"
 
     idx = load_index(con)
     mins = schedule(con, oa_key)
