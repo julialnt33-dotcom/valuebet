@@ -232,3 +232,24 @@ def test_pulsescore_credits_are_kept_for_prematch(tmp_path):
     assert cloud.ps_allowed("L2", mins, reserve, 4, 4)
     db.kv_set(con, "c_last:ps:L2", now.isoformat())
     assert cloud.prematch_reserve(con, mins, "ps", now) == ["L1", "SA"]
+
+
+def test_stat_picks_penalise_big_odds_unless_really_worth_it():
+    from datetime import datetime, timedelta
+    from valuebet import stats_picks
+    from valuebet.boards import Quote
+    now = datetime(2026, 1, 1, 10)
+    t = now.isoformat()
+
+    class MP:      # probabilités « selon les stats »
+        P = {"HOME": 0.52, "OVER": 0.08, "AWAY": 0.18}
+
+        def prob(self, market, period, line, outcome, home="", away=""):
+            return self.P.get(outcome)
+    ev = {"e": {"home": "A", "away": "B", "league": "l", "start": now + timedelta(hours=5)}}
+    qs = [Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 2.2, t),        # +14 % sur une cote à 2,2
+          Quote("e", "winamax", "OVER_UNDER", "FULL_TIME", "4.5", "OVER", "+4,5", 15.0, t),    # +20 % mais cote 15
+          Quote("e", "unibet-fr", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 8.0, t)]        # +44 % sur une cote 8
+    out = {c["label"]: c for c in stats_picks.picks(qs, ev, {"e": MP()}, None, now)}
+    assert "1" in out and "2" in out and "+4,5" not in out
+    assert out["1"]["score"] > 0 and out["2"]["value_low"] >= stats_picks.need(8.0)
