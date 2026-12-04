@@ -53,6 +53,17 @@ prédictions et mesure sa propre qualité dans le temps.
   - ntfy n'est plus utilisé dès qu'au moins un appareil est abonné (secours sinon).
 - Changer le secret `NTFY_URL` change les clés : il faut alors réactiver les notifications sur chaque appareil.
 
+**Améliorations du modèle (4 décembre 2026)**
+- Pinnacle sert de liste officielle des équipes de chaque compétition : les matchs de 2e division ou d'autres pays rangés sous le même nom par un bookmaker (ex. Segunda sous « LaLiga », Serie A équatorienne sous « Serie A ») sont écartés. C'est de là que venaient la plupart des fausses erreurs Winamax.
+- Noms d'équipes en français reconnus (La Corogne, Grenade, Cordoue…), équipes réserve jamais confondues avec l'équipe première.
+- Retrait de marge par la méthode « power » (les grosses cotes perdent plus de marge).
+- Dispersion habituelle des cotes par type de pari, bookmaker et niveau de cote : elle augmente l'incertitude des paris jugés sur les autres bookmakers seuls, et un boost doit être inhabituel pour ce bookmaker (écart d'au moins 3 fois sa dispersion habituelle).
+- Erreurs classées par avantage pondéré par la chance de gagner ; cotes au-delà de 20 ignorées pour les erreurs.
+- Au plus 2 paris par match, jamais deux de la même famille (résultat, buts, même joueur, score).
+- Plafond de 10 % par jour calculé sur la journée entière ; un pari déjà conseillé n'est jamais renotifié chez un autre bookmaker ; l'heure du relevé figure dans la notification.
+- Apprentissage : sans Pinnacle, la cote d'avant-match peut faire baisser la confiance d'un type de pari, mais seuls de vrais résultats peuvent l'augmenter.
+- Un relevé en échec ne vide plus les cotes du bookmaker.
+
 **Réglages GitHub**
 - Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
 - Mise en service le 4 décembre 2026 : premier passage réussi (≈ 20 000 cotes sur 4 bookmakers, 6 paris à jouer). Le service local du Mac est passé en `AUTO_SCHEDULER=0` (plus de relevés ni de notifications en double) ; son site reste consultable sur http://localhost:8000.

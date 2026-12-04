@@ -282,6 +282,10 @@ def fit(con) -> dict:
         clv_mean = sum(cc) / len(cc) if cc else None
         shrunk = sum(cc) / (len(cc) + CLV_SHRINK) if cc else 0.0
         trust = max(0.5, min(1.5, math.exp(3 * shrunk)))
+        if not cat.startswith("Pinnacle") and len(rr) < 50:
+            # sans Pinnacle, la clôture est jugée avec les mêmes bookmakers que le pronostic : elle peut faire
+            # baisser la confiance, mais seuls de vrais résultats peuvent l'augmenter
+            trust = min(trust, 1.0)
         disabled = (len(cc) >= 40 and clv_mean < -0.04 and shrunk < -0.025) or (len(rr) >= 60 and gd + delta < -0.35)
         cats[cat] = {"n": sum(r["cat"] == cat for r in rows), "n_clv": len(cc), "clv": round(clv_mean, 4) if cc else None,
                      "n_res": len(rr), "réussite": round(sum(r["won"] for r in rr) / len(rr), 3) if rr else None,

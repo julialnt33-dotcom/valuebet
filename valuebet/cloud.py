@@ -37,6 +37,7 @@ from .teams import match_team, same_team
 
 log = logging.getLogger("valuebet.cloud")
 BOOKS = ("betclic", "winamax", "unibet-fr", "ps3838")
+SHARP_BOOK = "ps3838"
 ODDSAPI_BOOKS = {"betclic_fr": "betclic", "winamax_fr": "winamax", "unibet_fr": "unibet-fr", "pinnacle": "ps3838"}
 # Noms exacts des compétitions chez chaque bookmaker (PulseScore), vérifiés par les équipes au premier usage
 LEAGUE_NAMES = {
@@ -126,9 +127,13 @@ def _teams_overlap(evs: list[dict], ref: list[str]) -> float:
 
 
 def fetch_league(con, ps: PS, idx: EventIndex, league: str) -> dict:
-    """Relève les 4 bookmakers d'une compétition au même moment et remplace leurs cotes en base."""
-    rep, now_iso = {}, utcnow().isoformat()
-    for book in BOOKS:
+    """Relève les 4 bookmakers d'une compétition au même moment et remplace leurs cotes en base.
+
+    Pinnacle (ps3838) sert de liste officielle des équipes de la compétition : un match dont une équipe n'y figure
+    pas (2e division rangée sous le même nom par un bookmaker, équipe réserve…) est écarté. Sans ce filtre, ces
+    matchs n'ont ni Pinnacle ni modèle fiable, et les rares cotes disponibles produisent de fausses « erreurs »."""
+    rep, now_iso, fetched = {}, utcnow().isoformat(), {}
+    for book in (SHARP_BOOK,) + tuple(b for b in BOOKS if b != SHARP_BOOK):
         names = db.kv_get(con, f"c_name:{book}:{league}")
         cands = [names] if names else LEAGUE_NAMES.get(league, {}).get(book, [])
         evs = []
@@ -142,14 +147,36 @@ def fetch_league(con, ps: PS, idx: EventIndex, league: str) -> dict:
                 db.kv_set(con, f"c_name:{book}:{league}", name)
                 break
             evs = []
+        if book in rep and not evs:
+            continue            # relevé en échec : on garde les cotes précédentes plutôt que de tout effacer
+        fetched[book] = [e for e in evs if not e.get("live")]
+
+    # équipes de la compétition selon Pinnacle, cumulées d'un relevé à l'autre (Pinnacle n'affiche parfois qu'une journée)
+    seen = db.kv_get(con, f"c_teams:{league}") or {}
+    seen = seen if isinstance(seen, dict) else {}
+    for e in fetched.get(SHARP_BOOK, []):
+        for t in (e.get("home", ""), e.get("away", "")):
+            if t:
+                seen[t] = now_iso[:10]
+    old = (utcnow() - timedelta(days=60)).isoformat()[:10]
+    seen = {t: d for t, d in seen.items() if d >= old}       # équipe absente 60 jours : reléguée ou hors compétition
+    db.kv_set(con, f"c_teams:{league}", seen)
+    teams = sorted(seen)
+    if len(teams) < 10:
+        teams = []              # liste trop courte pour servir de filtre
+
+    def in_league(ev: dict) -> bool:
+        return not teams or (any(same_team(ev.get("home", ""), t) for t in teams)
+                             and any(same_team(ev.get("away", ""), t) for t in teams))
+
+    for book, evs in fetched.items():
+        kept = [e for e in evs if book == SHARP_BOOK or in_league(e)]
         quotes = []
-        for ev in evs:
-            if ev.get("live"):
-                continue
-            eid = idx.resolve(ev, league)
-            quotes += event_quotes(book, ev, eid, now_iso)
+        for ev in kept:
+            quotes += event_quotes(book, ev, idx.resolve(ev, league), now_iso)
         _store(con, idx, league, book, quotes, replace=True)
-        rep[book] = f"{len(evs)} matchs, {len(quotes)} cotes"
+        rep[book] = f"{len(kept)} matchs" + (f" ({len(evs) - len(kept)} hors compétition écartés)" if len(kept) < len(evs) else "") \
+            + f", {len(quotes)} cotes"
     return rep
 
 
@@ -259,6 +286,13 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
     cfg = {"min_value": float(os.environ.get("MIN_VALUE", 0.03)), "kelly": float(os.environ.get("KELLY", 0.25)),
            "max_stake": float(os.environ.get("MAX_STAKE", 0.025)), "max_day": float(os.environ.get("MAX_DAY", 0.10)),
            "learner": learner}
+    # paris déjà conseillés aujourd'hui (heure de Paris) : le plafond de 10 % par jour vaut sur la journée entière
+    day0 = datetime.now(_paris()).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    done = db.rows(con, "SELECT event, label, stake_pct FROM c_picks WHERE notified=1 AND created_at >= ? AND stake_pct >= ?",
+                   (day0.replace(tzinfo=None).isoformat(), PLAY_MIN_STAKE))
+    cfg["day_used"] = sum(r["stake_pct"] or 0 for r in done)
+    cfg["already"] = {(r["event"], r["label"]) for r in db.rows(
+        con, "SELECT event, label FROM c_picks WHERE notified=1 AND start > ?", (utcnow().isoformat(),))}
     if learner is not None:
         cfg.update({k: v for k, v in learner.weights.items() if k.startswith("w_")})
     return board_engine.evaluate(quotes, events, matrices(con, idx, events), now, cfg)
@@ -291,6 +325,8 @@ def record_picks(con, play: list) -> int:
     sent = 0
     bankroll = float(os.environ.get("BANKROLL", 0) or 0)
     for b in play:
+        if db.rows(con, "SELECT 1 FROM c_picks WHERE event=? AND label=? AND book<>?", (b.event, b.label, b.book)):
+            continue            # déjà conseillé chez un autre bookmaker : pas de deuxième notification pour le même pari
         cur = con.execute("INSERT OR IGNORE INTO c_picks(created_at, event, match, league, start, market, label, book, odds,"
                           " prob, value, stake_pct, confidence, boost, kind, period, line, outcome)"
                           " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -304,7 +340,8 @@ def record_picks(con, play: list) -> int:
         min_odds = 1.03 / b.prob
         lines = [f"{b.match} ({LEAGUES.get(b.league, {}).get('name', b.league)}, {jours[start.weekday()]} {start:%d/%m %H:%M})",
                  f"Pari : {b.label}",
-                 f"Cote {book} : {_fr(b.odds)} (ne pas jouer sous {_fr(min_odds)})",
+                 f"Cote {book} : {_fr(b.odds)}, relevée à {datetime.fromisoformat(b.fetched_at).replace(tzinfo=timezone.utc).astimezone(_paris()):%H:%M}"
+                 f" (ne pas jouer sous {_fr(min_odds)})",
                  f"Mise : {_fr(b.stake_pct * 100, 1)} % de ta bankroll" + (f", soit {_fr(b.stake_pct * bankroll)} €" if bankroll else ""),
                  f"Chance de gagner {_fr(b.prob * 100, 0)} % · avantage {_fr(b.value * 100, 1)} % · fiabilité {b.confidence}"]
         if b.boost:

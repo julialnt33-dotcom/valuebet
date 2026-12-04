@@ -151,3 +151,28 @@ def test_push_keys_and_subscriptions(monkeypatch):
     con.row_factory = sqlite3.Row
     con.executescript(push.SCHEMA)
     assert push.count(con) == 0 and push.send(con, "t", "b") == 0
+
+
+def test_power_no_vig_and_noise_aware_boost():
+    from datetime import datetime, timedelta
+    from valuebet.board_engine import no_vig, evaluate
+    from valuebet.boards import Quote
+    t = "2026-01-01T10:00:00"
+    qs = [Quote("e", "ps3838", "MATCH_RESULT", "FULL_TIME", "", o, o, x, t) for o, x in (("HOME", 1.5), ("DRAW", 4.2), ("AWAY", 7.0))]
+    nv = no_vig(qs)
+    p = {k[4]: v["ps3838"] for k, v in nv.items()}
+    assert abs(sum(p.values()) - 1) < 1e-6
+    assert p["AWAY"] < (1 / 7.0) / sum(1 / x for x in (1.5, 4.2, 7.0))     # l'outsider perd plus de marge
+    # un bookmaker toujours ~+50 % sur les buteurs à grosse cote : pas signalé comme boost
+    now = datetime(2026, 1, 1, 10, 30)
+    quotes, events = [], {}
+    for i in range(10):
+        ev = f"m{i}"
+        events[ev] = {"home": f"H{i}", "away": f"A{i}", "league": "l", "start": now + timedelta(days=1)}
+        for pl in range(3):
+            o = f"p:x{i}{pl}"
+            for book, odd in (("betclic", 10.0), ("unibet-fr", 10.5), ("winamax", 15.0 + (5 if (i, pl) == (0, 0) else 0))):
+                quotes.append(Quote(ev, book, "ANYTIME_GOALSCORER", "FULL_TIME", "", o, f"Buteur {o}", odd, t))
+    res = evaluate(quotes, events, {}, now, {})
+    boosts = [b for b in res["errors"] if b.boost]
+    assert all(b.outcome == "p:x00" for b in boosts)

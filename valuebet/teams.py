@@ -23,7 +23,23 @@ ALIASES = {
     "ac milan": "milan", "as roma": "roma", "hellas verona": "verona", "bayern munich": "bayern munich",
     "borussia dortmund": "dortmund", "bayer leverkusen": "leverkusen", "borussia monchengladbach": "m gladbach",
     "eintracht frankfurt": "ein frankfurt", "rb leipzig": "rb leipzig", "fc koln": "fc koln",
+    # noms français (Unibet, Betclic) -> noms internationaux
+    "la corogne": "la coruna", "deportivo la coruna": "la coruna", "deportivo": "la coruna", "grenade": "granada",
+    "granada cf": "granada", "cordoue": "cordoba", "seville": "sevilla", "sevilla fc": "sevilla", "majorque": "mallorca",
+    "rcd mallorca": "mallorca", "cadix": "cadiz", "gerone": "girona", "saragosse": "zaragoza",
+    "real zaragoza": "zaragoza", "santander": "santander", "real racing club de santander": "santander",
+    "racing santander": "santander", "racing de santander": "santander", "gijon": "sp gijon", "sporting gijon": "sp gijon",
+    "real valladolid": "valladolid", "valence": "valencia", "barcelone": "barcelona", "fc barcelone": "barcelona",
+    "atletico de madrid": "ath madrid", "atl madrid": "ath madrid", "ath bilbao": "ath bilbao", "athletic club": "ath bilbao",
+    "real oviedo": "oviedo", "elche cf": "elche", "ca osasuna": "osasuna", "levante ud": "levante",
+    "naples": "napoli", "ssc naples": "napoli", "rome": "roma", "lazio rome": "lazio", "turin": "torino",
+    "torino fc": "torino", "genes": "genoa", "florence": "fiorentina", "atalanta bergame": "atalanta",
+    "juventus turin": "juventus", "milan ac": "milan", "inter milan": "inter", "internazionale": "inter",
+    "manchester utd": "man united", "man utd": "man united", "nottingham": "nott m forest",
+    "paris sg": "paris sg", "psg": "paris sg", "olympique de marseille": "marseille", "ol": "lyon",
 }
+# Marqueurs d'équipes réserve, jeunes ou féminines : jamais confondues avec l'équipe première
+_RESERVE = {"b", "ii", "u19", "u20", "u21", "u23", "fortuna", "women", "w", "feminin", "femenino", "feminine", "res", "reserves"}
 _STOP = {"fc", "afc", "cf", "sc", "ac", "as", "ssc", "us", "sv", "rc", "cd", "ud", "fk", "sk", "ca", "club", "de"}
 
 
@@ -56,6 +72,8 @@ def match_team(name: str, candidates: list[str], cutoff: float = 0.78) -> str | 
 def same_team(a: str, b: str) -> bool:
     """Deux noms désignent-ils la même équipe ? (sources différentes, langues différentes)"""
     na, nb = normalize(a), normalize(b)
+    if (set(na.split()) & _RESERVE) != (set(nb.split()) & _RESERVE):
+        return False            # « Real Sociedad B » ou « Celta Fortuna » ne sont pas l'équipe première
     na, nb = ALIASES.get(na, na), ALIASES.get(nb, nb)
     if na == nb or _core(na) == _core(nb):
         return True

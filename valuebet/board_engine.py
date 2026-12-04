@@ -28,7 +28,7 @@ NAMES = {**TARGETS, SHARP: "Pinnacle", "pmu": "PMU"}
 # Marge supposée quand elle ne peut pas être mesurée (paris non exclusifs : buteurs, scores exacts…)
 ASSUMED_MARGIN = {"player": 0.18, "score": 0.15, "other": 0.08}
 BOOST_RATIO = 1.30          # +30 % au-dessus de la meilleure cote des autres bookmakers
-MAX_ODDS_ERRORS = 30        # au-delà, les bookmakers fixent des cotes de principe (scores fantaisistes…)
+MAX_ODDS_ERRORS = 20        # au-delà, les bookmakers fixent des cotes de principe (scores fantaisistes…)
 MAX_DISPERSION = 1.30       # les autres bookmakers doivent s'accorder (cote max / cote min) pour servir de référence
 BIAS_MAX = 1.12            # écart habituel toléré entre un bookmaker et les autres sur un type de pari
 MAX_AGE_H = 8               # au-delà, une cote n'est plus présentée comme jouable
@@ -95,8 +95,17 @@ def no_vig(quotes: list[Quote]) -> dict[tuple, dict[str, float]]:
         s = sum(1 / q.odds for q in qs)
         if not 1.0 <= s <= 1.4:            # marché incomplet ou incohérent : pas de retrait de marge
             continue
+        # méthode « power » : p_i = (1/cote_i)^k avec Σ p_i = 1. Elle retire plus de marge aux grosses cotes,
+        # comme le font les bookmakers (biais favori / outsider), là où la division simple les surestime.
+        lo, hi = 1.0, 3.0
+        for _ in range(40):
+            k = (lo + hi) / 2
+            if sum((1 / q.odds) ** k for q in qs) > 1:
+                lo = k
+            else:
+                hi = k
         for q in qs:
-            out[q.sel][q.book] = (1 / q.odds) / s
+            out[q.sel][q.book] = (1 / q.odds) ** hi
     return out
 
 
@@ -184,6 +193,36 @@ def market_bias(by_sel: dict) -> dict[tuple, float]:
     return {k: median(v) for k, v in ratios.items() if len(v) >= 4}
 
 
+def _bucket(odds: float) -> int:
+    """Niveau de cote : les écarts habituels entre bookmakers ne sont pas les mêmes sur un favori et un outsider
+    (ex. Winamax paie souvent bien mieux les buteurs improbables, défenseurs compris)."""
+    return 0 if odds < 2 else 1 if odds < 3.5 else 2 if odds < 7 else 3
+
+
+def market_noise(by_sel: dict) -> tuple[dict, dict]:
+    """Dispersion habituelle des cotes entre bookmakers.
+
+    Renvoie ({(book, marché, période, issue): (médiane, écart)}, {(marché, période, issue): écart}) en log des
+    rapports « cote du bookmaker / médiane des autres ». Sur un pari où les bookmakers divergent toujours
+    beaucoup (ex. « gagne sans encaisser »), un écart de +40 % est banal ; sur le 1N2, il est exceptionnel."""
+    per_book, per_mkt = defaultdict(list), defaultdict(list)
+    for sel, books in by_sel.items():
+        for book, q in books.items():
+            if book not in TARGETS or q.odds > MAX_ODDS_ERRORS:
+                continue
+            oth = [o.odds for b, o in books.items() if b != book and b in TARGETS]
+            if oth:
+                x, bk = math.log(q.odds / median(oth)), _bucket(median(oth))
+                per_book[(book, sel[1], sel[2], _oclass(sel[4]), bk)].append(x)
+                per_mkt[(sel[1], sel[2], _oclass(sel[4]), bk)].append(x)
+
+    def mad(v):
+        m = median(v)
+        return m, 1.4826 * median(abs(x - m) for x in v)
+    return ({k: mad(v) for k, v in per_book.items() if len(v) >= 6},
+            {k: mad(v)[1] for k, v in per_mkt.items() if len(v) >= 8})
+
+
 # ------------------------------------------------------------------ calcul principal
 def _kelly(p: float, o: float, frac: float) -> float:
     return max(0.0, (p * o - 1) / (o - 1)) * frac if o > 1 else 0.0
@@ -204,6 +243,7 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
         by_sel[q.sel][q.book] = q
 
     bias = market_bias(by_sel)
+    noise_book, noise_mkt = market_noise(by_sel)
     stats, errors = [], []
     for sel, books in by_sel.items():
         ev = events.get(sel[0])
@@ -258,11 +298,19 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
             sigma = 0.012 + 0.5 * spread + (0.02 if p_sharp is None else 0) + (0.02 if len(parts) == 1 else 0) \
                 + (0.015 if fam == "player" else 0)
             sigma *= min(1.0, math.sqrt(max(p, 0.02) / 0.5)) if p < 0.5 else 1.0
+            okey = (sel[1], sel[2], _oclass(sel[4]), _bucket(median(others.values())) if others else 1)
+            if p_sharp is None and p_model is None:
+                # seule référence : les autres bookmakers. Leur désaccord habituel sur ce pari est une incertitude.
+                sigma += p * min(0.25, noise_mkt.get(okey, 0.08))
             value, value_low = p * q.odds - 1, (p - sigma) * q.odds - 1
             pts_conf = (40 if p_sharp is not None else 0) + (20 if n_ref >= 2 else 0) + (15 if p_model is not None else 0) \
                 + (15 if spread < 0.03 else 0) + (10 if age_h < 2 else 0)
             conf = "élevée" if pts_conf >= 75 else "moyenne" if pts_conf >= 45 else "faible"
-            boost = best_other is not None and q.odds >= BOOST_RATIO * best_other and len(fresh_others) >= 2
+            nb = noise_book.get((book,) + okey)
+            z = (math.log(q.odds / median(others.values())) - nb[0]) / max(nb[1], 0.03) if nb and others else None
+            # boost / erreur : nettement au-dessus de la meilleure autre cote ET inhabituel pour ce bookmaker sur ce pari
+            boost = best_other is not None and q.odds >= BOOST_RATIO * best_other and len(fresh_others) >= 2 \
+                and (z is None or z >= 3)
             why = []
             if p_sharp is not None:
                 why.append(f"Pinnacle sans marge : {p_sharp:.1%}")
@@ -297,7 +345,9 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
     stats = sorted(best.values(), key=lambda b: -_score(b))
     for b in stats:
         b.kind = "stats"
-    errors.sort(key=lambda b: (-b.boost, -b.market_edge))
+    # erreurs : d'abord les boosts, puis l'avantage pondéré par la chance de gagner (une erreur à cote 3 est plus
+    # exploitable et plus sûre qu'un buteur improbable à cote 20 avec le même écart)
+    errors.sort(key=lambda b: (-b.boost, -b.market_edge * math.sqrt(max(b.sources.get("marché") or b.prob, 0.01))))
 
     # À jouer : avantage net même avec l'incertitude retirée
     frac, cap, day_cap = cfg.get("kelly", 0.25), cfg.get("max_stake", 0.025), cfg.get("max_day", 0.10)
@@ -309,18 +359,34 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
         k = (b.event, b.label, b.book)
         if k not in pool or b.value_low > pool[k].value_low:
             pool[k] = b
-    play, per_match, total = [], defaultdict(int), 0.0
+    play, per_match, total = [], defaultdict(list), cfg.get("day_used", 0.0)
     for b in sorted(pool.values(), key=lambda b: -_score(b)):
-        if per_match[b.event] >= 2 or any(p.event == b.event and p.label == b.label for p in play):
-            continue
+        g = _corr_group(b.market, b.outcome)
+        if len(per_match[b.event]) >= 2 or g in per_match[b.event] or "score" in per_match[b.event] \
+                or (per_match[b.event] and g == "score") or any(p.event == b.event and p.label == b.label for p in play):
+            continue        # au plus 2 paris par match, jamais deux paris qui dépendent du même événement
         stake = min(cap, _kelly(p_low(b), b.odds, frac) * b.trust)
-        stake = min(stake, day_cap - total)
+        known = (b.event, b.label) in cfg.get("already", set())     # déjà conseillé : sa mise est déjà comptée
+        if not known:
+            stake = min(stake, day_cap - total)
         if stake < 0.002:
             continue
-        b.stake_pct, total = round(stake, 4), total + stake
-        per_match[b.event] += 1
+        b.stake_pct, total = round(stake, 4), total + (0 if known else stake)
+        per_match[b.event].append(g)
         play.append(b)
     return {"stats": stats, "errors": errors, "play": play}
+
+
+def _corr_group(market: str, outcome: str) -> str:
+    """Famille de dépendance : deux paris de la même famille sur un match gagnent ou perdent souvent ensemble."""
+    if market in PLAYER_MARKETS:
+        return "joueur:" + outcome
+    if _family(market, outcome) == "score":
+        return "score"
+    if market in ("MATCH_RESULT", "DOUBLE_CHANCE", "DRAW_NO_BET", "HALF_TIME_RESULT") or "HANDICAP" in market \
+            or "WIN" in market:
+        return "résultat"
+    return "buts"
 
 
 def _score(b: Bet) -> float:
