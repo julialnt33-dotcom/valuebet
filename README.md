@@ -64,6 +64,18 @@ prédictions et mesure sa propre qualité dans le temps.
 - Apprentissage : sans Pinnacle, la cote d'avant-match peut faire baisser la confiance d'un type de pari, mais seuls de vrais résultats peuvent l'augmenter.
 - Un relevé en échec ne vide plus les cotes du bookmaker.
 
+**Version « professionnelle » du modèle (4 décembre 2026, nuit)**
+- `valuebet/implied.py` : pour chaque match, distribution des scores **reconstituée à partir de Pinnacle** (1N2, toutes les lignes de plus/moins y compris quarts et entières, handicaps asiatiques, totaux par équipe, 1re mi-temps). Intensités de buts par mi-temps + correction des petits scores, ajustées par moindres carrés ; ajustement rejeté au-delà de 2,5 points d'écart moyen. Sur 93 matchs réels : 93 ajustés, écart médian 0,9 point. Mise en cache tant que les cotes Pinnacle du match ne changent pas.
+- Prix « Pinnacle reconstitué » pour tous les paris que Pinnacle ne cote pas : double chance et remboursé si nul (calcul exact depuis le 1N2), score exact, les 2 marquent, gagne sans encaisser, marque dans les 2 mi-temps, gagne au moins une mi-temps, mi-temps la plus prolifique, mi-temps/fin de match, pair/impair, 1re/dernière équipe à marquer, handicap européen, nombre exact de buts, résultat & total, résultat & les 2 marquent. Exemple : Betclic double chance N2 sur Barcelone–Celta à 5,90 n'est plus vue à +34 % (comparée à Unibet et Winamax, avares sur ce pari) mais à +1,5 % (prix juste Pinnacle 5,81).
+- Correctif important : en handicap asiatique, la marge était retirée en associant « domicile −0,5 » à « extérieur −0,5 » ; les issues opposées sont « domicile −0,5 » et « extérieur +0,5 ». Toutes les probabilités de handicap asiatique étaient fausses. Libellés du handicap européen corrigés (la ligne est celle de l'équipe à domicile).
+- Mélange des sources en log-cotes (moyenne pondérée des logits) au lieu d'une moyenne simple.
+- Avantage minimum croissant avec la cote : 3 % + 0,8 point par point de cote au-delà de 2 (plafond 10 %). Fiabilité jamais « élevée » au-dessus de la cote 8.
+- Paris joueurs : incertitude supplémentaire de 8 % de la probabilité tant que les compositions ne sont pas connues (plus de 3 h avant le match).
+- Une « erreur » que Pinnacle contredit (cote sous son prix juste, direct ou reconstitué) n'est plus affichée, et ne peut pas être un boost.
+- Meilleures cotes : seulement les paris avec au moins 1 % d'avantage et une cote d'au moins 1,15.
+- Apprentissage : la clôture des paris non cotés par Pinnacle est jugée avec le prix Pinnacle reconstitué ; les pronostics récents comptent plus (demi-vie 90 jours) ; nouveau type « Pinnacle dérivé ».
+- Écartés après test : API-Football (l'offre gratuite ne donne pas la saison en cours) ; retrait de marge des buteurs par les buts attendus (faux, car un pari buteur est remboursé si le joueur ne joue pas : la somme des 40 joueurs listés ne vaut pas les buts du match).
+
 **Réglages GitHub**
 - Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
 - Mise en service le 4 décembre 2026 : premier passage réussi (≈ 20 000 cotes sur 4 bookmakers, 6 paris à jouer). Le service local du Mac est passé en `AUTO_SCHEDULER=0` (plus de relevés ni de notifications en double) ; son site reste consultable sur http://localhost:8000.

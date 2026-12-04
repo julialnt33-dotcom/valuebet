@@ -41,7 +41,8 @@ PRIOR_GLOBAL = 0.20     # écart-type a priori de la correction globale (échell
 PRIOR_CAT = 0.25        # écart-type a priori de la correction propre à un type de pari
 CLV_SHRINK = 30         # nombre de pronostics « virtuels » à CLV nulle ajoutés à chaque type de pari
 DEFAULT_W = {"w_sharp": 0.6, "w_model": 0.15, "w_cons": 0.25}
-SOURCES = ("Pinnacle", "modèle", "marché", "boost")
+SOURCES = ("Pinnacle", "Pinnacle dérivé", "modèle", "marché", "boost")
+HALF_LIFE_DAYS = 90     # un pronostic de 3 mois compte moitié moins qu'un pronostic récent
 
 
 def _sig(z: float) -> float:
@@ -69,6 +70,8 @@ def source(b) -> str:
     s = b.sources or {}
     if s.get("Pinnacle") is not None:
         return "Pinnacle"
+    if s.get("Pinnacle dérivé") is not None:
+        return "Pinnacle dérivé"
     if b.boost:
         return "boost"
     if s.get("modèle") is not None:
@@ -128,7 +131,8 @@ def record(con, bets: list, picked: list, now: datetime) -> int:
             " first_at, odds, prob, prob_raw, p_sharp, p_model, p_cons, value) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (b.event, b.label, b.book, b.league, b.start, b.market, b.period, b.line, b.outcome,
              getattr(b, "cat", "") or category(b), int(b.boost), now.isoformat(), b.odds, b.prob,
-             getattr(b, "prob_raw", 0) or b.prob, s.get("Pinnacle"), s.get("modèle"), s.get("marché"), b.value))
+             getattr(b, "prob_raw", 0) or b.prob, s.get("Pinnacle") if s.get("Pinnacle") is not None else s.get("Pinnacle dérivé"),
+             s.get("modèle"), s.get("marché"), b.value))
         n += cur.rowcount
     for b in picked:
         con.execute("UPDATE c_track SET picked=1 WHERE event=? AND label=? AND book=?", (b.event, b.label, b.book))
@@ -151,6 +155,12 @@ def close(con, now: datetime) -> int:
         by_sel = defaultdict(dict)
         for q in qs:
             by_sel[q.sel][q.book] = q
+        # Pinnacle reconstitué à la clôture, pour les paris qu'il ne cote pas directement
+        from . import implied
+        ps_q = [q for q in qs if q.book == SHARP]
+        sharp = {sel[1:]: v[SHARP] for sel, v in nv.items() if SHARP in v}
+        ps_stamp = max((q.fetched_at for q in ps_q), default="")
+        imp = implied.fit(sharp) if ps_q else None
         for r in rs:
             sel = (r["event"], r["market"], r["period"], r["line"], r["outcome"])
             # seules comptent les cotes relevées APRÈS le pronostic : sinon on comparerait le pronostic à lui-même
@@ -158,6 +168,8 @@ def close(con, now: datetime) -> int:
             books = {b: q for b, q in by_sel.get(sel, {}).items() if q.fetched_at > after}
             pnv = {b: p for b, p in nv.get(sel, {}).items() if b in books}
             ref = pnv.get(SHARP)
+            if ref is None and ps_q and ps_stamp > after:
+                ref = implied.derived(imp, sharp, r["market"], r["period"], r["line"] or "", r["outcome"] or "")
             if ref is None:
                 oth = [p for b, p in pnv.items() if b != r["book"]]
                 ref = sum(oth) / len(oth) if oth else None
@@ -217,15 +229,16 @@ def settle(con, scores: dict, now: datetime) -> int:
 
 
 # ------------------------------------------------------------------ apprendre
-def _fit_delta(zs: list, ys: list, prior_sd: float, offset: float = 0.0) -> float:
-    """Correction logit maximisant la vraisemblance avec un a priori centré sur 0 (Newton)."""
+def _fit_delta(zs: list, ys: list, prior_sd: float, offset: float = 0.0, ws: list | None = None) -> float:
+    """Correction logit maximisant la vraisemblance (pondérée par l'ancienneté) avec un a priori centré sur 0."""
     d = 0.0
+    ws = ws or [1.0] * len(zs)
     for _ in range(25):
         g, h = d / prior_sd ** 2, 1 / prior_sd ** 2
-        for z, y in zip(zs, ys):
+        for z, y, w in zip(zs, ys, ws):
             p = _sig(z + offset + d)
-            g += p - y
-            h += p * (1 - p)
+            g += w * (p - y)
+            h += w * p * (1 - p)
         step = g / h
         d -= step
         if abs(step) < 1e-7:
@@ -267,20 +280,33 @@ def _fit_weights(rows: list) -> dict | None:
             "logloss_défaut": round(base, 4), "n": len(rows)} if best else None
 
 
+def _age_w(r, now: datetime) -> float:
+    try:
+        days = (now - datetime.fromisoformat(r["start"])).total_seconds() / 86400
+    except (TypeError, ValueError):
+        return 1.0
+    return 0.5 ** (max(0.0, days) / HALF_LIFE_DAYS)
+
+
 def fit(con) -> dict:
     rows = db.rows(con, "SELECT * FROM c_track")
+    now = datetime.utcnow()
     res = [r for r in rows if r["won"] is not None and r["prob_raw"]]
     clvs = [r for r in rows if r["clv"] is not None]
-    gd = _fit_delta([_logit(r["prob_raw"]) for r in res], [r["won"] for r in res], PRIOR_GLOBAL) if res else 0.0
+    gd = _fit_delta([_logit(r["prob_raw"]) for r in res], [r["won"] for r in res], PRIOR_GLOBAL,
+                    ws=[_age_w(r, now) for r in res]) if res else 0.0
 
     cats = {}
     names = sorted({r["cat"] for r in rows if r["cat"]})
     for cat in names:
         rr = [r for r in res if r["cat"] == cat]
-        cc = [max(-0.5, min(1.0, r["clv"])) for r in clvs if r["cat"] == cat]
-        delta = _fit_delta([_logit(r["prob_raw"]) for r in rr], [r["won"] for r in rr], PRIOR_CAT, gd) if rr else 0.0
+        crows = [r for r in clvs if r["cat"] == cat]
+        cc = [max(-0.5, min(1.0, r["clv"])) for r in crows]
+        cw = [_age_w(r, now) for r in crows]
+        delta = _fit_delta([_logit(r["prob_raw"]) for r in rr], [r["won"] for r in rr], PRIOR_CAT, gd,
+                           ws=[_age_w(r, now) for r in rr]) if rr else 0.0
         clv_mean = sum(cc) / len(cc) if cc else None
-        shrunk = sum(cc) / (len(cc) + CLV_SHRINK) if cc else 0.0
+        shrunk = sum(c * w for c, w in zip(cc, cw)) / (sum(cw) + CLV_SHRINK) if cc else 0.0
         trust = max(0.5, min(1.5, math.exp(3 * shrunk)))
         if not cat.startswith("Pinnacle") and len(rr) < 50:
             # sans Pinnacle, la clôture est jugée avec les mêmes bookmakers que le pronostic : elle peut faire

@@ -192,7 +192,7 @@ function rowErr(b){
 
 const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
-  stats:"Meilleures cotes du jour : celles qui paient le plus par rapport à la vraie chance du pari, estimée avec Pinnacle et le modèle de buts. Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
+  stats:"Meilleures cotes du jour : celles qui paient le plus par rapport à la vraie chance du pari, estimée avec Pinnacle (directement, ou en reconstituant son prix à partir de ses autres cotes) et le modèle de buts. Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
   errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées.",
   learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
 };
@@ -249,7 +249,7 @@ function learnBlock(){
   <p class="note">La valeur face à la cote d'avant-match compare la cote prise à la vraie chance du pari juste avant le coup d'envoi. Positive, elle montre que le modèle bat le marché, même quand le résultat ne suit pas : sur quelques matchs, la chance pèse lourd.</p>`;
   if(L.weights) h += `<p class="note">Mélange appris : Pinnacle ${pct(L.weights.w_sharp)}, modèle ${pct(L.weights.w_model)}, autres bookmakers ${pct(L.weights.w_cons)}, sur ${L.weights.n} pronostics.</p>`;
   if(cats.length){
-    const SRC={"Pinnacle":"comparé à Pinnacle","modèle":"comparé au modèle de buts","marché":"comparé aux autres bookmakers seuls","boost":"cotes boostées"};
+    const SRC={"Pinnacle":"comparé à Pinnacle","Pinnacle dérivé":"comparé au prix reconstitué de Pinnacle","modèle":"comparé au modèle de buts","marché":"comparé aux autres bookmakers seuls","boost":"cotes boostées"};
     const GRP={"résultat":"Résultat du match","buts":"Buts","joueurs":"Buteurs et joueurs","scores & combinés":"Scores et paris combinés","autres":"Autres paris"};
     h += `<h2 class="sec">Par type de pari</h2><div class="list">`+
     cats.map(([k,c])=>{ const [src,grp]=k.split(" · "); let act;

@@ -244,6 +244,12 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
 
     bias = market_bias(by_sel)
     noise_book, noise_mkt = market_noise(by_sel)
+    # prix Pinnacle sans marge par match, et distribution des scores reconstruite (implied.py)
+    sharp_ev = defaultdict(dict)
+    for sel, books in nv.items():
+        if SHARP in books:
+            sharp_ev[sel[0]][sel[1:]] = books[SHARP]
+    imps = cfg.get("implied") or {}
     stats, errors = [], []
     for sel, books in by_sel.items():
         ev = events.get(sel[0])
@@ -253,6 +259,10 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
         fam = _family(sel[1], sel[4])
         sharp_q = books.get(SHARP)
         p_sharp = nv.get(sel, {}).get(SHARP)
+        p_der = None
+        if p_sharp is None and sharp_ev.get(sel[0]):
+            from .implied import derived
+            p_der = derived(imps.get(sel[0]), sharp_ev[sel[0]], *sel[1:])
         p_model = model_prob(sel[1], sel[2], sel[3], sel[4], matrices.get(sel[0]))
         for book, q in books.items():
             if book not in TARGETS:
@@ -281,39 +291,49 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                 # les autres ne décrivent pas le même pari (libellés différents) ou ne s'accordent pas : pas de référence fiable
                 p_cons, n_ref = None, 0
             if p_model is not None:
-                ref = p_sharp if p_sharp is not None else p_cons
+                ref = p_sharp if p_sharp is not None else p_der if p_der is not None else p_cons
                 if ref is not None and not (0.6 <= p_model / max(ref, 1e-6) <= 1.6):
                     p_model = None          # le modèle n'est pas fiable sur ce pari : il est écarté
             best_other = max((o for b, o in others.items() if b in TARGETS or b == SHARP), default=None)
             above = q.odds / best_other - 1 if best_other else 0.0
 
-            # probabilité retenue : Pinnacle, modèle, marché (poids renormalisés)
-            parts = [(p_sharp, w_sharp, "Pinnacle"), (p_model, w_model, "modèle"), (p_cons, w_cons, "marché")]
-            parts = [(p, w, n) for p, w, n in parts if p is not None]
+            # probabilité retenue : Pinnacle (direct ou dérivé), modèle, marché, mélangés en log-cotes
+            # (moyenne des logits pondérée : meilleure que la moyenne simple pour combiner des prévisions)
+            parts = [(p_sharp, w_sharp, "Pinnacle"), (p_der, w_sharp * 0.85, "Pinnacle dérivé"),
+                     (p_model, w_model, "modèle"), (p_cons, w_cons, "marché")]
+            parts = [(min(max(x, 1e-4), 1 - 1e-4), w, n) for x, w, n in parts if x is not None]
             if not parts:
                 continue
             ws = sum(w for _, w, _ in parts)
-            p = sum(p * w for p, w, _ in parts) / ws
+            z = sum(w * math.log(x / (1 - x)) for x, w, _ in parts) / ws
+            p = 1 / (1 + math.exp(-z))
             spread = max(x for x, _, _ in parts) - min(x for x, _, _ in parts) if len(parts) > 1 else 0.0
-            sigma = 0.012 + 0.5 * spread + (0.02 if p_sharp is None else 0) + (0.02 if len(parts) == 1 else 0) \
-                + (0.015 if fam == "player" else 0)
+            ref_sharp = p_sharp if p_sharp is not None else p_der
+            sigma = 0.012 + 0.5 * spread + (0.02 if ref_sharp is None else 0.008 if p_sharp is None else 0) \
+                + (0.02 if len(parts) == 1 else 0) + (0.015 if fam == "player" else 0)
+            if fam == "player" and (ev["start"] - now).total_seconds() > 3 * 3600:
+                sigma += 0.08 * p        # compositions pas encore connues : le joueur peut ne pas jouer
             sigma *= min(1.0, math.sqrt(max(p, 0.02) / 0.5)) if p < 0.5 else 1.0
             okey = (sel[1], sel[2], _oclass(sel[4]), _bucket(median(others.values())) if others else 1)
-            if p_sharp is None and p_model is None:
+            if ref_sharp is None and p_model is None:
                 # seule référence : les autres bookmakers. Leur désaccord habituel sur ce pari est une incertitude.
                 sigma += p * min(0.25, noise_mkt.get(okey, 0.08))
             value, value_low = p * q.odds - 1, (p - sigma) * q.odds - 1
-            pts_conf = (40 if p_sharp is not None else 0) + (20 if n_ref >= 2 else 0) + (15 if p_model is not None else 0) \
+            pts_conf = (40 if p_sharp is not None else 30 if p_der is not None else 0) + (20 if n_ref >= 2 else 0) + (15 if p_model is not None else 0) \
                 + (15 if spread < 0.03 else 0) + (10 if age_h < 2 else 0)
+            if q.odds > 8:
+                pts_conf -= 20          # grosse cote : une petite erreur de probabilité change tout
             conf = "élevée" if pts_conf >= 75 else "moyenne" if pts_conf >= 45 else "faible"
             nb = noise_book.get((book,) + okey)
             z = (math.log(q.odds / median(others.values())) - nb[0]) / max(nb[1], 0.03) if nb and others else None
             # boost / erreur : nettement au-dessus de la meilleure autre cote ET inhabituel pour ce bookmaker sur ce pari
             boost = best_other is not None and q.odds >= BOOST_RATIO * best_other and len(fresh_others) >= 2 \
-                and (z is None or z >= 3)
+                and (z is None or z >= 3) and (ref_sharp is None or q.odds * ref_sharp > 1.02)
             why = []
             if p_sharp is not None:
                 why.append(f"Pinnacle sans marge : {p_sharp:.1%}")
+            if p_der is not None:
+                why.append(f"Pinnacle, prix reconstitué à partir de ses autres cotes : {p_der:.1%}")
             if p_model is not None:
                 why.append(f"Modèle de buts : {p_model:.1%}")
             if p_cons is not None:
@@ -322,23 +342,30 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                 why.append(f"Cote {above:+.0%} au-dessus de la meilleure cote ailleurs : cote boostée ou erreur probable")
             b = Bet(event=sel[0], match=match, league=ev["league"], start=ev["start"].isoformat(), market=sel[1],
                     label=q.label, book=book, odds=q.odds, prob=p, fair_odds=1 / p, value=value, value_low=value_low,
-                    confidence=conf, sources={"Pinnacle": p_sharp, "modèle": p_model, "marché": p_cons}, others=others,
+                    confidence=conf, sources={"Pinnacle": p_sharp, "Pinnacle dérivé": p_der, "modèle": p_model, "marché": p_cons},
+                    others=others,
                     above_market=above, boost=boost, fetched_at=q.fetched_at, why=why,
                     period=sel[2], line=sel[3], outcome=sel[4],
                     market_edge=(q.odds * p_cons - 1) if p_cons is not None else 0.0)
             if cfg.get("learner") is not None:
                 cfg["learner"].adjust(b)
-            if (p_sharp is not None or p_model is not None) and conf != "faible":
+            if (ref_sharp is not None or p_model is not None) and conf != "faible":
                 stats.append(b)
-            if p_cons is not None and n_ref >= 2 and q.odds <= MAX_ODDS_ERRORS:
+            # une « erreur » que Pinnacle contredit (la cote reste sous son prix juste) n'en est pas une :
+            # ce sont les autres bookmakers qui paient mal ce pari
+            if p_cons is not None and n_ref >= 2 and q.odds <= MAX_ODDS_ERRORS \
+                    and (ref_sharp is None or q.odds * ref_sharp > 1.0):
                 eb = Bet(**{**b.__dict__, "why": list(why), "sources": dict(b.sources)})
                 eb.kind = "marché"
                 eb.market_edge = q.odds * p_cons - 1
                 errors.append(eb)
 
-    # Volet 1 : une ligne par pari, au meilleur prix des 3 bookmakers
+    # Volet 1 : une ligne par pari, au meilleur prix des 3 bookmakers ; seulement les cotes qui paient plus que
+    # leur prix juste (avantage ≥ 1 %) et qui ne sont pas des quasi-certitudes (cote ≥ 1,15)
     best = {}
     for b in stats:
+        if b.value < 0.01 or b.odds < 1.15:
+            continue
         k = (b.event, b.label)
         if k not in best or b.odds > best[k].odds:
             best[k] = b
@@ -353,7 +380,10 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
     frac, cap, day_cap = cfg.get("kelly", 0.25), cfg.get("max_stake", 0.025), cfg.get("max_day", 0.10)
     pool = {}
     for b in stats + errors:
-        if b.value < cfg.get("min_value", 0.03) or b.value_low <= 0 or b.confidence == "faible" \
+        # avantage minimum croissant avec la cote : sur les grosses cotes, l'erreur d'estimation et la variance
+        # sont plus fortes (+0,8 point par point de cote au-delà de 2, plafonné à 10 %)
+        need = min(0.10, cfg.get("min_value", 0.03) + 0.008 * max(0.0, b.odds - 2))
+        if b.value < need or b.value_low <= 0 or b.confidence == "faible" \
                 or b.prob < cfg.get("min_prob", 0.05) or b.odds > cfg.get("max_odds", 15):
             continue
         k = (b.event, b.label, b.book)

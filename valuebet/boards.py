@@ -90,6 +90,13 @@ class Quote:
 
     @property
     def group(self) -> tuple:
+        """Issues complémentaires d'un même pari (pour retirer la marge). En handicap asiatique, la ligne est celle
+        de l'équipe choisie : « domicile −0,5 » s'oppose à « extérieur +0,5 », pas à « extérieur −0,5 »."""
+        if self.market == "ASIAN_HANDICAP" and self.outcome == "AWAY" and self.line not in ("", None):
+            try:
+                return (self.event, self.book, self.market, self.period, _num(-float(self.line)))
+            except ValueError:
+                pass
         return (self.event, self.book, self.market, self.period, self.line)
 
 
@@ -102,8 +109,12 @@ def outcome_of(m: dict, s: dict) -> tuple[str, str] | None:
         lab = OUTCOME_FR.get(o, o.title())
         if o in ("OVER", "UNDER") and line is not None:
             lab = f"{lab} {_num(line).replace('.', ',')}"
-        elif o in ("HOME", "AWAY") and m.get("canonicalMarket") in ("ASIAN_HANDICAP", "EUROPEAN_HANDICAP") and line is not None:
+        elif o in ("HOME", "AWAY") and m.get("canonicalMarket") == "ASIAN_HANDICAP" and line is not None:
             lab = f"{lab} {float(line):+g}".replace(".", ",")
+        elif m.get("canonicalMarket") == "EUROPEAN_HANDICAP" and line is not None:
+            # handicap européen : la ligne est celle de l'équipe à domicile pour les trois issues
+            h = float(line)
+            lab = {"HOME": f"{lab} {h:+g}", "AWAY": f"{lab} {-h:+g}"}.get(o, f"Nul (handicap domicile {h:+g})").replace(".", ",")
         return o, lab
     if "player" in ctx:
         return f"p:{player_key(ctx['player'])}", str(ctx["player"]).strip()

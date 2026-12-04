@@ -277,6 +277,35 @@ def matrices(con, idx: EventIndex, events: dict) -> dict:
     return out
 
 
+def implied_models(con, quotes: list) -> dict:
+    """Distribution des scores implicite à Pinnacle pour chaque match (implied.py), mise en cache tant que les
+    cotes Pinnacle du match ne changent pas."""
+    from . import implied
+    con.execute("CREATE TABLE IF NOT EXISTS c_implied (event TEXT PRIMARY KEY, stamp TEXT, params TEXT, err REAL)")
+    ps = defaultdict(list)
+    for q in quotes:
+        if q.book == "ps3838":
+            ps[q.event].append(q)
+    cache = {r["event"]: r for r in db.rows(con, "SELECT * FROM c_implied")}
+    out = {}
+    for ev, qs in ps.items():
+        stamp = max(q.fetched_at for q in qs) + f"|{len(qs)}"
+        c = cache.get(ev)
+        if c and c["stamp"] == stamp:
+            if c["params"]:
+                out[ev] = implied.build(json.loads(c["params"]))
+            continue
+        sharp = {sel[1:]: v["ps3838"] for sel, v in board_engine.no_vig(qs).items() if "ps3838" in v}
+        imp = implied.fit(sharp)
+        con.execute("INSERT OR REPLACE INTO c_implied VALUES(?,?,?,?)",
+                    (ev, stamp, json.dumps(imp.params) if imp else None, imp.fit_error if imp else None))
+        if imp:
+            out[ev] = imp
+    con.execute("DELETE FROM c_implied WHERE event NOT IN (SELECT DISTINCT event FROM c_quotes)")
+    con.commit()
+    return out
+
+
 def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> dict:
     now = utcnow()
     events = {k: v for k, v in idx.events.items() if v["start"] > now}
@@ -295,6 +324,7 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
         con, "SELECT event, label FROM c_picks WHERE notified=1 AND start > ?", (utcnow().isoformat(),))}
     if learner is not None:
         cfg.update({k: v for k, v in learner.weights.items() if k.startswith("w_")})
+    cfg["implied"] = implied_models(con, quotes)
     return board_engine.evaluate(quotes, events, matrices(con, idx, events), now, cfg)
 
 

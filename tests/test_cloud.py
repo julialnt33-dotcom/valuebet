@@ -1,3 +1,4 @@
+import math
 """Moteur « tous les paris » et passage automatique (version en ligne)."""
 from datetime import datetime, timedelta
 
@@ -64,6 +65,7 @@ def test_player_markets_match_across_books():
 # ------------------------------------------------------------------ apprentissage
 def test_learning_corrects_overconfident_category():
     import sqlite3
+    from datetime import datetime, timedelta
     from valuebet import learning
     con = sqlite3.connect(":memory:")
     con.row_factory = sqlite3.Row
@@ -72,7 +74,7 @@ def test_learning_corrects_overconfident_category():
     for i in range(200):
         con.execute("INSERT INTO c_track(event,label,book,start,market,period,line,outcome,cat,prob,prob_raw,odds,clv,won)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (f"e{i}", "x", "winamax", "2026-01-01T00:00:00", "ANYTIME_GOALSCORER", "FULL_TIME", "", "p:x",
+                    (f"e{i}", "x", "winamax", (datetime.utcnow() - timedelta(days=3)).isoformat(), "ANYTIME_GOALSCORER", "FULL_TIME", "", "p:x",
                      "marché · joueurs", 0.4, 0.4, 2.8, -0.08, 1.0 if i % 4 == 0 else 0.0))
     st = learning.fit(con)
     c = st["cats"]["marché · joueurs"]
@@ -83,13 +85,14 @@ def test_learning_corrects_overconfident_category():
 
 def test_learning_shrinks_with_few_samples():
     import sqlite3
+    from datetime import datetime, timedelta
     from valuebet import learning
     con = sqlite3.connect(":memory:")
     con.row_factory = sqlite3.Row
     con.executescript(learning.SCHEMA)
     for i in range(5):        # 5 pertes seulement : la correction doit rester faible
         con.execute("INSERT INTO c_track(event,label,book,start,market,period,line,outcome,cat,prob,prob_raw,odds,clv,won)"
-                    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"e{i}", "x", "betclic", "2026-01-01T00:00:00",
+                    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"e{i}", "x", "betclic", (datetime.utcnow() - timedelta(days=3)).isoformat(),
                     "MATCH_RESULT", "FULL_TIME", "", "HOME", "Pinnacle · résultat", 0.5, 0.5, 2.1, 0.02, 0.0))
     st = learning.fit(con)
     c = st["cats"]["Pinnacle · résultat"]
@@ -176,3 +179,38 @@ def test_power_no_vig_and_noise_aware_boost():
     res = evaluate(quotes, events, {}, now, {})
     boosts = [b for b in res["errors"] if b.boost]
     assert all(b.outcome == "p:x00" for b in boosts)
+
+
+def test_implied_fit_reproduces_pinnacle_and_derives_markets():
+    from valuebet import implied
+    true = implied.build((math.log(1.6), math.log(1.1), -0.3, 0.0, 0.0))     # distribution « vraie »
+    sharp = {}
+    for o in ("HOME", "DRAW", "AWAY"):
+        sharp[("MATCH_RESULT", "FULL_TIME", "", o)] = implied.prob(true, "MATCH_RESULT", "FULL_TIME", "", o)
+    for L in ("1.5", "2.5", "3.5", "2.25"):
+        for o in ("OVER", "UNDER"):
+            sharp[("OVER_UNDER", "FULL_TIME", L, o)] = implied.prob(true, "OVER_UNDER", "FULL_TIME", L, o)
+    for L, o in (("-0.5", "HOME"), ("0.5", "AWAY"), ("-1", "HOME"), ("1", "AWAY")):
+        sharp[("ASIAN_HANDICAP", "FULL_TIME", L, o)] = implied.prob(true, "ASIAN_HANDICAP", "FULL_TIME", L, o)
+    imp = implied.fit(sharp)
+    assert imp is not None and imp.fit_error < 0.01
+    for key in (("BOTH_TEAMS_TO_SCORE", "FULL_TIME", "", "YES"), ("HOME_WIN_TO_NIL", "FULL_TIME", "", "YES"),
+                ("CORRECT_SCORE", "FULL_TIME", "", "s:1-1")):
+        assert abs(implied.prob(imp, *key) - implied.prob(true, *key)) < 0.02
+    # double chance : exacte à partir du 1N2
+    dc = implied.derived(imp, sharp, "DOUBLE_CHANCE", "FULL_TIME", "", "DRAW_AWAY")
+    assert abs(dc - sharp[("MATCH_RESULT", "FULL_TIME", "", "DRAW")] - sharp[("MATCH_RESULT", "FULL_TIME", "", "AWAY")]) < 1e-9
+
+
+def test_asian_handicap_pairs_opposite_lines():
+    from valuebet.boards import Quote
+    from valuebet.board_engine import no_vig
+    t = "2026-01-01T10:00:00"
+    qs = [Quote("e", "ps3838", "ASIAN_HANDICAP", "FULL_TIME", "-0.5", "HOME", "1 -0,5", 3.38, t),
+          Quote("e", "ps3838", "ASIAN_HANDICAP", "FULL_TIME", "0.5", "AWAY", "2 +0,5", 1.35, t),
+          Quote("e", "ps3838", "ASIAN_HANDICAP", "FULL_TIME", "-0.5", "AWAY", "2 -0,5", 2.06, t),
+          Quote("e", "ps3838", "ASIAN_HANDICAP", "FULL_TIME", "0.5", "HOME", "1 +0,5", 1.833, t)]
+    nv = no_vig(qs)
+    h = nv[("e", "ASIAN_HANDICAP", "FULL_TIME", "-0.5", "HOME")]["ps3838"]
+    a = nv[("e", "ASIAN_HANDICAP", "FULL_TIME", "0.5", "AWAY")]["ps3838"]
+    assert abs(h + a - 1) < 1e-6 and 0.25 < h < 0.32
