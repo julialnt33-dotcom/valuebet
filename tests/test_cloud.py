@@ -242,14 +242,18 @@ def test_stat_picks_penalise_big_odds_unless_really_worth_it():
     t = now.isoformat()
 
     class MP:      # probabilités « selon les stats »
-        P = {"HOME": 0.52, "OVER": 0.08, "AWAY": 0.18}
+        P = {"HOME": 0.52, "OVER": 0.08, "AWAY": 0.16}
 
         def prob(self, market, period, line, outcome, home="", away=""):
             return self.P.get(outcome)
     ev = {"e": {"home": "A", "away": "B", "league": "l", "start": now + timedelta(hours=5)}}
     qs = [Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 2.2, t),        # +14 % sur une cote à 2,2
           Quote("e", "winamax", "OVER_UNDER", "FULL_TIME", "4.5", "OVER", "+4,5", 15.0, t),    # +20 % mais cote 15
-          Quote("e", "unibet-fr", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 8.0, t)]        # +44 % sur une cote 8
+          Quote("e", "unibet-fr", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 8.0, t),         # +28 % sur une cote 8
+          Quote("e", "pmu", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 9.0, t)]              # bookmaker non suivi
     out = {c["label"]: c for c in stats_picks.picks(qs, ev, {"e": MP()}, None, now)}
     assert "1" in out and "2" in out and "+4,5" not in out
-    assert out["1"]["score"] > 0 and out["2"]["value_low"] >= stats_picks.need(8.0)
+    assert out["1"]["score"] > 0 and out["2"]["value_low"] >= stats_picks.need(8.0) and out["2"]["book"] == "unibet-fr"
+    # un avantage invraisemblable (+96 %) est écarté : c'est le modèle qui ignore quelque chose
+    qs2 = [Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 3.77, t)]
+    assert stats_picks.picks(qs2, ev, {"e": MP()}, None, now) == []

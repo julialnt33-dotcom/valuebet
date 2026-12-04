@@ -11,7 +11,8 @@ imprécision. Pour en tenir compte :
      sur une petite probabilité que sur une grande, ce qui pénalise naturellement les grosses cotes ;
   2. au-delà de la cote 4, l'avantage prudent exigé monte (4 % jusqu'à 4, puis +1 point par point de cote,
      jusqu'à 15) ; au-delà de 15, jamais ;
-  3. le classement se fait sur la croissance attendue de la bankroll (Kelly/4 avec la probabilité prudente), qui
+  3. un avantage de plus de 35 % est écarté : à ce niveau, c'est le modèle qui ignore quelque chose ;
+  4. le classement se fait sur la croissance attendue de la bankroll (Kelly/4 avec la probabilité prudente), qui
      favorise un avantage solide sur une cote raisonnable plutôt qu'un gros écart sur un outsider.
 
 Pinnacle est affiché à côté, pour information seulement : il n'entre ni dans le choix ni dans le classement.
@@ -33,6 +34,11 @@ MAX_AGE_H = 8
 SIGMA = {"buts": 0.15, "résultat": 0.18, "handicaps et écarts": 0.20, "scores et combinés": 0.25,
          "déroulé du match": 0.22, "tirs": 0.25}
 MAX_PER_MATCH = 2
+# Au-delà de +35 % d'avantage, l'écart vient presque toujours de ce que les stats ignorent (blessures, effectif
+# changé, vrai niveau d'un promu) et non d'une erreur du bookmaker : ces paris sont écartés.
+MAX_EDGE = 0.35
+# Paris sur les tirs : définitions des lignes pas encore vérifiées chez les bookmakers français, écartés ici.
+EXCLUDED = ("tirs",)
 
 
 def _sig(z: float) -> float:
@@ -86,10 +92,12 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
         if p_adj is None:          # type de pari où le modèle a été coupé par son auto-contrôle
             continue
         g = group(q.market, q.period)
+        if g.split(" · ")[0] in EXCLUDED:
+            continue
         sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0)
         p_low = _sig(_logit(p_adj) - sigma)
         value, value_low = q.odds * p_adj - 1, q.odds * p_low - 1
-        if value_low < need(q.odds):
+        if value_low < need(q.odds) or value > MAX_EDGE:
             continue
         ref = sharp_ref(sel) if sharp_ref else None
         cands.append({
