@@ -1,0 +1,44 @@
+# Envoie une notification de test à tous les appareils inscrits (bouton « Run workflow » dans l'onglet Actions).
+name: Notification de test
+
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: Texte de la notification
+        default: "Test : les notifications ValueBet fonctionnent sur cet appareil."
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-cloud.txt
+      - run: pip install -q -r requirements-cloud.txt
+      - name: Base des appareils inscrits
+        run: |
+          mkdir -p live
+          git fetch -q --depth=1 origin live && git --work-tree=live checkout FETCH_HEAD -- state.db && git reset -q
+      - name: Envoyer
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          python - <<'PY'
+          import os, sqlite3
+          from valuebet import push
+          con = sqlite3.connect("live/state.db"); con.row_factory = sqlite3.Row
+          subs = con.execute("SELECT device FROM c_subs").fetchall()
+          ok = push.send(con, "ValueBet", os.environ["MESSAGE"], url=os.environ["SITE_URL"] + "#play", tag="test")
+          print(f"Appareils inscrits : {len(subs)} ({', '.join(r['device'] for r in subs)}) ; notifications envoyées : {ok}")
+          if subs and not ok: raise SystemExit("aucun envoi réussi")
+          PY
