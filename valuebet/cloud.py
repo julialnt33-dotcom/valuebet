@@ -31,7 +31,7 @@ from pathlib import Path
 import requests
 
 from . import board_engine, db, learning, pipeline, push
-from .oddsmaker import service as om, tracker as om_tracker
+from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
 from . import stats_picks
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
@@ -512,7 +512,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
-            "statpicks": res.get("statpicks", []),
+            "statpicks": res.get("statpicks", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk",
@@ -562,6 +562,18 @@ def run(out: Path) -> dict:
         except Exception as e:
             log.exception("OddsMaker : entraînement en échec")
             status["étapes"]["OddsMaker"] = f"erreur : {e}"
+    # correction du biais « outsider » des stats (onglet Stats), réapprise chaque semaine sur les résultats réels
+    st = db.kv_get(con, "om_stretch") or {}
+    if not st.get("at") or datetime.fromisoformat(st["at"]) < now - timedelta(days=om_stretch.REFIT_DAYS):
+        try:
+            st = om_stretch.fit(om._frames(list(LEAGUE_NAMES)), om.config(con), now)
+            st = {k: (float(v) if hasattr(v, "item") else v) for k, v in st.items()}
+            st["at"] = now.isoformat()
+            db.kv_set(con, "om_stretch", st)
+            status["étapes"]["correction outsiders"] = st
+        except Exception as e:
+            log.exception("Correction outsiders en échec")
+            status["étapes"]["correction outsiders"] = f"erreur : {e}"
 
     idx = load_index(con)
     mins = schedule(con, oa_key)
@@ -645,7 +657,8 @@ def run(out: Path) -> dict:
             if p is None and sharp_ev.get(sel[0]):
                 p = implied.derived((om_imps or {}).get(sel[0]), sharp_ev[sel[0]], *sel[1:])
             return p
-        res["statpicks"] = stats_picks.picks(om_quotes, om_events, om_mps,
+        s_fix = float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0)
+        res["statpicks"] = stats_picks.picks(om_quotes, om_events, om_stretch.apply(con, om_events, s_fix, om_mps),
                                              om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
                                              utcnow(), sharp_ref)
         status["étapes"]["selon les stats"] = len(res["statpicks"])

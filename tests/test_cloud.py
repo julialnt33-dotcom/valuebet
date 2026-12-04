@@ -257,3 +257,12 @@ def test_stat_picks_penalise_big_odds_unless_really_worth_it():
     # un avantage invraisemblable (+96 %) est écarté : c'est le modèle qui ignore quelque chose
     qs2 = [Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 3.77, t)]
     assert stats_picks.picks(qs2, ev, {"e": MP()}, None, now) == []
+
+
+def test_stretch_keeps_total_and_widens_gap():
+    import math
+    from valuebet.oddsmaker import stretch
+    p0 = stretch._res_probs(1.8, 0.9, 0.45, 0.45, -0.05, -0.05, 0.0)
+    p1 = stretch._res_probs(1.8, 0.9, 0.45, 0.45, -0.05, -0.05, 0.3)
+    assert abs(sum(p0) - 1) < 1e-6 and abs(sum(p1) - 1) < 1e-6
+    assert p1[0] > p0[0] and p1[2] < p0[2]          # le favori monte, l'outsider baisse
