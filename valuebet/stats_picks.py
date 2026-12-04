@@ -37,6 +37,7 @@ MAX_PER_MATCH = 2
 # Au-delà de +35 % d'avantage, l'écart vient presque toujours de ce que les stats ignorent (blessures, effectif
 # changé, vrai niveau d'un promu) et non d'une erreur du bookmaker : ces paris sont écartés.
 MAX_EDGE = 0.35
+WILD_MAX = 2.0             # au-delà de +200 %, ce n'est même plus testé (erreur de données certaine)
 # Paris sur les tirs : définitions des lignes pas encore vérifiées chez les bookmakers français, écartés ici.
 EXCLUDED = ("tirs",)
 
@@ -97,10 +98,11 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
         sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0)
         p_low = _sig(_logit(p_adj) - sigma)
         value, value_low = q.odds * p_adj - 1, q.odds * p_low - 1
-        if value_low < need(q.odds) or value > MAX_EDGE:
+        if value_low < need(q.odds) or value > WILD_MAX:
             continue
         ref = sharp_ref(sel) if sharp_ref else None
         cands.append({
+            "wild": value > MAX_EDGE, "market": q.market, "period": q.period, "line": q.line, "outcome": q.outcome,
             "event": q.event, "match": f"{e['home']} – {e['away']}", "league": e["league"],
             "start": e["start"].isoformat(), "label": q.label, "book": q.book, "book_name": TARGETS[q.book],
             "odds": q.odds, "prob": round(p_adj, 4), "prob_low": round(p_low, 4), "fair_odds": round(1 / p_adj, 2),
@@ -112,11 +114,14 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
 
     cands.sort(key=lambda c: -c["score"])
     out, per_match = [], defaultdict(int)
-    for c in cands:
-        if per_match[c["event"]] >= MAX_PER_MATCH:
-            continue
-        per_match[c["event"]] += 1
-        out.append(c)
-        if len(out) >= limit:
-            break
+    for wild, n_max in ((False, limit), (True, 15)):      # écarts > 35 % : liste à part, suivie pour vérification
+        n = 0
+        for c in cands:
+            if c["wild"] != wild or per_match[(wild, c["event"])] >= MAX_PER_MATCH:
+                continue
+            per_match[(wild, c["event"])] += 1
+            out.append(c)
+            n += 1
+            if n >= n_max:
+                break
     return out

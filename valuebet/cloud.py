@@ -32,7 +32,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks
+from . import stats_picks, stats_track
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .teams import match_team, same_team
@@ -513,6 +513,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
+            "statpicks_bilan": stats_track.summary(con),
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk",
@@ -533,6 +534,7 @@ def run(out: Path) -> dict:
     con = db.connect()
     con.executescript(SCHEMA)
     con.executescript(learning.SCHEMA)
+    con.executescript(stats_track.SCHEMA)
     con.executescript(push.SCHEMA)
     con.executescript(om_tracker.SCHEMA)
     ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
@@ -620,10 +622,12 @@ def run(out: Path) -> dict:
     learning.close(con, utcnow())
     pending = {r["event"] for r in db.rows(
         con, "SELECT event FROM c_track WHERE settled_at IS NULL AND start < ? UNION SELECT event FROM c_picks"
-             " WHERE result IS NULL AND start < ?", ((utcnow() - timedelta(hours=3)).isoformat(),) * 2)}
+             " WHERE result IS NULL AND start < ? UNION SELECT event FROM c_statpicks WHERE settled_at IS NULL AND start < ?",
+        ((utcnow() - timedelta(hours=3)).isoformat(),) * 3)}
     scores = final_scores(con, pending) if pending else {}
     status["étapes"]["paris réglés"] = settle(con, scores)
     status["étapes"]["pronostics vérifiés"] = learning.settle(con, scores, utcnow())
+    status["étapes"]["paris Stats réglés"] = stats_track.settle(con, scores, utcnow())
     learning.prune(con, utcnow())
     learn = learning.fit(con)
     db.kv_set(con, "c_learning", {k: v for k, v in learn.items() if k != "cats"})
@@ -662,6 +666,7 @@ def run(out: Path) -> dict:
                                              om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
                                              utcnow(), sharp_ref)
         status["étapes"]["selon les stats"] = len(res["statpicks"])
+        stats_track.record(con, res["statpicks"], utcnow())
     except Exception:
         log.exception("Onglet « selon les stats » en échec")
         res["statpicks"] = []

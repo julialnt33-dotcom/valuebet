@@ -190,17 +190,28 @@ function rowPick(c){
   const agree = c.market_agrees==null ? "" : `<span class="t ${c.market_agrees?"up":"down"}">${c.market_agrees?"Pinnacle aussi y voit de la valeur":"Pinnacle n'y voit pas de valeur"} (cote juste ${num(1/c.pinnacle)})</span>`;
   return `<div class="row" tabindex="0"><div><div class="when">${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(c.label)}</div></div>
     <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
-    <div class="tags"><span class="t up">Avantage ${spct(c.value)}</span><span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
+    <div class="tags">${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
     <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div></div></div>`;
 }
 function statBlock(){
-  const L = DATA.statpicks||[];
-  const F = DATA.statpicks_fix||{}, lc = F.log_loss_contrôle;
+  const F = DATA.statpicks_fix||{}, lc = F.log_loss_contrôle, ALL = DATA.statpicks||[];
+  const L = ALL.filter(c=>!c.wild), W = ALL.filter(c=>c.wild);
   let h = `<p class="lead">${LEAD.statpicks}</p>`;
   if(F.retenue) h += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
   else if(F.n) h += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
-  if(!L.length) return h + `<div class="empty"><h2>Rien de solide pour l'instant</h2><p>Aucune cote ne dépasse assez nettement ce que disent les statistiques. La liste se met à jour à chaque relevé des cotes.</p></div>`;
-  return h + `<div class="list">${L.map(rowPick).join("")}</div>`;
+  h += L.length ? `<div class="list">${L.map(rowPick).join("")}</div>`
+    : `<div class="empty"><h2>Rien de solide pour l'instant</h2><p>Aucune cote ne dépasse assez nettement ce que disent les statistiques. La liste se met à jour à chaque relevé des cotes.</p></div>`;
+  if(W.length) h += `<h2 class="sec">Écarts énormes, à vérifier</h2><p class="note">Plus de 35 % d'avantage selon les stats. Le plus souvent, ce sont les stats qui ignorent quelque chose (blessures, effectif, niveau d'un promu). Ils sont suivis jusqu'au résultat, comme les autres : le bilan ci-dessous dira s'ils valent le coup.</p><div class="list">${W.map(rowPick).join("")}</div>`;
+  return h + statBilan();
+}
+function statBilan(){
+  const B = DATA.statpicks_bilan; if(!B) return "";
+  const line = (name, b) => !b||!b.suivis ? "" : `<tr><td>${esc(name)}</td><td class="num">${b.suivis}</td><td class="num">${b.réglés?`${b.gagnés} / ${b.réglés}`:"–"}</td><td class="num">${b.réglés?num(b.prévus,1):"–"}</td><td class="num" style="color:${(b.bénéfice_unités||0)>=0?"var(--turf)":"var(--red)"}">${b.réglés?(b.bénéfice_unités>0?"+":"")+num(b.bénéfice_unités,2):"–"}</td></tr>`;
+  let rows = "";
+  for(const [grp, sub] of Object.entries(B)) for(const [k, b] of Object.entries(sub)) rows += line(`${grp[0].toUpperCase()+grp.slice(1)}${k==="tous"?"":", "+k}`, b);
+  if(!rows) return "";
+  return `<h2 class="sec">Bilan de l'onglet</h2><p class="note">Chaque pari affiché ici est suivi jusqu'au résultat, à mise égale (1 unité par pari). « Prévus » : le nombre de paris gagnés que les stats annonçaient.</p>
+  <table><tr><th>Paris</th><th>Suivis</th><th>Gagnés</th><th>Prévus</th><th>Bénéfice</th></tr>${rows}</table>`;
 }
 function rowErr(b){
   return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
@@ -378,7 +389,8 @@ async function load(){
     const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
     const c = DATA.status?.["dernières cotes"];
     $("#upd").innerHTML = `Mis à jour ${ago(DATA.generated_at)}<br><span title="Dernier relevé des cotes">Cotes ${c?ago(c):"–"}</span>`;
-    for(const k of ["stats","errors","play","statpicks"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
+    for(const k of ["stats","errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
+    $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
   }catch(e){ $("#upd").textContent = "Hors connexion"; }
   render();
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});

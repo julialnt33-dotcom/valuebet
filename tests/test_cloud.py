@@ -254,9 +254,11 @@ def test_stat_picks_penalise_big_odds_unless_really_worth_it():
     out = {c["label"]: c for c in stats_picks.picks(qs, ev, {"e": MP()}, None, now)}
     assert "1" in out and "2" in out and "+4,5" not in out
     assert out["1"]["score"] > 0 and out["2"]["value_low"] >= stats_picks.need(8.0) and out["2"]["book"] == "unibet-fr"
-    # un avantage invraisemblable (+96 %) est écarté : c'est le modèle qui ignore quelque chose
+    assert not out["1"]["wild"] and not out["2"]["wild"]
+    # un avantage énorme (+96 %) n'est pas mélangé aux autres : il va dans la liste « à vérifier »
     qs2 = [Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 3.77, t)]
-    assert stats_picks.picks(qs2, ev, {"e": MP()}, None, now) == []
+    w = stats_picks.picks(qs2, ev, {"e": MP()}, None, now)
+    assert len(w) == 1 and w[0]["wild"]
 
 
 def test_stretch_keeps_total_and_widens_gap():
@@ -266,3 +268,25 @@ def test_stretch_keeps_total_and_widens_gap():
     p1 = stretch._res_probs(1.8, 0.9, 0.45, 0.45, -0.05, -0.05, 0.3)
     assert abs(sum(p0) - 1) < 1e-6 and abs(sum(p1) - 1) < 1e-6
     assert p1[0] > p0[0] and p1[2] < p0[2]          # le favori monte, l'outsider baisse
+
+
+def test_stats_track_settles_and_summarises():
+    import sqlite3
+    from datetime import datetime, timedelta
+    from valuebet import stats_track
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(stats_track.SCHEMA)
+    now = datetime(2026, 12, 7, 12)
+    base = {"match": "A – B", "league": "l", "start": (now - timedelta(hours=5)).isoformat(), "period": "FULL_TIME",
+            "line": "", "prob": 0.5, "value": 0.1}
+    items = [dict(base, event="e", label="1", book="betclic", market="MATCH_RESULT", outcome="HOME", odds=2.2,
+                  pinnacle=0.47, wild=False),
+             dict(base, event="e", label="2", book="winamax", market="MATCH_RESULT", outcome="AWAY", odds=6.0,
+                  pinnacle=0.12, wild=True)]
+    assert stats_track.record(con, items, now) == 2 and stats_track.record(con, items, now) == 0
+    assert stats_track.settle(con, {"e": (2, 0, 1, 0)}, now) == 2
+    s = stats_track.summary(con)
+    assert s["normaux"]["tous"]["gagnés"] == 1 and s["normaux"]["tous"]["bénéfice_unités"] == 1.2
+    assert s["au-delà de 35 %"]["tous"]["bénéfice_unités"] == -1
+    assert s["normaux"]["Pinnacle d'accord"]["réglés"] == 1
