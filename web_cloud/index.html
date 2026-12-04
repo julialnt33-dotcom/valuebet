@@ -143,6 +143,7 @@ footer summary{cursor:pointer}
       <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
       <button data-v="stats">Cotes<span class="n" id="n-stats">–</span></button>
       <button data-v="errors">Erreurs<span class="n" id="n-errors">–</span></button>
+      <button data-v="om">Nos cotes</button>
       <button data-v="learn">Progrès</button>
     </nav>
   </div>
@@ -157,7 +158,7 @@ const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replac
 const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
 const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-const VIEWS=["play","stats","errors","learn"];
+const VIEWS=["play","stats","errors","om","learn"];
 let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{return localStorage.getItem("v")||"play"}catch(e){return "play"}})();
 let showPanel=false;
 let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
@@ -194,6 +195,7 @@ const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
   stats:"Meilleures cotes du jour : celles qui paient le plus par rapport à la vraie chance du pari, estimée avec Pinnacle (directement, ou en reconstituant son prix à partir de ses autres cotes) et le modèle de buts. Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
   errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées.",
+  om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
   learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
 };
 
@@ -202,6 +204,7 @@ function render(){
   if(!DATA){ $("#main").innerHTML=`<div class="empty"><h2>Chargement</h2><p>Récupération des dernières cotes.</p></div>`; return; }
   let h = showPanel ? pushPanel() : "";
   if(view==="learn"){ h += learnBlock(); }
+  else if(view==="om"){ h += omBlock(); }
   else {
     const list = DATA[view]||[];
     h += `<p class="lead">${typeof LEAD[view]==="function"?LEAD[view]():LEAD[view]}</p>`;
@@ -261,6 +264,32 @@ function learnBlock(){
         <div class="tags">${act}${c.réussite!=null?`<span class="t">Gagnés ${pct(c.réussite)} sur ${c.n_res}, ${pct(c.prévue)} prévus</span>`:""}${c.clv!=null?`<span class="t ${c.clv>=0?"up":"down"}">Avant-match ${spct(c.clv)} sur ${c.n_clv}</span>`:""}</div></div>`; }).join("")+`</div>`;
   } else h += `<div class="empty" style="margin-top:16px"><h2>Pas encore de match joué</h2><p>Les premiers bilans arrivent après les matchs du week-end.</p></div>`;
   return h + `<p class="note" style="margin-top:14px">Les résultats viennent de football-data.co.uk, publiés avec un ou deux jours de retard. Les paris sur les joueurs sont jugés seulement sur la cote d'avant-match.</p>`;
+}
+
+
+function omBlock(){
+  const O = DATA.oddsmaker||{}, B = O.bilan||{}, T = Object.entries(B.types||{}).sort((a,b)=>b[1].n-a[1].n), C = O.cotes||[], BT = O.test_passé;
+  const cut = T.filter(([k,c])=>c.coupé).length;
+  let h = `<p class="lead">${LEAD.om}</p>
+  <div class="kpis"><div><b>${B.n_suivis??0}</b><span>cotes figées suivies</span></div><div><b>${B.n_vérifiés??0}</b><span>vérifiées au résultat</span></div>
+    <div><b>${T.length-cut}</b><span>types de paris utilisés</span></div><div><b style="color:${cut?"var(--red)":"inherit"}">${cut}</b><span>types coupés</span></div></div>`;
+  if(BT) h += `<section class="level"><h2>Test sur le passé</h2><p>${esc(BT.phrase||"")}</p></section>`;
+  if(C.length){
+    const cols=["1","N","2","+2,5","2 marquent","MT 1","MT N","MT 2"];
+    h += `<h2 class="sec">Nos cotes des prochains matchs</h2><p class="note">En petit : Pinnacle sans sa marge, quand il cote le pari. Un écart net signale un désaccord à surveiller, pas forcément une erreur.</p>
+    <div style="overflow-x:auto"><table><tr><th>Match</th>${cols.map(c=>`<th class="num">${c}</th>`).join("")}</tr>${C.slice(0,40).map(m=>`<tr><td>${esc(m.match)}<br><span class="when">${when(m.start)} · buts attendus ${num(m.buts_attendus[0],1)}–${num(m.buts_attendus[1],1)}</span></td>${cols.map(c=>{const x=(m.cotes||{})[c]||{}; return `<td class="num"><b>${num(x.cote)}</b>${x.pinnacle?`<br><span class="when">${num(x.pinnacle)}</span>`:""}</td>`;}).join("")}</tr>`).join("")}</table></div>`;
+  } else h += `<div class="empty" style="margin-top:16px"><h2>Pas encore de cotes</h2><p>OddsMaker s'entraîne lors de l'entretien quotidien, puis cote les matchs relevés.</p></div>`;
+  if(T.length){
+    h += `<h2 class="sec">Auto-contrôle par type de pari</h2><div class="list">`+T.map(([k,c])=>{
+      const etat = c.coupé ? `<span class="t down">Coupé : moins bon que le marché</span>` : `<span class="t ${c.poids>0.15?"up":""}">Poids ${pct(c.poids)} face au marché</span>`;
+      const ll = c.ll_modèle!=null&&c.ll_marché!=null ? `<span class="t ${c.ll_modèle<=c.ll_marché?"up":"down"}">Erreur ${num(c.ll_modèle,3)} contre ${num(c.ll_marché,3)} pour le marché</span>` : "";
+      return `<div class="row" style="cursor:default"><div><div class="bet">${esc(k)}</div><div class="when">gagnés ${pct(c.réussite)} pour ${pct(c.prévue)} prévus</div></div>
+        <div class="odd"><b>${c.n}</b><span class="when">vérifiés</span></div><div class="tags">${etat}${ll}${Math.abs(c.correction)>=0.02?`<span class="t">Chances ${c.correction>0?"relevées":"baissées"}</span>`:""}</div></div>`; }).join("")+`</div>
+    <p class="note">« Erreur » : log loss, plus elle est basse mieux c'est. Le poids d'OddsMaker est celui qui rend le mélange avec le marché le plus juste sur les matchs passés, rapproché de 15 % tant qu'il y a peu de matchs.</p>`;
+  }
+  const R=O.réglage||{};
+  h += `<p class="note">Réglage en vigueur (${esc(O.version||"–")}) : demi-vie ${num(R.half_life,0)} jours, part des buts réels ${pct(R.alpha)} (le reste vient des tirs), niveau des promus ${num(R.promo,2)}. Il est remis en jeu chaque semaine et ne change que si un autre réglage fait mieux sur les matchs récents.${(O.historique||[]).length?" Derniers changements : "+O.historique.map(x=>esc(x.at.slice(0,10))+(x.retour?" (retour arrière)":"")).join(", ")+".":""}</p>`;
+  return h;
 }
 
 // ------------------------------------------------------------ application et notifications

@@ -31,6 +31,7 @@ from pathlib import Path
 import requests
 
 from . import board_engine, db, learning, pipeline, push
+from .oddsmaker import service as om, tracker as om_tracker
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .teams import match_team, same_team
@@ -266,8 +267,15 @@ def due(con, mins: dict[str, float], source: str) -> list[str]:
 
 # ------------------------------------------------------------------ calcul, notifications, bilan
 def matrices(con, idx: EventIndex, events: dict) -> dict:
-    out = {}
+    """Probabilités du modèle par match : OddsMaker quand il connaît les deux équipes, sinon Dixon-Coles."""
+    try:
+        out = om.match_probs(con, events)
+    except Exception:
+        log.exception("OddsMaker indisponible, retour au modèle de buts")
+        out = {}
     for eid, e in events.items():
+        if eid in out:
+            continue
         m = pipeline.get_model(con, e["league"])
         if m is None:
             continue
@@ -325,7 +333,11 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
     if learner is not None:
         cfg.update({k: v for k, v in learner.weights.items() if k.startswith("w_")})
     cfg["implied"] = implied_models(con, quotes)
-    return board_engine.evaluate(quotes, events, matrices(con, idx, events), now, cfg)
+    cfg["om"] = om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS)
+    mps = matrices(con, idx, events)
+    res = board_engine.evaluate(quotes, events, mps, now, cfg)
+    res["_om"] = (events, {k: v for k, v in mps.items() if hasattr(v, "prob")}, quotes, cfg["implied"])
+    return res
 
 
 def notify(title: str, body: str, priority: str = "high", con=None, tag: str | None = None) -> bool:
@@ -465,7 +477,8 @@ def summary(con) -> dict:
             "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL")[0]["n"]}
 
 
-def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, vapid_pub: str | None = None) -> None:
+def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, vapid_pub: str | None = None,
+           om_pub: list | None = None) -> None:
     def pack(lst, n):
         return [b.to_dict() for b in lst[:n]]
     recent = db.rows(con, "SELECT * FROM c_picks ORDER BY id DESC LIMIT 40")
@@ -474,7 +487,11 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
-            "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk"}
+            "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk",
+            "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
+                          "version": db.kv_get(con, "om_version"), "réglage": om.config(con).to_dict(),
+                          "historique": (db.kv_get(con, "om_cfg_hist") or [])[-6:],
+                          "test_passé": db.kv_get(con, "om_backtest")}}
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / "data.json.tmp"
     tmp.write_text(json.dumps(data, ensure_ascii=False, default=str))
@@ -489,6 +506,7 @@ def run(out: Path) -> dict:
     con.executescript(SCHEMA)
     con.executescript(learning.SCHEMA)
     con.executescript(push.SCHEMA)
+    con.executescript(om_tracker.SCHEMA)
     ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
     now = utcnow()
     status = {"passage": now.isoformat() + "Z", "étapes": {}}
@@ -502,6 +520,11 @@ def run(out: Path) -> dict:
             status["étapes"]["modèles"] = pipeline.cycle_prepare(con)
         except Exception as e:
             status["étapes"]["modèles"] = f"erreur : {e}"
+        try:
+            status["étapes"]["OddsMaker"] = om.daily(con, list(LEAGUE_NAMES), now)
+        except Exception as e:
+            log.exception("OddsMaker : entraînement en échec")
+            status["étapes"]["OddsMaker"] = f"erreur : {e}"
         con.execute("DELETE FROM c_quotes WHERE event IN (SELECT id FROM c_events WHERE start < ?)",
                     ((now - timedelta(hours=6)).isoformat(),))
         con.execute("DELETE FROM c_events WHERE start < ?", ((now - timedelta(days=14)).isoformat(),))
@@ -553,9 +576,23 @@ def run(out: Path) -> dict:
     learning.prune(con, utcnow())
     learn = learning.fit(con)
     db.kv_set(con, "c_learning", {k: v for k, v in learn.items() if k != "cats"})
+    try:            # auto-contrôle d'OddsMaker : règlement de ses cotes figées et ce qu'il en tire
+        status["étapes"]["OddsMaker vérifiées"] = om_tracker.settle(con, utcnow())
+        db.kv_set(con, "om_learn", om_tracker.fit(con, om.PRIOR_WEIGHTS))
+    except Exception:
+        log.exception("OddsMaker : auto-contrôle en échec")
 
     # 5-6. calcul (avec ce qui a été appris), suivi, notifications à partir de 1 % de bankroll
     res = compute(con, idx, learning.Learner(learn))
+    om_events, om_mps, om_quotes, om_imps = res.pop("_om")
+    om_pub = []
+    try:
+        status["étapes"]["OddsMaker cotes figées"] = om_tracker.freeze(con, om_events, om_mps, om_quotes, utcnow(),
+                                                                         db.kv_get(con, "om_version") or "om", om_imps)
+        nv = board_engine.no_vig([q for q in om_quotes if q.book == board_engine.SHARP])
+        om_pub = om.published(con, om_events, om_mps, {s: b[board_engine.SHARP] for s, b in nv.items()})
+    except Exception:
+        log.exception("OddsMaker : suivi en échec")
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
     status["étapes"]["pronostics suivis (nouveaux)"] = learning.record(con, res["stats"] + res["errors"], res["play"], utcnow())
@@ -564,7 +601,7 @@ def run(out: Path) -> dict:
     status["dernières cotes"] = db.rows(con, "SELECT MAX(fetched_at) t FROM c_quotes")[0]["t"]
     status["durée (s)"] = round(time.time() - t0, 1)
     status["apprentissage"] = {"niveau": learn["level"], "vérifiés": learn["n_vérifiés"], "clôturés": learn["n_clôturés"]}
-    export(con, res, out, status, learn, vapid_pub)
+    export(con, res, out, status, learn, vapid_pub, om_pub)
     con.commit()
     con.close()
     return status
