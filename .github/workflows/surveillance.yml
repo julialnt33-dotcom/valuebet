@@ -1,14 +1,17 @@
 # Surveillance automatique des cotes, 24 h/24, sans ordinateur allumé.
-# Toutes les 15 minutes : relevé des cotes (dans les quotas gratuits), calcul, notifications, page web.
+# Une tâche tourne ~5 h 40 et fait un passage toutes les 15 minutes (relevé des cotes dans les quotas gratuits,
+# calcul, notifications, page web), puis relance la suivante. Le « cron » de GitHub, peu fiable (retards d'une
+# ou deux heures), ne sert plus que de secours si la chaîne s'interrompt.
 name: Surveillance des cotes
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "7 */2 * * *"
   workflow_dispatch: {}
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: valuebet
@@ -17,7 +20,7 @@ concurrency:
 jobs:
   passage:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -44,8 +47,9 @@ jobs:
           key: historique-${{ github.run_id }}
           restore-keys: historique-
 
-      - name: Passage
+      - name: Surveillance en continu (un passage toutes les 15 min)
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           PULSESCORE_KEY: ${{ secrets.PULSESCORE_KEY }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
@@ -55,16 +59,10 @@ jobs:
           LEAGUES: soccer_france_ligue_one,soccer_epl,soccer_spain_la_liga,soccer_italy_serie_a,soccer_uefa_champs_league,soccer_france_ligue_two
           DEMO: "0"
           AUTO_SCHEDULER: "0"
-        run: python -m valuebet.cloud --out live
+        run: python -m valuebet.loop --out live --minutes 340 --every 15
 
-      - name: Publier la page et l'état
-        run: |
-          cp web_cloud/* live/
-          touch live/.nojekyll
-          cd live
-          git init -q -b live
-          git config user.name "valuebet-bot"
-          git config user.email "valuebet-bot@users.noreply.github.com"
-          git add -A
-          git commit -qm "Mise à jour $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" live
+      - name: Relancer la tâche suivante
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run surveillance.yml -R ${{ github.repository }} --ref main

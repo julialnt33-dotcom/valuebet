@@ -18,7 +18,7 @@ prédictions et mesure sa propre qualité dans le temps.
 ## Version en ligne (GitHub) : le site tourne seul, sans ordinateur
 
 **Fonctionnement**
-- Toutes les 15 minutes, GitHub Actions lance `python -m valuebet.cloud`. Le programme :
+- Le « cron » de GitHub s'est révélé peu fiable (passages espacés de 1 à 2 h). Une tâche GitHub Actions tourne donc en continu environ 5 h 40 (`python -m valuebet.loop`), fait un passage toutes les 15 minutes, publie le site après chacun, puis relance elle-même la tâche suivante (`gh workflow run`). Le cron, toutes les 2 h, ne sert plus que de secours. À chaque passage, le programme :
   - relève les cotes complètes de Betclic, Winamax, Unibet et Pinnacle (tous les types de paris : 1N2, buts, buteurs, passes, score exact…), dans la limite des crédits gratuits, en priorité avant les matchs ;
   - calcule les trois pages ;
   - envoie une notification ntfy pour chaque nouveau pari à jouer ;
