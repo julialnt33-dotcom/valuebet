@@ -1,0 +1,35 @@
+name: diagnostic
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apifootball:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test API-Football (sans afficher la clé)
+        env:
+          K: ${{ secrets.APIFOOTBALL_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request
+          k = os.environ.get("K", "").strip()
+          print("clé présente :", bool(k), "longueur", len(k))
+          def get(path):
+              for host, hdr in (("v3.football.api-sports.io", "x-apisports-key"), ("api-football-v1.p.rapidapi.com/v3", "x-rapidapi-key")):
+                  req = urllib.request.Request(f"https://{host}/{path}", headers={hdr: k})
+                  try:
+                      d = json.load(urllib.request.urlopen(req, timeout=30))
+                      return host, d
+                  except Exception as e:
+                      print(host, "erreur", type(e).__name__, str(e)[:120])
+              return None, {}
+          for path in ("status", "fixtures?league=61&season=2026&from=2026-11-27&to=2026-12-06", "fixtures?league=61&season=2025&last=3"):
+              host, d = get(path)
+              r = d.get("response")
+              info = r if path == "status" and isinstance(r, dict) else None
+              if info:
+                  info = {"plan": info.get("subscription", {}).get("plan"), "actif": info.get("subscription", {}).get("active"), "requêtes": info.get("requests")}
+              print(path, "| hôte", host, "| erreurs", d.get("errors"), "| résultats", d.get("results"), "|", info or "")
+              if isinstance(r, list) and r:
+                  f = r[0]; print("   exemple :", f["teams"]["home"]["name"], "-", f["teams"]["away"]["name"], f["fixture"]["status"]["short"], f.get("score", {}).get("halftime"))
+          PY
