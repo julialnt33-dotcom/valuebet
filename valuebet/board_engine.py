@@ -82,8 +82,32 @@ def _family(market: str, outcome: str) -> str:
     return "other"
 
 
+_NV_CACHE: list = [None, None]
+
+
+def _power_k(inv: list[float]) -> float:
+    """Exposant k tel que Σ inv_i^k = 1 (méthode « power »), par Newton : 4 à 6 itérations au lieu de 40."""
+    k = 1.0
+    for _ in range(30):
+        pw = [x ** k for x in inv]
+        f = sum(pw) - 1
+        if abs(f) < 1e-12:
+            break
+        d = sum(p * math.log(x) for p, x in zip(pw, inv))
+        if d >= 0:
+            break
+        k_new = min(3.0, max(1.0, k - f / d))
+        if abs(k_new - k) < 1e-12:
+            break
+        k = k_new
+    return k
+
+
 def no_vig(quotes: list[Quote]) -> dict[tuple, dict[str, float]]:
-    """Probabilités sans marge, par bookmaker, pour les marchés exclusifs complets."""
+    """Probabilités sans marge, par bookmaker, pour les marchés exclusifs complets.
+    Le résultat est gardé pour la même liste de cotes : un passage l'utilise plusieurs fois (calcul, suivi)."""
+    if _NV_CACHE[0] is quotes:
+        return _NV_CACHE[1]
     groups = defaultdict(list)
     for q in quotes:
         if q.market in EXCLUSIVE:
@@ -92,20 +116,16 @@ def no_vig(quotes: list[Quote]) -> dict[tuple, dict[str, float]]:
     for g, qs in groups.items():
         if len(qs) < 2:
             continue
-        s = sum(1 / q.odds for q in qs)
+        inv = [1 / q.odds for q in qs]
+        s = sum(inv)
         if not 1.0 <= s <= 1.4:            # marché incomplet ou incohérent : pas de retrait de marge
             continue
         # méthode « power » : p_i = (1/cote_i)^k avec Σ p_i = 1. Elle retire plus de marge aux grosses cotes,
         # comme le font les bookmakers (biais favori / outsider), là où la division simple les surestime.
-        lo, hi = 1.0, 3.0
-        for _ in range(40):
-            k = (lo + hi) / 2
-            if sum((1 / q.odds) ** k for q in qs) > 1:
-                lo = k
-            else:
-                hi = k
-        for q in qs:
-            out[q.sel][q.book] = (1 / q.odds) ** hi
+        k = _power_k(inv)
+        for q, x in zip(qs, inv):
+            out[q.sel][q.book] = x ** k
+    _NV_CACHE[0], _NV_CACHE[1] = quotes, out
     return out
 
 

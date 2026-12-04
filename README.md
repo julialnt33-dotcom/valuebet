@@ -88,6 +88,16 @@ prédictions et mesure sa propre qualité dans le temps.
 - GitHub peut retarder un passage programmé de quelques minutes.
 - Les paris joueurs et de mi-temps ne sont pas réglés automatiquement dans le bilan, faute de données gratuites.
 
+**Corrections et optimisations (4 décembre 2026, après-midi)**
+- Crédits PulseScore : ils partaient tous vers 8 h, et les cotes complètes (buts, mi-temps, joueurs…) dataient
+  d'environ 12 h au coup d'envoi. Désormais, chaque compétition qui joue dans la journée garde son relevé complet
+  d'avant-match (dans les 75 min avant le premier coup d'envoi), dans l'ordre des matchs. Les autres relevés ne
+  passent que s'il reste des crédits après cette réserve. Même règle pour le 1N2 de The Odds API.
+- Passage environ 25 % plus rapide : retrait de marge par la méthode de Newton (mêmes résultats) et calculé une
+  seule fois par passage ; mi-temps/fin de match d'OddsMaker calculé en une fois.
+- Test `test_odds_api_parsing_and_pipeline` réparé : l'heure des cotes relevées suivait l'horloge réelle et non
+  celle du passage.
+
 ## OddsMaker : nos propres cotes (4 décembre 2026)
 
 ValueBet ne dépend plus seulement de Pinnacle : **OddsMaker** (`valuebet/oddsmaker/`) fixe une cote juste pour

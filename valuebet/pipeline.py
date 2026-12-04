@@ -182,7 +182,7 @@ def cycle_odds(con, api=None, leagues: list[str] | None = None, force: bool = Fa
         spent_today += api.used_last or n_markets
         spent_now += api.used_last or n_markets
         fetched += 1
-        events, snaps = normalize_events(raw, league, db.now_iso())
+        events, snaps = normalize_events(raw, league, utcnow().isoformat())
         store_odds(con, events, snaps)
         with_target = len({s["event_id"] for s in snaps if s["bookmaker"] in settings.target_books})
         db.kv_set(con, f"coverage:{league}", {"events": len(events), "betclic": with_target, "date": str(today)})

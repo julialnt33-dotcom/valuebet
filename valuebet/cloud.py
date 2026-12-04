@@ -253,12 +253,38 @@ def schedule(con, key: str) -> dict[str, float]:
     return mins
 
 
+PRE_MIN = 75     # relevé complet d'avant-match : dans les 75 min qui précèdent le coup d'envoi
+
+
+def prematch_reserve(con, mins: dict[str, float], source: str, now: datetime) -> list[str]:
+    """Compétitions qui jouent aujourd'hui (jour UTC du budget) et n'ont pas encore eu leur relevé d'avant-match,
+    de la plus proche à la plus lointaine. Les crédits du jour leur sont réservés : sans cela, ils partaient tous dès
+    le matin, et les cotes complètes (buts, mi-temps, joueurs…) dataient de 12 h au coup d'envoi."""
+    out = []
+    for lg, m in sorted(mins.items(), key=lambda kv: kv[1]):
+        ko = now + timedelta(minutes=m)
+        if m < 0 or ko.date() != now.date():
+            continue
+        last = db.kv_get(con, f"c_last:{source}:{lg}")
+        if last is None or datetime.fromisoformat(last) < ko - timedelta(minutes=PRE_MIN):
+            out.append(lg)
+    return out
+
+
+def ps_allowed(lg: str, mins: dict[str, float], reserve: list[str], budget: int, cost: int) -> bool:
+    """Un relevé d'avant-match passe dans l'ordre des coups d'envoi ; tout autre relevé ne passe que s'il reste
+    de quoi faire tous les relevés d'avant-match du jour."""
+    if lg in reserve and mins.get(lg, 1e9) <= PRE_MIN:
+        return cost * (reserve.index(lg) + 1) <= budget
+    return cost * (len(reserve) + 1) <= budget
+
+
 def due(con, mins: dict[str, float], source: str) -> list[str]:
     now, out = utcnow(), []
     for lg, m in sorted(mins.items(), key=lambda kv: kv[1]):
         if m > 72 * 60:
             continue
-        target = NEAR_MIN if m <= 90 else MID_MIN if m <= 360 else FAR_MIN
+        target = NEAR_MIN if m <= max(90, PRE_MIN) else MID_MIN if m <= 360 else FAR_MIN
         last = db.kv_get(con, f"c_last:{source}:{lg}")
         if last is None or (now - datetime.fromisoformat(last)).total_seconds() / 60 >= target:
             out.append(lg)
@@ -538,9 +564,14 @@ def run(out: Path) -> dict:
     if ps_key:
         ps = PS(con, ps_key)
         for lg in due(con, mins, "ps"):
-            if ps.budget_today() < len(BOOKS):
+            budget = ps.budget_today()
+            reserve = prematch_reserve(con, mins, "ps", utcnow())
+            if budget < len(BOOKS):
                 status["étapes"]["PulseScore"] = "crédits du jour utilisés"
                 break
+            if not ps_allowed(lg, mins, reserve, budget, len(BOOKS)):
+                status["étapes"]["PulseScore"] = "crédits gardés pour les relevés d'avant-match"
+                continue
             try:
                 fetched[lg] = fetch_league(con, ps, idx, lg)
             except Exception as e:
@@ -558,6 +589,8 @@ def run(out: Path) -> dict:
         for lg in due(con, mins, "oa"):
             if spent + 1 > per_day:
                 break
+            if not ps_allowed(lg, mins, prematch_reserve(con, mins, "oa", utcnow()), int(per_day - spent), 1):
+                continue        # crédit gardé pour le 1N2 d'avant-match d'une compétition qui joue plus tard
             fetched[f"{lg} (1N2)"] = fetch_oddsapi(con, idx, lg, oa_key)
             spent += 1
             db.kv_set(con, f"c_last:oa:{lg}", utcnow().isoformat())

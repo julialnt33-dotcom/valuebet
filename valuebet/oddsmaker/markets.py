@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import defaultdict
 
 import numpy as np
 
@@ -108,7 +109,7 @@ class MatchProbs:
 
         if market == "HALF_TIME_FULL_TIME" and outcome.startswith("hf:"):
             ht, ft = outcome[3:].split("|")
-            return self._joint(lambda h1, a1, h2, a2: _res(h1, a1) == ht and _res(h1 + h2, a1 + a2) == ft)
+            return self._htft().get((ht, ft))
 
         if market in ("HOME_WIN_BOTH_HALVES", "AWAY_WIN_BOTH_HALVES", "HOME_WIN_EITHER_HALF", "AWAY_WIN_EITHER_HALF"):
             side = "HOME" if market.startswith("HOME") else "AWAY"
@@ -147,6 +148,17 @@ class MatchProbs:
         if market.endswith("SHOTS_OVER_UNDER") or market.endswith("SHOTS_ON_TARGET_OVER_UNDER"):
             return self._shots(market, period, line, outcome)
         return None
+
+    def _htft(self) -> dict:
+        """Mi-temps / fin de match : seul compte l'écart de buts de chaque mi-temps (calcul en une fois)."""
+        if "_htft" not in self._cache:
+            d1, d2 = self._margins(self.m1), self._margins(self.m2)
+            out = defaultdict(float)
+            for a, pa in d1.items():
+                for b, pb in d2.items():
+                    out[(_res(a, 0), _res(a + b, 0))] += pa * pb
+            self._cache["_htft"] = dict(out)
+        return self._cache["_htft"]
 
     def _joint(self, cond) -> float:
         n = self.m1.shape[0]
