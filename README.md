@@ -76,6 +76,57 @@ prédictions et mesure sa propre qualité dans le temps.
 - GitHub peut retarder un passage programmé de quelques minutes.
 - Les paris joueurs et de mi-temps ne sont pas réglés automatiquement dans le bilan, faute de données gratuites.
 
+## OddsMaker : nos propres cotes (4 décembre 2026)
+
+ValueBet ne dépend plus seulement de Pinnacle : **OddsMaker** (`valuebet/oddsmaker/`) fixe une cote juste pour
+chaque pari à partir des seules statistiques des équipes, sans regarder aucun bookmaker.
+
+**Ce qu'il calcule**
+- Forces des équipes ajustées sur « buts + occasions » : la moitié du poids vient des buts réels, l'autre des buts
+  attendus d'après les tirs cadrés et non cadrés (football-data.co.uk). Les équipes promues partent d'un niveau de
+  promu. Les tirs améliorent nettement la précision (voir le test ci-dessous).
+- Deux mi-temps modélisées séparément, le score final étant leur somme. D'où **tous les paris qui se déduisent du
+  score** : résultat, double chance, remboursé si nul, buts (match, équipes, mi-temps), les deux marquent, scores
+  exacts, résultat & buts, handicaps européens et asiatiques (lignes entières et demi-lignes), écart de buts,
+  mi-temps/fin de match, 1re et dernière équipe à marquer, mi-temps la plus prolifique, gagne une/les deux
+  mi-temps, marque dans les deux mi-temps, pair/impair, et le **nombre de tirs et de tirs cadrés** (loi binomiale
+  négative). L'ancien modèle ne couvrait que les paris du temps réglementaire, hors mi-temps et handicaps.
+- Compétitions : celles qui ont un historique football-data (Ligue 1, Ligue 2, Premier League, Liga, Serie A…).
+  Ligue des champions : pas de modèle (aucun historique gratuit qui relie les championnats).
+
+**Auto-contrôle (`oddsmaker/tracker.py`)**
+1. À chaque passage, pour chaque match à venir, la probabilité d'OddsMaker et celle du marché (Pinnacle sans marge,
+   sinon les autres bookmakers) sont **figées** jusqu'au coup d'envoi (table `om_pred`), pour tous les paris suivis,
+   pas seulement ceux où le modèle voit un avantage.
+2. Après le match, chaque cote figée est réglée (score, mi-temps, tirs).
+3. Par type de pari (famille × période), OddsMaker calcule son **poids** face au marché (celui qui minimise la log
+   loss du mélange, rapproché de l'a priori tant qu'il y a peu de matchs), une **correction de calibration**, et une
+   **coupure** si, sur au moins 150 paris, il fait nettement moins bien que le marché et n'apporte rien au mélange.
+   ValueBet applique ces poids, corrections et coupures à chaque passage.
+4. Chaque semaine, un réglage voisin est essayé sur les matchs de l'année (champion / challenger) ; il ne remplace
+   l'actuel que s'il fait mieux. Si, en conditions réelles, la nouvelle version fait nettement moins bien que
+   l'ancienne (400 paris vérifiés chacune), retour automatique au réglage précédent.
+
+**Test sur le passé (saison 2018-2019, 2 735 matchs jamais vus pendant le réglage, 7 championnats)**
+
+| Log loss (plus bas = mieux) | OddsMaker | Ancien modèle | Marché |
+|---|---|---|---|
+| Résultat 1N2 | 1,000 | 1,008 | 0,987 (Pinnacle ouverture et grand public), 0,985 (clôture) |
+| Plus/moins 2,5 buts | 0,683 | 0,698 | 0,6775 ; **0,6770 avec 20 % d'OddsMaker** (amélioration) |
+| Mi-temps 1N2 | 1,045 | – | fréquences seules 1,075 |
+| Sans les tirs | 1N2 1,002, buts 0,692 | | |
+
+Lecture honnête : OddsMaker est bien meilleur que l'ancien modèle, mais moins précis que le marché sur le résultat
+du match ; l'ajouter au marché n'y apporte rien, il y garde donc un poids minime (3 %). Sur le nombre de buts, il
+apporte une information que le marché n'a pas entièrement : poids 20 %. Sur les paris sans cotes historiques
+(mi-temps, déroulé, tirs), le poids part prudent et c'est l'auto-contrôle qui le fera monter ou couper.
+
+**Site** : nouvel onglet « Nos cotes » (cotes justes des prochains matchs avec Pinnacle à côté, bilan par type de
+pari, réglage en vigueur). `data.json` contient un bloc `oddsmaker`.
+
+**Commande** : `python -m valuebet.oddsmaker.tune F1 E0 SP1 --debut 2025-08-01 --fin 2026-06-30` relance le test sur le passé
+(historique de `data/history`, téléchargé par `python -m valuebet.cli prepare`).
+
 ## 0. Version 2 (2 décembre 2026) : comparateur continu Betclic · Winamax · Unibet
 
 **Ce qui change**

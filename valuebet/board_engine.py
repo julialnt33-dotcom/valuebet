@@ -253,7 +253,14 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
         fam = _family(sel[1], sel[4])
         sharp_q = books.get(SHARP)
         p_sharp = nv.get(sel, {}).get(SHARP)
-        p_model = model_prob(sel[1], sel[2], sel[3], sel[4], matrices.get(sel[0]))
+        mobj, w_om = matrices.get(sel[0]), None
+        if mobj is not None and hasattr(mobj, "prob"):
+            # OddsMaker : toutes les mi-temps, handicaps, écarts, tirs… corrigé et pondéré par son propre bilan
+            p_model = mobj.prob(sel[1], sel[2], sel[3], sel[4], ev["home"], ev["away"])
+            if cfg.get("om") is not None:
+                p_model, w_om = cfg["om"].adjust(sel[1], sel[2], p_model)
+        else:
+            p_model = model_prob(sel[1], sel[2], sel[3], sel[4], mobj)
         for book, q in books.items():
             if book not in TARGETS:
                 continue
@@ -290,6 +297,11 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
             # probabilité retenue : Pinnacle, modèle, marché (poids renormalisés)
             parts = [(p_sharp, w_sharp, "Pinnacle"), (p_model, w_model, "modèle"), (p_cons, w_cons, "marché")]
             parts = [(p, w, n) for p, w, n in parts if p is not None]
+            if w_om is not None and p_model is not None and len(parts) > 1:
+                # poids appris par OddsMaker pour ce type de pari : part du modèle face au reste du marché
+                rest = sum(w for _, w, n in parts if n != "modèle")
+                wm = rest * w_om / max(1e-6, 1 - w_om)
+                parts = [(p, wm if n == "modèle" else w, n) for p, w, n in parts if n != "modèle" or wm > 1e-6]
             if not parts:
                 continue
             ws = sum(w for _, w, _ in parts)
@@ -315,7 +327,8 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
             if p_sharp is not None:
                 why.append(f"Pinnacle sans marge : {p_sharp:.1%}")
             if p_model is not None:
-                why.append(f"Modèle de buts : {p_model:.1%}")
+                why.append(f"{'OddsMaker (nos cotes)' if hasattr(mobj, 'prob') else 'Modèle de buts'} : {p_model:.1%}"
+                           + (f", poids {w_om:.0%}" if w_om is not None else ""))
             if p_cons is not None:
                 why.append(f"Autres bookmakers ({n_ref}) : {p_cons:.1%}")
             if boost:
