@@ -214,3 +214,21 @@ def test_asian_handicap_pairs_opposite_lines():
     h = nv[("e", "ASIAN_HANDICAP", "FULL_TIME", "-0.5", "HOME")]["ps3838"]
     a = nv[("e", "ASIAN_HANDICAP", "FULL_TIME", "0.5", "AWAY")]["ps3838"]
     assert abs(h + a - 1) < 1e-6 and 0.25 < h < 0.32
+
+
+def test_pulsescore_credits_are_kept_for_prematch(tmp_path):
+    """Les crédits du jour ne partent plus le matin : chaque compétition qui joue aujourd'hui garde son relevé
+    d'avant-match, dans l'ordre des coups d'envoi."""
+    from valuebet import cloud, db
+    con = db.connect(str(tmp_path / "r.db"))
+    now = datetime(2026, 12, 5, 7, 0)
+    mins = {"L1": 12 * 60 + 45, "SA": 13 * 60, "L2": 60, "PL": 30 * 60}   # PL : demain
+    reserve = cloud.prematch_reserve(con, mins, "ps", now)
+    assert reserve == ["L2", "L1", "SA"]
+    # le matin, budget de 16 (4 relevés) : un relevé « lointain » n'est permis que s'il en reste après la réserve
+    assert not cloud.ps_allowed("L1", mins, reserve, 12, 4)
+    assert cloud.ps_allowed("PL", mins, reserve, 16, 4)
+    # L2 est dans sa fenêtre d'avant-match : prioritaire
+    assert cloud.ps_allowed("L2", mins, reserve, 4, 4)
+    db.kv_set(con, "c_last:ps:L2", now.isoformat())
+    assert cloud.prematch_reserve(con, mins, "ps", now) == ["L1", "SA"]
