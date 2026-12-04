@@ -32,6 +32,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker
+from . import stats_picks
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .teams import match_team, same_team
@@ -511,6 +512,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
+            "statpicks": res.get("statpicks", []),
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk",
@@ -630,6 +632,26 @@ def run(out: Path) -> dict:
         om_pub = om.published(con, om_events, om_mps, {s: b[board_engine.SHARP] for s, b in nv.items()})
     except Exception:
         log.exception("OddsMaker : suivi en échec")
+    # onglet « Selon les stats » : cotes jugées sur OddsMaker seul ; Pinnacle affiché pour information
+    try:
+        from . import implied
+        nv_ps = board_engine.no_vig([q for q in om_quotes if q.book == board_engine.SHARP])
+        sharp_ev = defaultdict(dict)
+        for sel, b in nv_ps.items():
+            sharp_ev[sel[0]][sel[1:]] = b[board_engine.SHARP]
+
+        def sharp_ref(sel):
+            p = nv_ps.get(sel, {}).get(board_engine.SHARP)
+            if p is None and sharp_ev.get(sel[0]):
+                p = implied.derived((om_imps or {}).get(sel[0]), sharp_ev[sel[0]], *sel[1:])
+            return p
+        res["statpicks"] = stats_picks.picks(om_quotes, om_events, om_mps,
+                                             om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
+                                             utcnow(), sharp_ref)
+        status["étapes"]["selon les stats"] = len(res["statpicks"])
+    except Exception:
+        log.exception("Onglet « selon les stats » en échec")
+        res["statpicks"] = []
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
     status["étapes"]["pronostics suivis (nouveaux)"] = learning.record(con, res["stats"] + res["errors"], res["play"], utcnow())

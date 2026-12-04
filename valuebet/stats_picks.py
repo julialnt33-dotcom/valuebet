@@ -1,0 +1,114 @@
+"""« Selon les stats » : les cotes les plus intéressantes du jour d'après les seules statistiques des équipes.
+
+On compare chaque cote proposée par Betclic, Winamax ou Unibet à la probabilité d'OddsMaker (modèle construit sur
+les buts et les tirs des équipes, sans regarder aucun bookmaker). Les écarts ENTRE bookmakers ne comptent pas.
+
+Le piège des grosses cotes : sur une cote à 15, la chance estimée est petite (≈ 7 %) et une erreur d'un point du
+modèle y fait déjà +15 % d'« avantage ». Plus la cote est haute, plus un gros écart apparaît par simple
+imprécision. Pour en tenir compte :
+  1. la probabilité du modèle est d'abord rendue prudente : on retire au logit une marge d'erreur du modèle
+     (`SIGMA`, plus large pour les types de paris qu'il connaît moins bien). Un point d'erreur pèse alors bien plus
+     sur une petite probabilité que sur une grande, ce qui pénalise naturellement les grosses cotes ;
+  2. au-delà de la cote 4, l'avantage prudent exigé monte (4 % jusqu'à 4, puis +1 point par point de cote,
+     jusqu'à 15) ; au-delà de 15, jamais ;
+  3. le classement se fait sur la croissance attendue de la bankroll (Kelly/4 avec la probabilité prudente), qui
+     favorise un avantage solide sur une cote raisonnable plutôt qu'un gros écart sur un outsider.
+
+Pinnacle est affiché à côté, pour information seulement : il n'entre ni dans le choix ni dans le classement.
+"""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from datetime import datetime, timedelta
+
+from .board_engine import SHARP, TARGETS
+from .oddsmaker.tracker import group
+
+MAX_ODDS = 15.0
+MIN_PROB = 0.06            # ≈ cote juste 16 : en dessous, le modèle n'est pas assez précis pour conclure
+MAX_AGE_H = 8
+# Marge d'erreur du modèle, en logit, par famille de paris (d'après le test sur le passé : précis sur les buts,
+# moins sur le résultat ; les paris sans historique de cotes restent plus prudents).
+SIGMA = {"buts": 0.15, "résultat": 0.18, "handicaps et écarts": 0.20, "scores et combinés": 0.25,
+         "déroulé du match": 0.22, "tirs": 0.25}
+MAX_PER_MATCH = 2
+
+
+def _sig(z: float) -> float:
+    return 1 / (1 + math.exp(-z))
+
+
+def _logit(p: float) -> float:
+    p = min(max(p, 1e-6), 1 - 1e-6)
+    return math.log(p / (1 - p))
+
+
+def need(odds: float) -> float:
+    """Avantage prudent minimum exigé selon la cote."""
+    return 0.04 + max(0.0, odds - 4.0) * 0.01
+
+
+def _growth(p: float, odds: float) -> float:
+    f = max(0.0, (p * odds - 1) / (odds - 1)) * 0.25
+    if f <= 0:
+        return -1.0
+    return p * math.log1p(f * (odds - 1)) + (1 - p) * math.log1p(-f)
+
+
+def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_ref=None, limit: int = 25) -> list[dict]:
+    """Meilleures cotes du jour selon OddsMaker. `sharp_ref(sel)` donne, si possible, la probabilité Pinnacle
+    (directe ou reconstituée) d'un pari, affichée pour information."""
+    best = {}
+    for q in quotes:
+        if q.book not in TARGETS or q.odds <= 1.05 or q.odds > MAX_ODDS:
+            continue
+        e = events.get(q.event)
+        mp = mps.get(q.event)
+        if e is None or mp is None or e["start"] <= now + timedelta(minutes=5):
+            continue
+        try:
+            if now - datetime.fromisoformat(q.fetched_at) > timedelta(hours=MAX_AGE_H):
+                continue
+        except (TypeError, ValueError):
+            continue
+        k = q.sel
+        if k not in best or q.odds > best[k].odds:
+            best[k] = q
+
+    cands = []
+    for sel, q in best.items():
+        e, mp = events[q.event], mps[q.event]
+        p = mp.prob(q.market, q.period, q.line, q.outcome, e["home"], e["away"])
+        if p is None or not MIN_PROB <= p <= 0.97:
+            continue
+        p_adj, _ = applier.adjust(q.market, q.period, p) if applier is not None else (p, None)
+        if p_adj is None:          # type de pari où le modèle a été coupé par son auto-contrôle
+            continue
+        g = group(q.market, q.period)
+        sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0)
+        p_low = _sig(_logit(p_adj) - sigma)
+        value, value_low = q.odds * p_adj - 1, q.odds * p_low - 1
+        if value_low < need(q.odds):
+            continue
+        ref = sharp_ref(sel) if sharp_ref else None
+        cands.append({
+            "event": q.event, "match": f"{e['home']} – {e['away']}", "league": e["league"],
+            "start": e["start"].isoformat(), "label": q.label, "book": q.book, "book_name": TARGETS[q.book],
+            "odds": q.odds, "prob": round(p_adj, 4), "prob_low": round(p_low, 4), "fair_odds": round(1 / p_adj, 2),
+            "value": round(value, 4), "value_low": round(value_low, 4), "type": g, "fetched_at": q.fetched_at,
+            "pinnacle": round(ref, 4) if ref else None,
+            "market_agrees": (q.odds * ref > 1.0) if ref else None,
+            "score": _growth(p_low, q.odds),
+        })
+
+    cands.sort(key=lambda c: -c["score"])
+    out, per_match = [], defaultdict(int)
+    for c in cands:
+        if per_match[c["event"]] >= MAX_PER_MATCH:
+            continue
+        per_match[c["event"]] += 1
+        out.append(c)
+        if len(out) >= limit:
+            break
+    return out

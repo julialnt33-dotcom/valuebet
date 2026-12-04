@@ -76,6 +76,11 @@ prédictions et mesure sa propre qualité dans le temps.
 - Apprentissage : la clôture des paris non cotés par Pinnacle est jugée avec le prix Pinnacle reconstitué ; les pronostics récents comptent plus (demi-vie 90 jours) ; nouveau type « Pinnacle dérivé ».
 - Écartés après test : API-Football (l'offre gratuite ne donne pas la saison en cours) ; retrait de marge des buteurs par les buts attendus (faux, car un pari buteur est remboursé si le joueur ne joue pas : la somme des 40 joueurs listés ne vaut pas les buts du match).
 
+**Onglet « Stats » : les cotes du jour selon les statistiques seules (`valuebet/stats_picks.py`)**
+- Chaque cote Betclic, Winamax ou Unibet est comparée à la probabilité d'OddsMaker (buts, tirs des équipes), sans tenir compte des écarts entre bookmakers. Pinnacle est affiché à côté pour information seulement.
+- Grosses cotes : la probabilité du modèle est d'abord rendue prudente (marge d'erreur retirée au logit : 0,15 sur les buts, 0,18 sur le résultat, jusqu'à 0,25 sur les scores ; +0,03 en mi-temps), ce qui pèse bien plus sur les petites probabilités. Avantage prudent exigé : 4 % jusqu'à la cote 4, puis +1 point par point de cote ; jamais au-delà de 15 ni sous 6 % de chance.
+- Classement par croissance attendue de la bankroll (Kelly/4 sur la probabilité prudente) ; 2 paris au plus par match ; types de paris coupés par l'auto-contrôle d'OddsMaker exclus.
+
 **Réglages GitHub**
 - Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
 - Mise en service le 4 décembre 2026 : premier passage réussi (≈ 20 000 cotes sur 4 bookmakers, 6 paris à jouer). Le service local du Mac est passé en `AUTO_SCHEDULER=0` (plus de relevés ni de notifications en double) ; son site reste consultable sur http://localhost:8000.

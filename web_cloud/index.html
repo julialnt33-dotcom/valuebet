@@ -141,6 +141,7 @@ footer summary{cursor:pointer}
       <button class="bell" id="bell" aria-label="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button></div>
     <nav aria-label="Volets">
       <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
+      <button data-v="statpicks">Stats<span class="n" id="n-statpicks">–</span></button>
       <button data-v="stats">Cotes<span class="n" id="n-stats">–</span></button>
       <button data-v="errors">Erreurs<span class="n" id="n-errors">–</span></button>
       <button data-v="om">Nos cotes</button>
@@ -158,7 +159,7 @@ const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replac
 const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
 const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-const VIEWS=["play","stats","errors","om","learn"];
+const VIEWS=["play","statpicks","stats","errors","om","learn"];
 let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{return localStorage.getItem("v")||"play"}catch(e){return "play"}})();
 let showPanel=false;
 let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
@@ -185,6 +186,19 @@ function rowStats(b){
     <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
     <div class="tags"><span class="t ${b.value>0?"up":"down"}">Avantage ${spct(b.value)}</span><span class="t">Chance ${pct(b.prob)}</span><span class="t">Cote juste ${num(b.fair_odds)}</span><span class="t">Fiabilité ${esc(b.confidence)}</span></div>${why(b)}</div>`;
 }
+function rowPick(c){
+  const agree = c.market_agrees==null ? "" : `<span class="t ${c.market_agrees?"up":"down"}">${c.market_agrees?"Pinnacle aussi y voit de la valeur":"Pinnacle n'y voit pas de valeur"} (cote juste ${num(1/c.pinnacle)})</span>`;
+  return `<div class="row" tabindex="0"><div><div class="when">${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(c.label)}</div></div>
+    <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
+    <div class="tags"><span class="t up">Avantage ${spct(c.value)}</span><span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
+    <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div></div></div>`;
+}
+function statBlock(){
+  const L = DATA.statpicks||[];
+  let h = `<p class="lead">${LEAD.statpicks}</p>`;
+  if(!L.length) return h + `<div class="empty"><h2>Rien de solide pour l'instant</h2><p>Aucune cote ne dépasse assez nettement ce que disent les statistiques. La liste se met à jour à chaque relevé des cotes.</p></div>`;
+  return h + `<div class="list">${L.map(rowPick).join("")}</div>`;
+}
 function rowErr(b){
   return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
     <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
@@ -195,6 +209,7 @@ const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
   stats:"Meilleures cotes du jour : celles qui paient le plus par rapport à la vraie chance du pari, estimée avec Pinnacle (directement, ou en reconstituant son prix à partir de ses autres cotes) et le modèle de buts. Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
   errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées. Chaque erreur est vérifiée par Pinnacle et par nos propres cotes (onglet « Nos cotes ») : celles qu'ils contredisent nettement sont écartées.",
+  statpicks:"Les cotes les plus intéressantes du jour <b>d'après les statistiques des équipes seulement</b> (buts, tirs, forme), sans comparer les bookmakers entre eux. Les grosses cotes n'apparaissent que si elles valent vraiment le coup : plus la cote est haute, plus un écart peut venir d'une simple imprécision, donc plus l'avantage exigé est grand (jamais au-delà de 15). Le classement favorise un avantage solide sur une cote raisonnable.",
   om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
   learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
 };
@@ -205,6 +220,7 @@ function render(){
   let h = showPanel ? pushPanel() : "";
   if(view==="learn"){ h += learnBlock(); }
   else if(view==="om"){ h += omBlock(); }
+  else if(view==="statpicks"){ h += statBlock(); }
   else {
     const list = DATA[view]||[];
     h += `<p class="lead">${typeof LEAD[view]==="function"?LEAD[view]():LEAD[view]}</p>`;
@@ -359,7 +375,7 @@ async function load(){
     const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
     const c = DATA.status?.["dernières cotes"];
     $("#upd").innerHTML = `Mis à jour ${ago(DATA.generated_at)}<br><span title="Dernier relevé des cotes">Cotes ${c?ago(c):"–"}</span>`;
-    for(const k of ["stats","errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
+    for(const k of ["stats","errors","play","statpicks"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
   }catch(e){ $("#upd").textContent = "Hors connexion"; }
   render();
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
