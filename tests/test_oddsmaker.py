@@ -171,3 +171,23 @@ def test_walk_forward_has_no_lookahead():
     assert m.n_train == (df["date"] < df["date"].iloc[300]).sum()
     s = score(pred)
     assert s["1N2"]["modèle"] < s["1N2"]["fréquences seules"]
+
+
+def test_errors_are_checked_by_oddsmaker(model):
+    """Sans Pinnacle, une « erreur » (cote bien au-dessus des autres bookmakers) que nos cotes contredisent
+    nettement est écartée ; celle qu'elles confirment est gardée et marquée."""
+    mp = model.match("T11", "T0")
+    events = {"m1": {"home": "T11", "away": "T0", "start": NOW + timedelta(days=1), "league": "soccer_epl"}}
+    p = mp.prob("HALF_TIME_FULL_TIME", "FULL_TIME", "", "hf:HOME|HOME")
+
+    def run(betclic_odds, others_fair):
+        qs = [Quote("m1", b, "HALF_TIME_FULL_TIME", "FULL_TIME", "", "hf:HOME|HOME", "MT/FM : 1/1", o, T)
+              for b, o in (("betclic", betclic_odds), ("winamax", others_fair * 0.88), ("unibet-fr", others_fair * 0.9))]
+        return [e for e in be.evaluate(qs, events, {"m1": mp}, NOW, {"om": tracker.Applier(None)})["errors"]
+                if e.book == "betclic"]
+    # autres bookmakers sous-évalués (cote juste des autres = 1/p × 0,6) : Betclic semble « en erreur » à 1/p × 0,8,
+    # mais nos cotes disent que 1/p × 0,8 reste 20 % sous le prix juste → écartée
+    assert run(1 / p * 0.8, 1 / p * 0.6) == []
+    # Betclic à 1/p × 1,2 : nos cotes confirment (+20 %) → gardée et marquée
+    ok = run(1 / p * 1.2, 1 / p * 0.95)
+    assert ok and ok[0].om_edge > 0.15 and any("confirment" in w for w in ok[0].why)

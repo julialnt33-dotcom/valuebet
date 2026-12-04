@@ -56,6 +56,7 @@ class Bet:
     market_edge: float = 0.0        # cote × probabilité du reste du marché − 1
     boost: bool = False
     kind: str = ""                  # "stats" ou "marché"
+    om_edge: float | None = None    # cote × probabilité d'OddsMaker − 1 (vérification indépendante des erreurs)
     stake_pct: float = 0.0
     why: list = field(default_factory=list)
     fetched_at: str = ""
@@ -127,6 +128,9 @@ def no_vig(quotes: list[Quote]) -> dict[tuple, dict[str, float]]:
             out[q.sel][q.book] = x ** k
     _NV_CACHE[0], _NV_CACHE[1] = quotes, out
     return out
+
+
+OM_ERROR_TOL = 0.08     # une « erreur » que nos cotes jugent au moins 8 % sous leur prix juste est écartée (sans Pinnacle)
 
 
 # ------------------------------------------------------------------ modèle de buts
@@ -386,11 +390,20 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                 stats.append(b)
             # une « erreur » que Pinnacle contredit (la cote reste sous son prix juste) n'en est pas une :
             # ce sont les autres bookmakers qui paient mal ce pari
+            # même contrôle par nos propres cotes (OddsMaker), indépendantes de tous les bookmakers : utile surtout
+            # quand Pinnacle ne cote pas le pari. Seulement sur les types de paris où OddsMaker n'est pas coupé par
+            # son auto-contrôle (sinon p_model vaut None), et avec une marge, car il est moins précis que Pinnacle.
+            om_edge = q.odds * p_model - 1 if p_model is not None and hasattr(mobj, "prob") else None
             if p_cons is not None and n_ref >= 2 and q.odds <= MAX_ODDS_ERRORS \
-                    and (ref_sharp is None or q.odds * ref_sharp > 1.0):
+                    and (ref_sharp is None or q.odds * ref_sharp > 1.0) \
+                    and (ref_sharp is not None or om_edge is None or om_edge > -OM_ERROR_TOL):
                 eb = Bet(**{**b.__dict__, "why": list(why), "sources": dict(b.sources)})
                 eb.kind = "marché"
                 eb.market_edge = q.odds * p_cons - 1
+                eb.om_edge = om_edge
+                if om_edge is not None:
+                    eb.why.append(f"Nos cotes (OddsMaker) : {'confirment' if om_edge > 0 else 'ne confirment pas'}"
+                                  f" ({om_edge:+.0%} par rapport à notre cote juste {1 / p_model:.2f})")
                 errors.append(eb)
 
     # Volet 1 : une ligne par pari, au meilleur prix des 3 bookmakers ; seulement les cotes qui paient plus que
@@ -407,7 +420,9 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
         b.kind = "stats"
     # erreurs : d'abord les boosts, puis l'avantage pondéré par la chance de gagner (une erreur à cote 3 est plus
     # exploitable et plus sûre qu'un buteur improbable à cote 20 avec le même écart)
-    errors.sort(key=lambda b: (-b.boost, -b.market_edge * math.sqrt(max(b.sources.get("marché") or b.prob, 0.01))))
+    # une erreur confirmée par nos cotes passe devant, une erreur qu'elles ne confirment pas recule
+    errors.sort(key=lambda b: (-b.boost, -b.market_edge * math.sqrt(max(b.sources.get("marché") or b.prob, 0.01))
+                               * (1.0 if b.om_edge is None else 1.25 if b.om_edge > 0 else 0.75)))
 
     # À jouer : avantage net même avec l'incertitude retirée
     frac, cap, day_cap = cfg.get("kelly", 0.25), cfg.get("max_stake", 0.025), cfg.get("max_day", 0.10)
