@@ -80,6 +80,7 @@ prédictions et mesure sa propre qualité dans le temps.
 - Chaque cote Betclic, Winamax ou Unibet est comparée à la probabilité d'OddsMaker (buts, tirs des équipes), sans tenir compte des écarts entre bookmakers. Pinnacle est affiché à côté pour information seulement.
 - Grosses cotes : la probabilité du modèle est d'abord rendue prudente (marge d'erreur retirée au logit : 0,15 sur les buts, 0,18 sur le résultat, jusqu'à 0,25 sur les scores ; +0,03 en mi-temps), ce qui pèse bien plus sur les petites probabilités. Avantage prudent exigé : 4 % jusqu'à la cote 4, puis +1 point par point de cote ; jamais au-delà de 15 ni sous 6 % de chance.
 - Classement par croissance attendue de la bankroll (Kelly/4 sur la probabilité prudente) ; 2 paris au plus par match ; types de paris coupés par l'auto-contrôle d'OddsMaker exclus.
+- Garde-fous ajoutés après le premier passage réel : avantage au-delà de +35 % écarté (ex. Nantes–Annecy « 2 » à 5,60 vu à +96 % : angle mort des stats, pas erreur du bookmaker) ; paris sur les tirs écartés de l'onglet (lignes des bookmakers non vérifiées).
 
 **Réglages GitHub**
 - Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
