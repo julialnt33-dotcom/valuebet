@@ -188,13 +188,13 @@ function rowStats(b){
 function rowErr(b){
   return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
     <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
-    <div class="tags">${boostTag(b)}<span class="t ${b.market_edge>0?"up":"down"}">${spct(b.market_edge)} au-dessus du marché</span><span class="t">Ailleurs : ${elsewhere(b.others)}</span></div>${why(b)}</div>`;
+    <div class="tags">${boostTag(b)}<span class="t ${b.market_edge>0?"up":"down"}">${spct(b.market_edge)} au-dessus du marché</span>${b.om_edge==null?"":`<span class="t ${b.om_edge>0?"up":"down"}">${b.om_edge>0?"Confirmée":"Non confirmée"} par nos cotes (${spct(b.om_edge)})</span>`}<span class="t">Ailleurs : ${elsewhere(b.others)}</span></div>${why(b)}</div>`;
 }
 
 const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
   stats:"Meilleures cotes du jour : celles qui paient le plus par rapport à la vraie chance du pari, estimée avec Pinnacle (directement, ou en reconstituant son prix à partir de ses autres cotes) et le modèle de buts. Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
-  errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées.",
+  errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées. Chaque erreur est vérifiée par Pinnacle et par nos propres cotes (onglet « Nos cotes ») : celles qu'ils contredisent nettement sont écartées.",
   om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
   learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
 };
