@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>ValueBet</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0F4D35">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ValueBet">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Palette : la craie et le gazon. Jaune et rouge des cartons d'arbitre pour les alertes. */
+:root{
+  --chalk:#F1F4F0; --paper:#FFFFFF; --ink:#13201A; --mute:#5D6B64; --line:#DCE3DD;
+  --pitch:#0F4D35; --pitch-2:#145E41; --turf:#1C7A52; --turf-bg:#E3F1E9;
+  --yellow:#F4C20D; --yellow-bg:#FFF6D6; --red:#C9352C; --red-bg:#FBE9E7;
+  --cond:"Barlow Condensed","Arial Narrow",sans-serif; --body:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--chalk);color:var(--ink);font:400 15.5px/1.45 var(--body);font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+
+/* Bandeau terrain */
+header{background:var(--pitch);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 0 0;position:sticky;top:0;z-index:10;
+  background-image:linear-gradient(90deg,transparent calc(50% - .5px),rgba(255,255,255,.08) calc(50% - .5px),rgba(255,255,255,.08) calc(50% + .5px),transparent calc(50% + .5px))}
+.wrap{max-width:760px;margin:0 auto;padding:0 18px}
+.top{display:flex;align-items:center;gap:12px}
+.brand{font:700 30px/1 var(--cond);letter-spacing:.01em;margin:0;flex:1}
+.brand i{font-style:normal;color:var(--yellow)}
+.upd{font-size:12.5px;line-height:1.3;color:rgba(255,255,255,.72);text-align:right;white-space:nowrap}
+.bell{width:40px;height:40px;border-radius:50%;border:1.5px solid rgba(255,255,255,.35);background:none;color:#fff;display:grid;place-items:center;cursor:pointer;position:relative;flex:none}
+.bell::after{content:"";position:absolute;top:7px;right:7px;width:9px;height:9px;border-radius:50%;border:2px solid var(--pitch);display:none}
+.bell.on::after{display:block;background:#6EE7A8}.bell.off::after{display:block;background:var(--yellow)}
+nav{display:flex;gap:2px;margin-top:14px;overflow-x:auto;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:1 0 auto;background:none;border:0;color:rgba(255,255,255,.66);font:600 17px/1 var(--cond);padding:12px 6px 13px;cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;display:flex;gap:7px;align-items:center;justify-content:center}
+nav button.on{color:#fff;border-bottom-color:var(--yellow)}
+nav .n{font:600 12px/1 var(--body);background:rgba(255,255,255,.16);border-radius:20px;padding:3px 7px}
+nav button.on .n{background:var(--yellow);color:var(--ink)}
+
+main{max-width:760px;margin:0 auto;padding:18px 18px 40px}
+.lead{color:var(--mute);margin:2px 0 18px;max-width:62ch}
+.lead b{color:var(--ink);font-weight:600}
+
+/* Bankroll */
+.bank{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-weight:500}
+.bank input{width:110px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--paper);font:600 18px var(--cond)}
+
+/* Ticket « à jouer » : l'élément signature */
+.slip{position:relative;background:var(--paper);border-radius:14px;margin:0 0 16px;box-shadow:0 1px 0 var(--line),0 8px 22px -14px rgba(15,77,53,.45);cursor:pointer}
+.slip .face{display:grid;grid-template-columns:1fr auto;gap:12px;padding:16px 18px 14px}
+.when{color:var(--mute);font-size:13px}
+.bet{font:600 20px/1.15 var(--cond);margin:3px 0 0}
+.odd{text-align:right}
+.odd b{display:block;font:700 46px/.9 var(--cond);letter-spacing:-.01em}
+.bk{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin-top:6px}
+.bk::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--c,#888)}
+.bk.betclic{--c:#D8152F}.bk.winamax{--c:#111}.bk.unibet{--c:#147B45}
+.perf{position:relative;height:0;border-top:2px dashed var(--line);margin:0 14px}
+.perf::before,.perf::after{content:"";position:absolute;top:-11px;width:20px;height:20px;border-radius:50%;background:var(--chalk)}
+.perf::before{left:-24px}.perf::after{right:-24px}
+.stub{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;align-items:end;padding:14px 18px 16px}
+.stake{font:700 40px/.9 var(--cond);color:var(--pitch)}
+.stake small{font-size:22px}
+.eur{color:var(--mute);font-size:13.5px;line-height:1.3}
+.eur b{color:var(--ink);font-weight:600}
+.gauge{grid-column:1/-1;height:6px;border-radius:6px;background:var(--turf-bg);overflow:hidden;margin-top:8px}
+.gauge i{display:block;height:100%;background:var(--turf);border-radius:6px}
+.facts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:13.5px;color:var(--mute)}
+.facts b{color:var(--ink);font-weight:600}
+
+/* Listes (meilleures cotes, erreurs) */
+.list{background:var(--paper);border-radius:14px;box-shadow:0 1px 0 var(--line)}
+.row{display:grid;grid-template-columns:1fr auto;gap:10px;padding:14px 16px;border-top:1px solid var(--line);cursor:pointer}
+.row:first-child{border-top:0}
+.row .bet{font-size:18px}
+.row .odd b{font-size:32px}
+.odd .when{display:block}
+.tags{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.t{font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:20px;background:var(--chalk);color:var(--mute)}
+.t.up{background:var(--turf-bg);color:var(--turf)}.t.down{background:var(--red-bg);color:var(--red)}
+.t.boost{background:var(--yellow-bg);color:#7A5B00;display:inline-flex;align-items:center;gap:6px}
+.t.boost::before{content:"";width:8px;height:11px;border-radius:1.5px;background:var(--yellow);transform:rotate(12deg)}
+
+/* Détail du calcul */
+.why{display:none;grid-column:1/-1;font-size:13.5px;color:var(--mute);border-left:3px solid var(--line);padding:2px 0 2px 12px;margin-top:8px}
+.why div{margin:2px 0}
+.open .why{display:block}
+.slip .why{margin:0 18px 16px}
+
+/* Vides, bilan, progrès */
+.empty{background:var(--paper);border-radius:14px;padding:26px 20px;box-shadow:0 1px 0 var(--line)}
+.empty h2{font:700 30px/1 var(--cond);margin:0 0 8px}
+.empty p{margin:0;color:var(--mute);max-width:56ch}
+h2.sec{font:700 24px/1.1 var(--cond);margin:34px 0 10px}
+.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line);border-radius:14px;overflow:hidden;box-shadow:0 1px 0 var(--line)}
+.kpis div{background:var(--paper);padding:14px 16px}
+.kpis b{display:block;font:700 30px/1 var(--cond)}
+.kpis span{font-size:13px;color:var(--mute)}
+@media (min-width:620px){.kpis{grid-template-columns:repeat(4,1fr)}}
+table{width:100%;border-collapse:collapse;background:var(--paper);border-radius:14px;overflow:hidden;box-shadow:0 1px 0 var(--line);font-size:14px;margin-top:12px}
+th,td{text-align:left;padding:10px 12px;border-top:1px solid var(--line);vertical-align:top}
+th{border-top:0;font-weight:600;color:var(--mute);font-size:12.5px;background:#F8FAF8}
+td.num{font:600 17px var(--cond);white-space:nowrap}
+.res-gagné{color:var(--turf);font-weight:600}.res-perdu{color:var(--red);font-weight:600}
+.level{background:var(--pitch);color:#fff;border-radius:14px;padding:18px 18px 16px;margin-bottom:14px}
+.level h2{font:700 40px/1 var(--cond);margin:0 0 6px;text-transform:capitalize}
+.level p{margin:0;color:rgba(255,255,255,.8);max-width:54ch}
+.line{position:relative;height:8px;border-radius:8px;background:rgba(255,255,255,.16);margin:16px 0 6px}
+.line i{position:absolute;inset:0 auto 0 0;border-radius:8px;background:var(--yellow)}
+.level small{color:rgba(255,255,255,.7)}
+.note{color:var(--mute);font-size:13.5px;max-width:62ch}
+
+/* Panneau notifications */
+.panel{background:var(--paper);border-radius:14px;padding:16px 18px;margin:0 0 18px;border-left:5px solid var(--yellow);box-shadow:0 1px 0 var(--line)}
+.panel h3{font:700 22px/1.1 var(--cond);margin:0 0 6px}
+.panel .match{color:var(--mute);font-size:14px}
+.panel ol{margin:8px 0 0;padding-left:20px;font-size:14.5px}
+.btn{border:0;border-radius:10px;padding:11px 16px;font:600 15px var(--body);background:var(--pitch);color:#fff;cursor:pointer;margin-top:12px}
+.btn.ghost{background:none;color:var(--mute);border:1.5px solid var(--line)}
+footer{color:var(--mute);font-size:12.5px;margin-top:34px;line-height:1.5}
+footer summary{cursor:pointer}
+@media (prefers-reduced-motion:no-preference){.slip,.row{transition:background-color .15s}}
+@media (hover:hover){.row:hover{background:#F8FAF8}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top"><h1 class="brand">Value<i>Bet</i></h1><div class="upd" id="upd">chargement…</div>
+      <button class="bell" id="bell" aria-label="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button></div>
+    <nav aria-label="Volets">
+      <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
+      <button data-v="statpicks">Stats<span class="n" id="n-statpicks">–</span></button>
+      <button data-v="stats">Cotes<span class="n" id="n-stats">–</span></button>
+      <button data-v="errors">Erreurs<span class="n" id="n-errors">–</span></button>
+      <button data-v="om">Nos cotes</button>
+      <button data-v="learn">Progrès</button>
+    </nav>
+  </div>
+</header>
+<main id="main"></main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (x,d=2) => x==null ? "–" : Number(x).toFixed(d).replace(".", ",");
+const pct = (x,d=0) => x==null ? "–" : (x*100).toFixed(d).replace(".", ",")+" %";
+const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replace(".", ",")+" %";
+const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
+const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
+const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
+const VIEWS=["play","statpicks","stats","errors","om","learn"];
+let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{return localStorage.getItem("v")||"play"}catch(e){return "play"}})();
+let showPanel=false;
+let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
+
+const BK = {"Betclic":"betclic","Winamax":"winamax","Unibet":"unibet"};
+const bk = n => `<span class="bk ${BK[n]||""}">${esc(n)}</span>`;
+const elsewhere = o => { const e=Object.entries(o||{}).sort((a,b)=>b[1]-a[1]); return e.length ? e.map(([k,v])=>`${esc(k)} ${num(v)}`).join(", ") : "aucun autre bookmaker"; };
+function why(b){ return `<div class="why">${(b.why||[]).map(w=>`<div>${esc(w)}</div>`).join("")}<div>Ailleurs : ${elsewhere(b.others)}</div><div>Cote relevée ${ago(b.fetched_at)}</div></div>`; }
+const boostTag = b => b.boost ? `<span class="t boost">Cote boostée probable</span>` : "";
+
+function slip(b){
+  const cap = 0.025, eur = bankroll ? `<b>${num(b.stake_pct*bankroll)} €</b> sur ${num(bankroll,0)} €` : "Indique ta bankroll pour voir la mise en euros";
+  return `<article class="slip" tabindex="0">
+    <div class="face"><div><div class="when">${esc(b.match)}<br>${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
+      <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div></div>
+    <div class="perf"></div>
+    <div class="stub"><div class="stake">${num(b.stake_pct*100,1)}<small> %</small></div><div class="eur">de ta bankroll<br>${eur}</div>
+      <div class="gauge" title="Mise par rapport au maximum de 2,5 %"><i style="width:${Math.min(100,b.stake_pct/cap*100)}%"></i></div>
+      <div class="facts"><span>Chance <b>${pct(b.prob)}</b></span><span>Avantage <b>${spct(b.value)}</b></span><span>Fiabilité <b>${esc(b.confidence)}</b></span><span>Pas sous <b>${num(1.03/b.prob)}</b></span>${boostTag(b)}</div></div>
+    ${why(b)}</article>`;
+}
+function rowStats(b){
+  return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
+    <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
+    <div class="tags"><span class="t ${b.value>0?"up":"down"}">Avantage ${spct(b.value)}</span><span class="t">Chance ${pct(b.prob)}</span><span class="t">Cote juste ${num(b.fair_odds)}</span><span class="t">Fiabilité ${esc(b.confidence)}</span></div>${why(b)}</div>`;
+}
+function rowPick(c){
+  const agree = c.market_agrees==null ? "" : `<span class="t ${c.market_agrees?"up":"down"}">${c.market_agrees?"Pinnacle aussi y voit de la valeur":"Pinnacle n'y voit pas de valeur"} (cote juste ${num(1/c.pinnacle)})</span>`;
+  return `<div class="row" tabindex="0"><div><div class="when">${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(c.label)}</div></div>
+    <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
+    <div class="tags">${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
+    <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div></div></div>`;
+}
+function statBlock(){
+  const F = DATA.statpicks_fix||{}, lc = F.log_loss_contrôle, ALL = DATA.statpicks||[];
+  const L = ALL.filter(c=>!c.wild), W = ALL.filter(c=>c.wild);
+  let h = `<p class="lead">${LEAD.statpicks}</p>`;
+  if(F.retenue) h += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
+  else if(F.n) h += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
+  h += L.length ? `<div class="list">${L.map(rowPick).join("")}</div>`
+    : `<div class="empty"><h2>Rien de solide pour l'instant</h2><p>Aucune cote ne dépasse assez nettement ce que disent les statistiques. La liste se met à jour à chaque relevé des cotes.</p></div>`;
+  if(W.length) h += `<h2 class="sec">Écarts énormes, à vérifier</h2><p class="note">Plus de 35 % d'avantage selon les stats. Le plus souvent, ce sont les stats qui ignorent quelque chose (blessures, effectif, niveau d'un promu). Ils sont suivis jusqu'au résultat, comme les autres : le bilan ci-dessous dira s'ils valent le coup.</p><div class="list">${W.map(rowPick).join("")}</div>`;
+  return h + statBilan();
+}
+function statBilan(){
+  const B = DATA.statpicks_bilan; if(!B) return "";
+  const line = (name, b) => !b||!b.suivis ? "" : `<tr><td>${esc(name)}</td><td class="num">${b.suivis}</td><td class="num">${b.réglés?`${b.gagnés} / ${b.réglés}`:"–"}</td><td class="num">${b.réglés?num(b.prévus,1):"–"}</td><td class="num" style="color:${(b.bénéfice_unités||0)>=0?"var(--turf)":"var(--red)"}">${b.réglés?(b.bénéfice_unités>0?"+":"")+num(b.bénéfice_unités,2):"–"}</td></tr>`;
+  let rows = "";
+  for(const [grp, sub] of Object.entries(B)) for(const [k, b] of Object.entries(sub)) rows += line(`${grp[0].toUpperCase()+grp.slice(1)}${k==="tous"?"":", "+k}`, b);
+  if(!rows) return "";
+  return `<h2 class="sec">Bilan de l'onglet</h2><p class="note">Chaque pari affiché ici est suivi jusqu'au résultat, à mise égale (1 unité par pari). « Prévus » : le nombre de paris gagnés que les stats annonçaient.</p>
+  <table><tr><th>Paris</th><th>Suivis</th><th>Gagnés</th><th>Prévus</th><th>Bénéfice</th></tr>${rows}</table>`;
+}
+function rowErr(b){
+  return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
+    <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
+    <div class="tags">${boostTag(b)}<span class="t ${b.market_edge>0?"up":"down"}">${spct(b.market_edge)} au-dessus du marché</span>${b.om_edge==null?"":`<span class="t ${b.om_edge>0?"up":"down"}">${b.om_edge>0?"Confirmée":"Non confirmée"} par nos cotes (${spct(b.om_edge)})</span>`}<span class="t">Ailleurs : ${elsewhere(b.others)}</span></div>${why(b)}</div>`;
+}
+
+const LEAD = {
+  play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
+  stats:"Meilleures cotes du jour : celles qui paient le plus par rapport à la vraie chance du pari, estimée avec Pinnacle (directement, ou en reconstituant son prix à partir de ses autres cotes) et le modèle de buts. Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
+  errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées. Chaque erreur est vérifiée par Pinnacle et par nos propres cotes (onglet « Nos cotes ») : celles qu'ils contredisent nettement sont écartées.",
+  statpicks:"Les cotes les plus intéressantes du jour <b>d'après les statistiques des équipes seulement</b> (buts, tirs, forme), sans comparer les bookmakers entre eux. Les grosses cotes n'apparaissent que si elles valent vraiment le coup : plus la cote est haute, plus un écart peut venir d'une simple imprécision, donc plus l'avantage exigé est grand (jamais au-delà de 15). Un avantage de plus de 35 % est écarté : à ce niveau, ce sont les stats qui ignorent quelque chose (blessures, effectif). Le classement favorise un avantage solide sur une cote raisonnable.",
+  om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
+  learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
+};
+
+function render(){
+  document.querySelectorAll("nav button").forEach(x=>{ x.classList.toggle("on", x.dataset.v===view); x.setAttribute("aria-current", x.dataset.v===view?"page":"false"); });
+  if(!DATA){ $("#main").innerHTML=`<div class="empty"><h2>Chargement</h2><p>Récupération des dernières cotes.</p></div>`; return; }
+  let h = showPanel ? pushPanel() : "";
+  if(view==="learn"){ h += learnBlock(); }
+  else if(view==="om"){ h += omBlock(); }
+  else if(view==="statpicks"){ h += statBlock(); }
+  else {
+    const list = DATA[view]||[];
+    h += `<p class="lead">${typeof LEAD[view]==="function"?LEAD[view]():LEAD[view]}</p>`;
+    if(view==="play") h += `<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>`;
+    if(!list.length){
+      h += view==="play"
+        ? `<div class="empty"><h2>Rien à jouer pour l'instant</h2><p>Aucune cote ne donne un avantage assez net et sûr pour mériter ${num(((DATA.min_stake)||0.01)*100,0)} % de ta bankroll. La surveillance continue : tu recevras une notification dès qu'il y en a une.${DATA.small?` ${DATA.small} pari${DATA.small>1?"s":""} plus petit${DATA.small>1?"s":""} ${DATA.small>1?"ont été écartés":"a été écarté"}.`:""}</p></div>`
+        : `<div class="empty"><h2>Liste vide</h2><p>Elle se remplit au prochain relevé des cotes.</p></div>`;
+    } else if(view==="play") h += list.map(slip).join("");
+    else h += `<div class="list">${list.map(view==="stats"?rowStats:rowErr).join("")}</div>`;
+    if(view==="play") h += historyBlock();
+  }
+  h += `<footer>Touchez un pari pour voir le détail du calcul. ${esc(DATA.attribution||"")}<br>
+    Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.
+    <details><summary>État technique du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(DATA.status||{},null,1))}</pre></details></footer>`;
+  $("#main").innerHTML = h;
+  bindPanel();
+  document.querySelectorAll(".slip,.row").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); t(); } }; });
+  const b=$("#bkr"); if(b) b.onchange=()=>{ bankroll=+b.value||0; try{localStorage.setItem("bankroll",bankroll)}catch(e){}; render(); };
+}
+
+function historyBlock(){
+  const s=DATA.summary||{}, hist=DATA.history||[], gain=s["bénéfice_pct_bankroll"];
+  const NAME={"betclic":"Betclic","winamax":"Winamax","unibet-fr":"Unibet"};
+  return `<h2 class="sec">Bilan des paris conseillés</h2>
+  <div class="kpis"><div><b>${s["paris"]??0}</b><span>réglés</span></div><div><b>${s["gagnés"]??0}</b><span>gagnés</span></div>
+  <div><b style="color:${(gain||0)>=0?"var(--turf)":"var(--red)"}">${gain!=null?(gain>0?"+":"")+num(gain,1)+" %":"–"}</b><span>de bankroll gagnés</span></div>
+  <div><b>${s["en_attente"]??0}</b><span>en attente</span></div></div>
+  ${hist.length?`<table><tr><th>Pari</th><th>Cote</th><th>Mise</th><th>Résultat</th></tr>${hist.slice(0,20).map(p=>`<tr><td>${esc(p.label)}<br><span class="when">${esc(p.match)}, ${esc(NAME[p.book]||p.book)}</span></td><td class="num">${num(p.odds)}</td><td class="num">${num(p.stake_pct*100,1)} %</td><td class="res-${esc(p.result||"")}">${esc(p.result||"en attente")}</td></tr>`).join("")}</table>`:""}`;
+}
+
+const LVL = {"débutant":"Il commence : il lui faut une cinquantaine de pronostics vérifiés avant de tirer des conclusions.",
+  "en apprentissage":"Il accumule des preuves et corrige les types de paris où il se trompe.",
+  "fiable":"Plus de 300 pronostics vérifiés, et des cotes qui battent le marché en moyenne.",
+  "à surveiller":"En moyenne, ses cotes ne battent pas encore le marché juste avant le match : il réduit ses mises en conséquence."};
+function learnBlock(){
+  const L = DATA.learning||{}, lv = L.level||"débutant", cats = Object.entries(L.cats||{}).sort((a,b)=>b[1].n-a[1].n);
+  let h = `<p class="lead">${LEAD.learn}</p>
+  <section class="level"><h2>${esc(lv)}</h2><p>${esc(LVL[lv]||LVL["débutant"])}</p>
+    <div class="line"><i style="width:${Math.max(1.5,Math.round((L.progress||0)*100))}%"></i></div><small>${L["n_vérifiés"]||0} pronostics vérifiés sur les 300 visés</small></section>
+  <div class="kpis"><div><b>${L.n_suivis??0}</b><span>pronostics suivis</span></div>
+    <div><b>${L.réussite!=null?pct(L.réussite):"–"}</b><span>réussite réelle${L.prévue!=null?`, ${pct(L.prévue)} prévue`:""}</span></div>
+    <div><b style="color:${(L.clv||0)>=0?"var(--turf)":"var(--red)"}">${L.clv!=null?spct(L.clv):"–"}</b><span>valeur face à la cote d'avant-match</span></div>
+    <div><b>${L.conseillés_réussite!=null?pct(L.conseillés_réussite):"–"}</b><span>paris conseillés gagnés</span></div></div>
+  <p class="note">La valeur face à la cote d'avant-match compare la cote prise à la vraie chance du pari juste avant le coup d'envoi. Positive, elle montre que le modèle bat le marché, même quand le résultat ne suit pas : sur quelques matchs, la chance pèse lourd.</p>`;
+  if(L.weights) h += `<p class="note">Mélange appris : Pinnacle ${pct(L.weights.w_sharp)}, modèle ${pct(L.weights.w_model)}, autres bookmakers ${pct(L.weights.w_cons)}, sur ${L.weights.n} pronostics.</p>`;
+  if(cats.length){
+    const SRC={"Pinnacle":"comparé à Pinnacle","Pinnacle dérivé":"comparé au prix reconstitué de Pinnacle","modèle":"comparé au modèle de buts","marché":"comparé aux autres bookmakers seuls","boost":"cotes boostées"};
+    const GRP={"résultat":"Résultat du match","buts":"Buts","joueurs":"Buteurs et joueurs","scores & combinés":"Scores et paris combinés","autres":"Autres paris"};
+    h += `<h2 class="sec">Par type de pari</h2><div class="list">`+
+    cats.map(([k,c])=>{ const [src,grp]=k.split(" · "); let act;
+      if(c.disabled) act=`<span class="t down">Mis de côté</span>`;
+      else { const a=[]; if(Math.abs(c.delta)>=0.02) a.push(`chances ${c.delta>0?"relevées":"baissées"}`); if(Math.abs(c.trust-1)>=0.05) a.push(`mises ×${num(c.trust)}`);
+        act = a.length ? `<span class="t ${c.trust>=1?"up":"down"}">${a.join(", ")}</span>` : `<span class="t">Observe encore</span>`; }
+      return `<div class="row" style="cursor:default"><div><div class="bet">${esc(GRP[grp]||grp)}</div><div class="when">${esc(SRC[src]||src)}</div></div>
+        <div class="odd"><b>${c.n}</b><span class="when">suivis</span></div>
+        <div class="tags">${act}${c.réussite!=null?`<span class="t">Gagnés ${pct(c.réussite)} sur ${c.n_res}, ${pct(c.prévue)} prévus</span>`:""}${c.clv!=null?`<span class="t ${c.clv>=0?"up":"down"}">Avant-match ${spct(c.clv)} sur ${c.n_clv}</span>`:""}</div></div>`; }).join("")+`</div>`;
+  } else h += `<div class="empty" style="margin-top:16px"><h2>Pas encore de match joué</h2><p>Les premiers bilans arrivent après les matchs du week-end.</p></div>`;
+  return h + `<p class="note" style="margin-top:14px">Les résultats viennent de football-data.co.uk, publiés avec un ou deux jours de retard. Les paris sur les joueurs sont jugés seulement sur la cote d'avant-match.</p>`;
+}
+
+
+function omBlock(){
+  const O = DATA.oddsmaker||{}, B = O.bilan||{}, T = Object.entries(B.types||{}).sort((a,b)=>b[1].n-a[1].n), C = O.cotes||[], BT = O.test_passé;
+  const cut = T.filter(([k,c])=>c.coupé).length;
+  let h = `<p class="lead">${LEAD.om}</p>
+  <div class="kpis"><div><b>${B.n_suivis??0}</b><span>cotes figées suivies</span></div><div><b>${B.n_vérifiés??0}</b><span>vérifiées au résultat</span></div>
+    <div><b>${T.length-cut}</b><span>types de paris utilisés</span></div><div><b style="color:${cut?"var(--red)":"inherit"}">${cut}</b><span>types coupés</span></div></div>`;
+  if(BT) h += `<section class="level"><h2>Test sur le passé</h2><p>${esc(BT.phrase||"")}</p></section>`;
+  if(C.length){
+    const cols=["1","N","2","+2,5","2 marquent","MT 1","MT N","MT 2"];
+    h += `<h2 class="sec">Nos cotes des prochains matchs</h2><p class="note">En petit : Pinnacle sans sa marge, quand il cote le pari. Un écart net signale un désaccord à surveiller, pas forcément une erreur.</p>
+    <div style="overflow-x:auto"><table><tr><th>Match</th>${cols.map(c=>`<th class="num">${c}</th>`).join("")}</tr>${C.slice(0,40).map(m=>`<tr><td>${esc(m.match)}<br><span class="when">${when(m.start)} · buts attendus ${num(m.buts_attendus[0],1)}–${num(m.buts_attendus[1],1)}</span></td>${cols.map(c=>{const x=(m.cotes||{})[c]||{}; return `<td class="num"><b>${num(x.cote)}</b>${x.pinnacle?`<br><span class="when">${num(x.pinnacle)}</span>`:""}</td>`;}).join("")}</tr>`).join("")}</table></div>`;
+  } else h += `<div class="empty" style="margin-top:16px"><h2>Pas encore de cotes</h2><p>OddsMaker s'entraîne lors de l'entretien quotidien, puis cote les matchs relevés.</p></div>`;
+  if(T.length){
+    h += `<h2 class="sec">Auto-contrôle par type de pari</h2><div class="list">`+T.map(([k,c])=>{
+      const etat = c.coupé ? `<span class="t down">Coupé : moins bon que le marché</span>` : `<span class="t ${c.poids>0.15?"up":""}">Poids ${pct(c.poids)} face au marché</span>`;
+      const ll = c.ll_modèle!=null&&c.ll_marché!=null ? `<span class="t ${c.ll_modèle<=c.ll_marché?"up":"down"}">Erreur ${num(c.ll_modèle,3)} contre ${num(c.ll_marché,3)} pour le marché</span>` : "";
+      return `<div class="row" style="cursor:default"><div><div class="bet">${esc(k)}</div><div class="when">gagnés ${pct(c.réussite)} pour ${pct(c.prévue)} prévus</div></div>
+        <div class="odd"><b>${c.n}</b><span class="when">vérifiés</span></div><div class="tags">${etat}${ll}${Math.abs(c.correction)>=0.02?`<span class="t">Chances ${c.correction>0?"relevées":"baissées"}</span>`:""}</div></div>`; }).join("")+`</div>
+    <p class="note">« Erreur » : log loss, plus elle est basse mieux c'est. Le poids d'OddsMaker est celui qui rend le mélange avec le marché le plus juste sur les matchs passés, rapproché de 15 % tant qu'il y a peu de matchs.</p>`;
+  }
+  const R=O.réglage||{};
+  h += `<p class="note">Réglage en vigueur (${esc(O.version||"–")}) : demi-vie ${num(R.half_life,0)} jours, part des buts réels ${pct(R.alpha)} (le reste vient des tirs), niveau des promus ${num(R.promo,2)}. Il est remis en jeu chaque semaine et ne change que si un autre réglage fait mieux sur les matchs récents.${(O.historique||[]).length?" Derniers changements : "+O.historique.map(x=>esc(x.at.slice(0,10))+(x.retour?" (retour arrière)":"")).join(", ")+".":""}</p>`;
+  return h;
+}
+
+// ------------------------------------------------------------ application et notifications
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const LS = (k,v) => { try{ if(v===undefined) return localStorage.getItem(k); if(v===null) localStorage.removeItem(k); else localStorage.setItem(k,v);}catch(e){} };
+let pushState = "inconnu", pushMsg = "";
+function b64u8(s){ s=s.replace(/-/g,"+").replace(/_/g,"/"); s+= "=".repeat((4-s.length%4)%4); const r=atob(s); return Uint8Array.from(r, c=>c.charCodeAt(0)); }
+function device(){ const u=navigator.userAgent; return (/iPhone/.test(u)?"iPhone":/iPad/.test(u)?"iPad":/Android/.test(u)?"Android":/Mac/.test(u)?"Mac":/Windows/.test(u)?"PC":"appareil")+(standalone?" (app)":" (navigateur)"); }
+async function refreshPush(){
+  if(!pushOK){ pushState = isIOS && !standalone ? "installer" : "impossible"; return paintBell(); }
+  if(isIOS && !standalone){ pushState="installer"; return paintBell(); }
+  const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+  pushState = Notification.permission==="denied" ? "refusé" : (sub && LS("pushKey")===DATA?.push?.key ? "actif" : "inactif");
+  if(pushState==="actif" && Date.now()-(+LS("pushSent")||0) > 7*864e5) sendSub(sub);   // rappel hebdomadaire
+  paintBell();
+}
+async function sendSub(sub, action){
+  const P = DATA?.push; if(!P) throw new Error("serveur pas prêt");
+  const r = await fetch("https://ntfy.sh/"+P.topic, {method:"POST", body: JSON.stringify({sub: sub.toJSON(), device: device(), action})});
+  if(!r.ok) throw new Error("relais "+r.status);
+  if(!action) LS("pushSent", String(Date.now()));
+}
+async function enablePush(){
+  try{
+    pushMsg = "Activation…"; render();
+    const P = DATA?.push; if(!P?.key) throw new Error("le serveur n'a pas encore publié sa clé, réessaie dans 15 min");
+    const perm = await Notification.requestPermission();
+    if(perm!=="granted"){ pushMsg="Notifications refusées. Autorise-les dans les réglages de l'appareil pour ValueBet."; return refreshPush().then(render); }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if(sub && LS("pushKey")!==P.key){ await sub.unsubscribe(); sub=null; }
+    if(!sub) sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:b64u8(P.key)});
+    await sendSub(sub); LS("pushKey", P.key);
+    pushMsg = "C'est fait. Une notification de bienvenue arrive dans les 15 minutes : elle confirme que tout marche.";
+  }catch(e){ pushMsg = "Échec : "+e.message; }
+  await refreshPush(); render();
+}
+async function disablePush(){
+  try{ const reg=await navigator.serviceWorker.ready; const sub=await reg.pushManager.getSubscription();
+    if(sub){ await sendSub(sub,"remove").catch(()=>{}); await sub.unsubscribe(); } LS("pushKey",null); pushMsg="Notifications désactivées sur cet appareil."; }
+  catch(e){ pushMsg="Échec : "+e.message; }
+  await refreshPush(); render();
+}
+function paintBell(){ const b=$("#bell"); b.classList.toggle("on", pushState==="actif"); b.classList.toggle("off", pushState!=="actif"); }
+function pushPanel(){
+  let h = `<div class="panel"><h3>Notifications</h3>`;
+  if(pushState==="installer") h += `<div class="match">Sur iPhone, les notifications ne marchent que depuis l'application installée :</div>
+    <ol><li>Ouvre cette page dans <b>Safari</b>.</li><li>Touche <b>Partager</b> (carré avec une flèche), puis <b>Sur l'écran d'accueil</b>, puis <b>Ajouter</b>.</li>
+    <li>Ouvre <b>ValueBet</b> depuis l'écran d'accueil et touche la cloche.</li></ol>`;
+  else if(pushState==="impossible") h += `<div class="match">Ce navigateur ne gère pas les notifications. Utilise Safari, Chrome ou Edge, de préférence avec l'application installée.</div>`;
+  else if(pushState==="refusé") h += `<div class="match">Les notifications ont été refusées pour ValueBet. Réautorise-les dans les réglages de l'appareil (Notifications → ValueBet), puis reviens ici.</div><button class="btn" data-a="on">Réessayer</button>`;
+  else if(pushState==="actif") h += `<div class="match">Activées sur cet appareil (${esc(device())}). Tu es prévenu dès qu'un pari mérite au moins ${num((DATA.min_stake||0.01)*100,0)} % de ta bankroll.${DATA.push?.devices!=null?` Appareils enregistrés : ${DATA.push.devices}.`:""}</div><button class="btn ghost" data-a="off">Désactiver sur cet appareil</button>`;
+  else h += `<div class="match">Reçois une notification sur cet appareil dès qu'un pari mérite au moins ${num((DATA?.min_stake||0.01)*100,0)} % de ta bankroll.</div><button class="btn" data-a="on">Activer les notifications</button>`;
+  if(!standalone && pushState!=="installer") h += `<div class="match" style="margin-top:10px">Astuce : installe ValueBet comme une application. Sur Mac avec Safari : menu Fichier → <b>Ajouter au Dock</b>. Avec Chrome : icône d'installation dans la barre d'adresse. Sur Android : menu ⋮ → <b>Installer l'application</b>.</div>`;
+  if(pushMsg) h += `<div class="match" style="margin-top:8px;color:var(--ink)">${esc(pushMsg)}</div>`;
+  return h + `</div>`;
+}
+function bindPanel(){ document.querySelectorAll(".panel [data-a]").forEach(b=>b.onclick=()=> b.dataset.a==="on"?enablePush():disablePush()); }
+$("#bell").onclick = ()=>{ showPanel=!showPanel; render(); window.scrollTo(0,0); };
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+window.addEventListener("hashchange", ()=>{ const v=location.hash.slice(1); if(VIEWS.includes(v)){ view=v; render(); } });
+
+async function load(){
+  try{
+    const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
+    const c = DATA.status?.["dernières cotes"];
+    $("#upd").innerHTML = `Mis à jour ${ago(DATA.generated_at)}<br><span title="Dernier relevé des cotes">Cotes ${c?ago(c):"–"}</span>`;
+    for(const k of ["stats","errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
+    $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
+  }catch(e){ $("#upd").textContent = "Hors connexion"; }
+  render();
+  if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
+}
+document.querySelectorAll("nav button").forEach(x=>x.onclick=()=>{ view=x.dataset.v; try{localStorage.setItem("v",view)}catch(e){}; history.replaceState(null,"","#"+view); render(); window.scrollTo(0,0); });
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) load(); });
+load(); setInterval(load, 120000);
+</script>
+</body>
+</html>
