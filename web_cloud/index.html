@@ -190,7 +190,7 @@ function rowPick(c){
   const agree = c.market_agrees==null ? "" : `<span class="t ${c.market_agrees?"up":"down"}">${c.market_agrees?"Pinnacle aussi y voit de la valeur":"Pinnacle n'y voit pas de valeur"} (cote juste ${num(1/c.pinnacle)})</span>`;
   return `<div class="row" tabindex="0"><div><div class="when">${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(c.label)}</div></div>
     <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
-    <div class="tags">${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
+    <div class="tags">${c.stale?`<span class="t boost">Cote relevée ${ago(c.fetched_at)} : vérifie-la avant de jouer</span>`:""}${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
     <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div></div></div>`;
 }
 function statBlock(){

@@ -28,7 +28,8 @@ from .oddsmaker.tracker import group
 
 MAX_ODDS = 15.0
 MIN_PROB = 0.06            # ≈ cote juste 16 : en dessous, le modèle n'est pas assez précis pour conclure
-MAX_AGE_H = 8
+MAX_AGE_H = 24            # la cote du matin reste visible le jour du match (âge affiché), au lieu de disparaître après 8 h
+STALE_H = 8
 # Marge d'erreur du modèle, en logit, par famille de paris (d'après le test sur le passé : précis sur les buts,
 # moins sur le résultat ; les paris sans historique de cotes restent plus prudents).
 SIGMA = {"buts": 0.15, "résultat": 0.18, "handicaps et écarts": 0.20, "scores et combinés": 0.25,
@@ -110,6 +111,7 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             "pinnacle": round(ref, 4) if ref else None,
             "market_agrees": (q.odds * ref > 1.0) if ref else None,
             "score": _growth(p_low, q.odds),
+            "stale": now - datetime.fromisoformat(q.fetched_at) > timedelta(hours=STALE_H),
         })
 
     cands.sort(key=lambda c: -c["score"])

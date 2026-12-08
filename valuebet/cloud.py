@@ -214,6 +214,9 @@ def _store(con, idx: EventIndex, league: str, book: str | None, quotes: list[Quo
         ids = {q.event for q in quotes}
         for eid in ids:          # une cote absente du nouveau tableau n'est plus proposée (retirée ou suspendue)
             con.execute("DELETE FROM c_quotes WHERE event=? AND book=?", (eid, book))
+        # matchs de la compétition que ce bookmaker ne propose plus (ou écartés : 2e division, autre pays…)
+        con.execute("DELETE FROM c_quotes WHERE book=? AND event IN (SELECT id FROM c_events WHERE league=?)"
+                    + (f" AND event NOT IN ({','.join('?' * len(ids))})" if ids else ""), (book, league, *ids))
     con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)",
                     [(q.event, q.book, q.market, q.period, q.line, q.outcome, q.label, q.odds, q.fetched_at) for q in quotes])
     con.commit()
