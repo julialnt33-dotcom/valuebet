@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -93,7 +94,7 @@ def clean_prefs(p) -> dict | None:
         books = [b for b in DEFAULT["books"] if b in (p.get("books") or [])]
         a, b = int(p.get("from", 0)), int(p.get("to", 24))
         return {"books": books, "min": min(0.025, max(0.0, float(p.get("min", 0)))), "from": a if 0 <= a <= 23 else 0, "to": b if 1 <= b <= 24 else 24,
-                "daily": bool(p.get("daily", True)), "drops": bool(p.get("drops", True))}
+                "daily": bool(p.get("daily", True)), "drops": bool(p.get("drops", True)), "pause": min(float(p.get("pause") or 0), time.time() + 366 * 86400)}
     except (TypeError, ValueError):
         return None
 
@@ -102,6 +103,8 @@ def wants(prefs: dict, kind: str, book: str | None, stake: float | None, hour: i
     """L'appareil veut-il cette notification ? `kind` : pari, boost, baisse, resume. Les autres (panne, test) passent toujours."""
     if kind not in ("pari", "boost", "baisse", "resume"):
         return True
+    if (prefs.get("pause") or 0) > time.time():              # « pause » demandée dans Mes paris : plus rien qui donne envie de parier
+        return False
     if kind == "resume":
         return prefs["daily"]
     a, b = prefs["from"], prefs["to"]

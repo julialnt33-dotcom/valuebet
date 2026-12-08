@@ -58,7 +58,10 @@ LEAGUE_NAMES = {
                              "ps3838": ["Italy - Serie A"]},
     "soccer_uefa_champs_league": {"betclic": ["Ligue des Champions"], "winamax": ["Ligue des Champions"],
                                   "unibet-fr": ["Ligue des Champions"], "ps3838": ["UEFA - Champions League"]},
+    "soccer_uefa_europa_league": {"betclic": ["Ligue Europa"], "winamax": ["Ligue Europa"], "unibet-fr": ["Ligue Europa"],
+                                  "ps3838": ["UEFA - Europa League"]},
 }
+DAY_ONLY = {"soccer_uefa_europa_league"}      # relevée le jour des matchs seulement (un jeudi, quand les autres se reposent)
 PS_BASE = "https://api.pulsescore.net/api"
 PS_MONTHLY = int(os.environ.get("PULSESCORE_MONTHLY", 500))
 PS_RESERVE = 15
@@ -291,7 +294,7 @@ def ps_allowed(lg: str, mins: dict[str, float], reserve: list[str], budget: int,
 def due(con, mins: dict[str, float], source: str) -> list[str]:
     now, out = utcnow(), []
     for lg, m in sorted(mins.items(), key=lambda kv: kv[1]):
-        if m > 72 * 60:
+        if m > (14 if lg in DAY_ONLY else 72) * 60:
             continue
         target = NEAR_MIN if m <= max(90, PRE_MIN) else MID_MIN if m <= 360 else FAR_MIN
         last = db.kv_get(con, f"c_last:{source}:{lg}")
@@ -848,6 +851,22 @@ def summary(con) -> dict:
             "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL")[0]["n"]}
 
 
+def results(con, now: datetime, days: int = 21) -> dict:
+    """Résultats récents de tout ce que le site a affiché : l'appareil y trouve ceux de « Mes paris » (1 gagné, 0 perdu, 0,5 remboursé)."""
+    since, won = (now - timedelta(days=days)).isoformat(), {"gagné": 1, "perdu": 0, "remboursé": 0.5}
+    have = {r["name"] for r in db.rows(con, "SELECT name FROM sqlite_master WHERE type='table'")}
+    paris = {}
+    for t, col in (("c_track", "won"), ("c_proches", "result"), ("c_statpicks", "result"), ("c_picks", "result")):
+        for r in db.rows(con, f"SELECT event, label, {col} AS r FROM {t} WHERE {col} IS NOT NULL AND start >= ?", (since,)) if t in have else []:
+            x = won.get(r["r"]) if isinstance(r["r"], str) else r["r"]
+            if x is not None:
+                paris.setdefault(r["event"], {})[r["label"]] = int(x) if x in (0, 1) else x
+    for r in db.rows(con, "SELECT event, market, outcome, result FROM c_joueurs WHERE result IS NOT NULL AND start >= ?", (since,)) if "c_joueurs" in have else []:
+        paris.setdefault(r["event"], {})[f"{r['market']}|{r['outcome']}"] = r["result"]
+    bo = {str(r["id"]): r["result"] for r in db.rows(con, "SELECT id, result FROM c_boosts WHERE result IS NOT NULL AND start >= ?", (since,))} if "c_boosts" in have else {}
+    return {"paris": paris, "boosts": bo}
+
+
 def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, vapid_pub: str | None = None,
            om_pub: list | None = None) -> None:
     def pack(lst, n):
@@ -860,7 +879,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
-            "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
+            "summary": summary(con), "resultats": results(con, utcnow()), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
@@ -1018,6 +1037,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     status["étapes"]["pronostics vérifiés"] = learning.settle(con, scores, utcnow())
     status["étapes"]["paris Stats réglés"] = stats_track.settle(con, scores, utcnow())
     status["étapes"]["boosts réglés"] = boosts.settle(con, scores, utcnow())
+    proches.settle(con, scores, utcnow())
     learning.prune(con, utcnow())
     learn = learning.fit(con)
     db.kv_set(con, "c_learning", {k: v for k, v in learn.items() if k != "cats"})
@@ -1096,6 +1116,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
     try:
         res["proches"] = proches.nearest(om_quotes, om_events, utcnow(), {(b.event, b.label) for b in res["play"]})
+        proches.record(con, res["proches"]["liste"])
     except Exception:
         log.exception("Liste « Les plus proches » en échec")
         res["proches"] = None

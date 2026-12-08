@@ -34,6 +34,7 @@ SIGMA = {"Pinnacle": 0.10, "OddsMaker": 0.20, "Elo": 0.25, "modèle de buts": 0.
 W_STATS = {"OddsMaker": 0.25, "Elo": 0.10}         # poids de nos statistiques face à Pinnacle (qui compte pour 1)
 RESULT = {"res", "nodraw", "dc", "mrg"}            # seules conditions où le modèle Elo a été validé
 LEAGUE_WORDS = {"ligue des champions": "soccer_uefa_champs_league", "champions league": "soccer_uefa_champs_league",
+                "ligue europa": "soccer_uefa_europa_league", "europa league": "soccer_uefa_europa_league",
                 "ligue 1": "soccer_france_ligue_one", "ligue 2": "soccer_france_ligue_two", "premier league": "soccer_epl",
                 "liga": "soccer_spain_la_liga", "serie a": "soccer_italy_serie_a"}
 
@@ -707,7 +708,7 @@ def export(con, now: datetime, play: set = frozenset()) -> list[dict]:
     out = []
     for r in active(con, now):
         legs = json.loads(r["legs"] or "[]")
-        out.append({**{k: r[k] for k in ("book", "title", "text", "odds", "old", "start", "why", "prob", "prob_low", "value",
+        out.append({**{k: r[k] for k in ("id", "book", "title", "text", "odds", "old", "start", "why", "prob", "prob_low", "value",
                                          "value_low", "stake_pct", "verdict", "seen_at")},
                     "play": r["id"] in play, "max": r["max_stake"], "book_name": NAMES.get(r["book"], r["book"]), "n_matchs": len(legs),
                     "event": legs[0]["event"] if len(legs) == 1 else None, **json.loads(r["details"] or "{}")})

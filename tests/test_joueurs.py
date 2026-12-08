@@ -152,3 +152,13 @@ def test_match_counter_read_too_late_is_ignored(tmp_path):
     J.settle(con, NOW)
     put(start + timedelta(hours=13), 5)
     assert J.settle(con, start + timedelta(hours=15)) == 1 and db.rows(con, "SELECT result FROM c_joueurs")[0]["result"] == 0
+
+
+def test_match_sheet_tags_and_removes_players():
+    q = quotes(haaland=(1.75, 1.7, 1.7), gvardiol=(8, 7.5, 7.5), foden=(4.4, 4.2, 4.2), durand=(3, 3, 3), cantonnier=(5, 5, 5), mbeumo=(2.3, 2.2, 2.2))
+    free = J.picks(q, EV, squads(), {"e1": Imp()}, {}, NOW)
+    k = {c["player"]: c["outcome"][2:] for c in free}
+    assert len(k) >= 2 and not any(c["starter"] for c in free)
+    a, b = list(k)[:2]
+    L = J.picks(q, EV, squads(), {"e1": Imp()}, {}, NOW, sheets={"e1": {"in": [k[a]], "out": [k[b]]}})
+    assert next(c for c in L if c["player"] == a)["starter"] and b not in {c["player"] for c in L}

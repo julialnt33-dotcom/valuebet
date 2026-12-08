@@ -46,6 +46,7 @@ LEAGUES: dict[str, dict] = {
     "soccer_spain_la_liga": {"name": "Liga", "fd": "SP1", "tier": 1},
     "soccer_italy_serie_a": {"name": "Serie A", "fd": "I1", "tier": 1},
     "soccer_uefa_champs_league": {"name": "Ligue des Champions", "fd": None, "tier": 1},
+    "soccer_uefa_europa_league": {"name": "Ligue Europa", "fd": None, "tier": 1},
     "soccer_france_ligue_two": {"name": "Ligue 2", "fd": "F2", "tier": 2},
     # Extension automatique (activée par EXTENDED_LEAGUES)
     "soccer_germany_bundesliga": {"name": "Bundesliga", "fd": "D1", "tier": 1},
@@ -58,7 +59,7 @@ LEAGUES: dict[str, dict] = {
 # Compétitions principales analysées chaque jour
 CORE_LEAGUES = [
     "soccer_france_ligue_one", "soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a",
-    "soccer_uefa_champs_league", "soccer_france_ligue_two",
+    "soccer_uefa_champs_league", "soccer_uefa_europa_league", "soccer_france_ligue_two",
 ]
 ALL_PRIORITY_LEAGUES = CORE_LEAGUES
 # Codes football-data.co.uk des petites compétitions (pour entraîner un modèle quand l'historique existe)

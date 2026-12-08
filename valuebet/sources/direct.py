@@ -25,12 +25,13 @@ UNIBET_PAGES = {
     "soccer_france_ligue_one": "france/ligue-1-mcdonalds", "soccer_france_ligue_two": "france/ligue-2-bkt",
     "soccer_epl": "angleterre/premier-league", "soccer_spain_la_liga": "espagne/laliga",
     "soccer_italy_serie_a": "italie/serie-a", "soccer_uefa_champs_league": "coupes-d-europe/ligue-des-champions",
+    "soccer_uefa_europa_league": "coupes-d-europe/ligue-europa",
 }
 # Début du nom affiché par Winamax. Les « Premier League » ou « Serie A » d'autres pays sont écartées ensuite : seuls les
 # matchs déjà connus (équipes et heure) de la compétition sont retenus.
 WINAMAX_WORDS = {"soccer_france_ligue_one": "Ligue 1", "soccer_france_ligue_two": "Ligue 2", "soccer_epl": "Premier League",
                  "soccer_spain_la_liga": "LaLiga", "soccer_italy_serie_a": "Serie A",
-                 "soccer_uefa_champs_league": "Ligue des Champions"}
+                 "soccer_uefa_champs_league": "Ligue des Champions", "soccer_uefa_europa_league": "Ligue Europa"}
 APIFY_ACTOR = "oddsfrance~winamax-odds-scraper"
 
 

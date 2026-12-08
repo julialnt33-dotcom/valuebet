@@ -90,3 +90,23 @@ def test_backup_is_checked_and_rotated(tmp_path, monkeypatch):
     with pytest.raises(coffre.Illisible):
         sauvegarde.store(tmp_path / "state.enc", tmp_path / "copies", date(2026, 12, 9))
     assert len(list((tmp_path / "copies").iterdir())) == 4
+
+
+def test_pause_silences_betting_notifications():
+    import time
+    p = push.clean_prefs({"books": ["winamax"], "pause": time.time() + 3600})
+    assert not push.wants(p, "boost", "winamax", 0.02, 20) and not push.wants(p, "resume", None, None, 9) and push.wants(p, "panne", None, None, 9)
+    assert push.wants({**p, "pause": time.time() - 1}, "boost", "winamax", 0.02, 20)
+
+
+def test_results_reach_the_personal_journal(tmp_path):
+    from valuebet import proches
+    con = db.connect(str(tmp_path / "j.db"))
+    con.executescript(cloud.SCHEMA), boosts.prepare(con)
+    now = datetime(2026, 12, 9, 12)
+    start = "2026-12-08T20:00:00"
+    proches.record(con, [{"event": "e1", "label": "Résultat : 1", "start": start, "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "HOME"}])
+    con.execute("INSERT INTO c_picks(event, label, book, start, result) VALUES('e2','BTTS','winamax',?,'remboursé')", (start,))
+    con.execute("INSERT INTO c_boosts(book, title, text, odds, start, result) VALUES('winamax','t','x',2,?,1)", (start,))
+    assert cloud.results(con, now) == {"paris": {"e2": {"BTTS": 0.5}}, "boosts": {"1": 1.0}}
+    assert proches.settle(con, {"e1": (2, 1, 1, 0)}, now) == 1 and cloud.results(con, now)["paris"]["e1"] == {"Résultat : 1": 1}

@@ -61,11 +61,11 @@ def _block(rows) -> dict:
 def summary(con) -> dict:
     rows = db.rows(con, "SELECT * FROM c_statpicks")
     agree = lambda r: r["pinnacle"] is not None and r["odds"] * r["pinnacle"] > 1
-    ucl = lambda r: r["league"] == "soccer_uefa_champs_league"     # Ligue des champions : modèle Elo, jugé à part
+    ucl = lambda r: r["league"].startswith("soccer_uefa_")     # coupes d'Europe : modèle Elo, jugé à part
     out = {}
     for name, keep in (("normaux", lambda r: r["wild"] == 0 and not ucl(r)),
                        ("au-delà de 35 %", lambda r: r["wild"] == 1 and not ucl(r)),
-                       ("Ligue des champions (modèle Elo)", ucl)):
+                       ("Coupes d'Europe (modèle Elo)", ucl)):
         rr = [r for r in rows if keep(r)]
         out[name] = {"tous": _block(rr), "Pinnacle d'accord": _block([r for r in rr if agree(r)]),
                      "Pinnacle pas d'accord": _block([r for r in rr if r["pinnacle"] is not None and not agree(r)])}
