@@ -124,7 +124,21 @@ prédictions et mesure sa propre qualité dans le temps.
   l'indice est nul. Le détail de chaque pari affiche les 8 critères et la fiche des deux équipes.
 - **Fiabilité (`learning.reliability`)** : Brier (et celui de la cote prise), log loss, rendement à mise égale, CLV,
   par championnat et par type de pari, plus une table de calibration. Onglet Progrès.
-- **Onglet Boosts (`valuebet/boost_tool.py` et l'application)** : aucune source gratuite ne liste les cotes
+- **Onglet Cotes boostées (8 décembre 2026 ; `valuebet/boosts.py`, `valuebet/sources/boost_pages.py`)** : remplace les onglets
+  Erreurs et Boosts (le calcul des erreurs est conservé, « À jouer » et l'apprentissage s'en servent).
+  - Sources : Unibet (section « Cotes boostées » de sa page football) et Winamax (recensées par Coteur.com, source citée). Lues
+    toutes les 30 min en journée. Betclic refuse les robots : ses boosts se testent avec l'outil manuel, en bas de l'onglet.
+    Interrupteurs : variables GitHub `BOOST_UNIBET` et `BOOST_COTEUR` à `0`.
+  - Le texte du boost est traduit en conditions exactes (résultat, écart, scores, mi-temps, buts, premier but, buteurs, plusieurs
+    matchs). S'il n'est pas compris en entier, le boost est affiché « pas analysé », jamais deviné.
+  - Vraie chance : scores reconstitués à partir de Pinnacle, conditions liées calculées ensemble. Nos statistiques donnent un
+    deuxième avis (poids 0,25 pour OddsMaker ; 0,10 pour Elo, sur le résultat seulement, sinon pour information).
+  - Garde-fou : la chance ne dépasse jamais 1 / cote d'avant boost. Un avantage de plus de 35 % est « à vérifier », sans mise.
+  - Verdict « À jouer » si l'avantage prudent atteint 2 %. Mise : Kelly/4 sur la chance prudente, 2,5 % au plus, limitée à la mise
+    maximale du boost. Notification à partir de 1 % de bankroll, dans le plafond de 10 % par jour.
+  - Chaque boost jugé est suivi jusqu'au résultat (bilan par verdict) quand le score suffit à le régler.
+  - Contrôle du 8 décembre : cote juste calculée 3,77 / 3,15 / 1,78 pour des prix Pinnacle (marge comprise) de 3,64 / 2,98 / 1,72.
+- **Outil manuel, en bas de l'onglet Cotes boostées (`valuebet/boost_tool.py` et l'application)** : aucune source gratuite ne liste les cotes
   boostées, donc on les tape. Pour chaque match des 4 prochains jours, `data.json` publie la grille des scores
   (match, 1re et 2e mi-temps, 0 à 7 buts ; Pinnacle reconstitué en priorité, sinon OddsMaker ou Elo) et la chance
   de marquer des buteurs cotés (cote médiane des bookmakers français × 0,82, marge retirée). L'application compose

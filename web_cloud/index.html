@@ -169,7 +169,7 @@ details.more>summary{cursor:pointer;font-weight:600;color:var(--mute);padding:8p
 .bo .say{margin:0 0 8px;max-width:58ch}
 .bo.ok h3{color:var(--turf)}.bo.bad h3{color:var(--red)}
 .bstk{display:flex;align-items:baseline;gap:10px;margin:0 0 8px}
-.bstk>b{font:700 40px/1 var(--cond);color:var(--pitch)}
+.bstk>b{font:700 40px/1 var(--cond);color:var(--pitch);white-space:nowrap}
 footer{color:var(--mute);font-size:12.5px;margin-top:34px;line-height:1.5}
 footer summary{cursor:pointer}
 @media (prefers-reduced-motion:no-preference){.slip,.row{transition:background-color .15s}}
@@ -475,7 +475,7 @@ function boostCard(b){
     : b.verdict==="vérifier" ? `L'avantage paraît trop beau (${spct(b.value)}) : relis bien le pari chez le bookmaker avant d'y croire. Pas de mise conseillée.`
     : b.verdict==="juste" ? `Elle est à peu près à sa vraie valeur, mais l'avantage n'est pas assez sûr pour miser.`
     : `Même boostée, elle paie moins que le risque. Elle deviendrait intéressante à partir de <b>${num(1.02/b.prob_low)}</b>.`;
-  return `<article class="verdict bo ${cls}" tabindex="0"><div class="bhead"><div><div class="when">${LG[b.league]||""}${b.n_matchs>1?`, ${b.n_matchs} matchs`:""}<br>${esc(b.title.replace(/^CB /,""))}, ${when(b.start)}</div><div class="bet">${esc(b.text)}</div></div>
+  return `<article class="verdict bo ${cls}" tabindex="0"><div class="bhead"><div><div class="when">${LG[b.league]||""}${b.n_matchs>1?`, ${b.n_matchs} matchs`:""}<br>${b.n_matchs>1?"Premier match ":esc(b.title)+", "}${when(b.start)}</div><div class="bet">${esc(b.text)}</div></div>
       <div class="odd"><b>${num(b.odds)}</b>${b.old?`<span class="when">au lieu de ${num(b.old)}</span>`:""}${bk(b.book_name)}</div></div>
     <h3>${title}</h3>${b.verdict==="jouer"?boostStake(b):""}<p class="say">${say}</p>
     ${beat?`<p class="say"><b>${esc(best[0])} propose ${best[1]>b.odds?"mieux":"autant"} sans boost : ${num(best[1])}.</b></p>`:""}

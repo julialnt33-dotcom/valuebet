@@ -426,7 +426,7 @@ def price(legs: list[dict], imps: dict, mps: dict, quotes: dict) -> dict | None:
         elif mg and mg[0] in W_STATS and not player and (mg[0] != "Elo" or getattr(mps[eid], "elo_ok", True)):
             ps = leg_prob(conds, mg[1], quote)          # deuxième avis : affiché, et pesé seulement là où il a été validé
             w = W_STATS[mg[0]] if mg[0] != "Elo" or all(c["t"] in RESULT for c in conds) else 0.0
-            kinds.add(mg[0] if w else mg[0] + " (pour information)")
+            kinds.add(mg[0] if w else mg[0] + ", pour information")
         if ps and (w or src != "Pinnacle"):
             mix = _sig((_logit(p) + w * _logit(ps)) / (1 + w))
             gap = min(0.15, 0.25 * abs(_logit(p) - _logit(ps)))
