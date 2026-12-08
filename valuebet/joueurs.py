@@ -109,7 +109,7 @@ def parse_fdo(d: dict, comp: str) -> list[dict]:
                     "keys": aliases(ws[0] if len(ws) > 1 else "", " ".join(ws[1:]) if len(ws) > 1 else name, name),
                     "pos": "G" if "keeper" in pos else "D" if "defen" in pos or "back" in pos else "M" if "midfield" in pos else "A",
                     "n90": 0.85 * played, "starts": played, "min": None, "played": played, "g": int(_f(x.get("goals"))),
-                    "a": None if x.get("assists") is None else int(x["assists"]), "xg": None, "xa": None,
+                    "a": int(_f(x.get("assists"))), "xg": None, "xa": None,
                     "pen": 1 if _f(x.get("penalties")) >= 2 else None, "pens": int(_f(x.get("penalties"))), "ok": 100, "news": ""})
     return out
 
@@ -350,8 +350,11 @@ def settle(con, now: datetime, session=requests) -> int:
         c = comp.get(r["league"])
         if start > now:
             if c and stats[c]:
-                p = tot(c, names, key)
-                base[str(r["id"])] = [p["played"], p["g"], p["a"]] if p else [0, 0, 0]
+                p, old = tot(c, names, key), base.get(str(r["id"])) or [None, 0, 0]
+                at = db.kv_get(con, f"joueurs_at:{c}")
+                # le nombre de matchs joués compte déjà le match du soir dès l'annonce des équipes : lu au moins 3 h avant, ou ignoré
+                early = bool(at) and start - datetime.fromisoformat(at) >= timedelta(hours=3)
+                base[str(r["id"])] = [(p["played"] if p else 0) if early else old[0], p["g"] if p else 0, p["a"] if p else 0]
             continue
         if now - start < timedelta(hours=14 if r["league"] != "soccer_epl" else 5):
             continue
