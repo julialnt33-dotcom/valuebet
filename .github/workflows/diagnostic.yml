@@ -10,7 +10,7 @@ jobs:
         run: |
           mkdir -p out
           for p in "" "ENG" "Liverpool" ; do
-            curl -s -m 120 -A "Mozilla/5.0" -o "out/clubelo_${p:-home}.html" -w "$p %{http_code} %{size_download}\n" "http://clubelo.com/$p" || true
+            curl -sL -m 120 -A "Mozilla/5.0" -o "out/clubelo_${p:-home}.html" -w "$p %{http_code} %{size_download}\n" "http://clubelo.com/$p" || true
           done
           python3 - <<'PY'
           import re, glob
