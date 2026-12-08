@@ -1,0 +1,13 @@
+name: Sonde d'accès
+on:
+  push:
+    branches: [releves-directs]
+permissions:
+  contents: read
+jobs:
+  sonde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q requests && python outils/sonde.py
