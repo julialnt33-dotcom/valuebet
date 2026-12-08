@@ -36,6 +36,8 @@ SIGMA = {"buts": 0.15, "résultat": 0.18, "handicaps et écarts": 0.20, "scores 
          "déroulé du match": 0.22, "tirs": 0.25}
 MAX_PER_MATCH = 2
 ELO_EXTRA = 0.05           # modèle Elo (coupes d'Europe) moins précis qu'OddsMaker : marge d'erreur élargie
+# le modèle Elo n'a été validé que sur le résultat du match : buts, scores et mi-temps restent à OddsMaker seul
+ELO_FAMILIES = ("résultat", "handicaps et écarts")
 # Au-delà de +35 % d'avantage, l'écart vient presque toujours de ce que les stats ignorent (blessures, effectif
 # changé, vrai niveau d'un promu) et non d'une erreur du bookmaker : ces paris sont écartés.
 MAX_EDGE = 0.35
@@ -97,6 +99,8 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             continue
         g = group(q.market, q.period)
         if g.split(" · ")[0] in EXCLUDED:
+            continue
+        if is_elo and (g.split(" · ")[0] not in ELO_FAMILIES or "mi-temps" in g):
             continue
         sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (ELO_EXTRA if is_elo else 0.0)
         p_low = _sig(_logit(p_adj) - sigma)

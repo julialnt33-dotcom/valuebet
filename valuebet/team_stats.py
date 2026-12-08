@@ -74,6 +74,7 @@ class TeamStats:
             "lieu": "domicile" if side == "home" else "extérieur", "matchs_lieu": len(venue),
             "points_lieu": round(pts(venue), 2) if venue else None,
             "repos_jours": (self.now - last).days,
+            "ancien": (self.now - rows[-1]["date"].to_pydatetime()).days > 45,   # historique pas à jour
             "derniers": [f"{'dom.' if x['home'] else 'ext.'} {x['opp']} {x['gf']}-{x['ga']}" for x in rows[-5:]][::-1],
         }
 
