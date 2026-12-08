@@ -175,7 +175,8 @@ class EventIndex:
         self.events: dict[str, dict] = {}      # id commun → {home, away, start, league}
         self.by_radar: dict[str, str] = {}
 
-    def resolve(self, ev: dict, league: str) -> str:
+    def resolve(self, ev: dict, league: str, create: bool = True) -> str | None:
+        """Identifiant commun du match ; s'il est inconnu, le crée, ou renvoie None avec `create=False`."""
         start = _utc(ev["startTime"])
         radar = str(ev.get("betradarId") or "")
         if radar and radar in self.by_radar:
@@ -186,6 +187,8 @@ class EventIndex:
                 if radar:
                     self.by_radar[radar] = eid
                 return eid
+        if not create:
+            return None
         eid = f"m:{radar}" if radar else f"m:{league}:{norm(ev.get('home'))}:{norm(ev.get('away'))}:{start:%Y%m%d}"
         self.events[eid] = {"home": ev.get("home", ""), "away": ev.get("away", ""), "start": start, "league": league}
         if radar:

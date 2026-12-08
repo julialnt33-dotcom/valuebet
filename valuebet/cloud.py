@@ -8,6 +8,8 @@
      et les crédits gratuits restants (répartis sur le mois, priorité aux avant-matchs) ;
   3. cotes : tableaux complets PulseScore (tous les paris : 1N2, buts, buteurs, scores…) de Betclic,
      Winamax, Unibet et PS3838 (Pinnacle), relevés au même moment ; 1N2 rapide via The Odds API ;
+     entre-temps, 1N2 lu directement sur Unibet et Winamax (sources/direct.py), sans quota : une cote qui bouge
+     déclenche un relevé complet du 1N2 chez les 4 bookmakers ;
   4. calcul des deux volets et de la page « À jouer » (board_engine.py) ;
   5. notification ntfy pour chaque nouveau pari à jouer (jamais deux fois le même) ;
   6. règlement des paris conseillés terminés et bilan ;
@@ -35,6 +37,7 @@ from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stret
 from . import stats_picks, stats_track, elo, boost_tool, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
+from .sources import direct
 from .teams import match_team, same_team
 
 log = logging.getLogger("valuebet.cloud")
@@ -71,6 +74,8 @@ CREATE TABLE IF NOT EXISTS c_picks (id INTEGER PRIMARY KEY AUTOINCREMENT, create
   confidence TEXT, boost INTEGER, kind TEXT, notified INTEGER DEFAULT 0, result TEXT, profit_pct REAL, settled_at TEXT,
   period TEXT, line TEXT, outcome TEXT,
   UNIQUE(event, label, book));
+CREATE TABLE IF NOT EXISTS c_direct (event TEXT, book TEXT, league TEXT, o1 REAL, ox REAL, o2 REAL, at TEXT,
+  b1 REAL, bx REAL, b2 REAL, base_at TEXT, PRIMARY KEY (event, book));
 """
 
 
@@ -293,6 +298,151 @@ def due(con, mins: dict[str, float], source: str) -> list[str]:
         if last is None or (now - datetime.fromisoformat(last)).total_seconds() / 60 >= target:
             out.append(lg)
     return out
+
+
+# ------------------------------------------------------------------ relevés directs (Unibet, Winamax)
+# une issue dont la probabilité affichée (1/cote) bouge de 1,5 point déclenche un relevé The Odds API des 4 bookmakers
+# (1,69 → 1,76 compte ; 13 → 12 est un simple cran de cote)
+DIRECT_MOVE = 0.015
+DIRECT_HORIZON_H = 24             # seuls les matchs des prochaines 24 h peuvent consommer un crédit
+DIRECT_SHARP_H = 1                # une cote directe n'est comparée qu'à un prix Pinnacle de moins d'1 h
+DIRECT_PAUSE_H = 6                # après un refus du site, aucune nouvelle tentative pendant 6 h
+WINAMAX_DAY = int(os.environ.get("WINAMAX_RUNS_DAY", 24) or 24)      # lancements Apify par jour (offre gratuite)
+
+
+def _direct_every(m: float) -> int:
+    """Minutes entre deux relevés directs selon le temps avant le prochain match."""
+    return 14 if m <= 360 else 30 if m <= 1440 else 120
+
+
+def _on(name: str) -> bool:
+    return os.environ.get(name, "1") not in ("0", "false", "non")
+
+
+def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, dict]:
+    """1N2 lu directement : {(bookmaker, compétition): [matchs]}, et un compte rendu par bookmaker."""
+    now, out, rep = utcnow(), {}, {}
+    near = [lg for lg, m in sorted(mins.items(), key=lambda kv: kv[1]) if m <= 72 * 60]
+
+    def wanted(book: str, factor: int = 1) -> list[str]:
+        w = []
+        for lg in near:
+            last = db.kv_get(con, f"c_last:direct-{book}:{lg}")
+            if last is None or (now - datetime.fromisoformat(last)).total_seconds() / 60 >= _direct_every(mins[lg]) * factor:
+                w.append(lg)
+        return w
+
+    def paused(book: str) -> str | None:
+        p = db.kv_get(con, f"direct_pause:{book}") or {}
+        return p.get("why") if p.get("until", "") > now.isoformat() else None
+
+    def refuse(book: str, why: str) -> None:
+        db.kv_set(con, f"direct_pause:{book}", {"until": (now + timedelta(hours=DIRECT_PAUSE_H)).isoformat(), "why": why})
+        rep[book] = f"{why} : pause de {DIRECT_PAUSE_H} h, relevés habituels conservés"
+
+    if _on("DIRECT_UNIBET"):
+        if paused("unibet-fr"):
+            rep["unibet-fr"] = f"en pause ({paused('unibet-fr')})"
+        else:
+            n = 0
+            for i, lg in enumerate([x for x in wanted("unibet-fr") if x in direct.UNIBET_PAGES]):
+                if i:
+                    direct.pause()
+                try:
+                    evs = direct.unibet(lg)
+                except direct.Refused as e:
+                    refuse("unibet-fr", str(e))
+                    break
+                except Exception as e:
+                    log.warning("Unibet %s : %s", lg, type(e).__name__)
+                    rep["unibet-fr"] = f"erreur {type(e).__name__}"
+                    continue
+                db.kv_set(con, f"c_last:direct-unibet-fr:{lg}", utcnow().isoformat())
+                out[("unibet-fr", lg)] = evs
+                n += len(evs)
+            if n:
+                rep["unibet-fr"] = f"{n} matchs"
+    if token and _on("DIRECT_WINAMAX"):
+        day, want = f"direct_wx:{now:%Y-%m-%d}", [x for x in wanted("winamax", 2) if x in direct.WINAMAX_WORDS]
+        runs = db.kv_get(con, day, 0)
+        if paused("winamax"):
+            rep["winamax"] = f"en pause ({paused('winamax')})"
+        elif want and runs >= WINAMAX_DAY:
+            rep["winamax"] = "lancements du jour utilisés"
+        elif want:
+            db.kv_set(con, day, runs + 1)
+            try:
+                got = direct.winamax(token, near)
+                for lg in near:
+                    db.kv_set(con, f"c_last:direct-winamax:{lg}", utcnow().isoformat())
+                    if got.get(lg):
+                        out[("winamax", lg)] = got[lg]
+                rep["winamax"] = f"{sum(map(len, got.values()))} matchs"
+            except direct.Refused as e:
+                refuse("winamax", str(e))
+            except Exception as e:      # le message d'erreur n'est pas écrit : il pourrait contenir des détails du compte
+                log.warning("Winamax (Apify) : %s", type(e).__name__)
+                rep["winamax"] = f"erreur {type(e).__name__}"
+    elif not token:
+        rep["winamax"] = "relevé direct inactif (secret APIFY_TOKEN absent)"
+    con.commit()
+    return out, rep
+
+
+def direct_moves(con, idx: EventIndex, got: dict) -> tuple[list[Quote], dict[str, str]]:
+    """Rattache les relevés directs aux matchs déjà connus et repère les cotes qui ont bougé.
+
+    La cote de comparaison est celle du dernier relevé commun aux 4 bookmakers : on mesure le mouvement depuis la
+    dernière fois que Pinnacle a été lu. Renvoie les cotes et {match dont une cote a bougé: compétition}."""
+    quotes, moved, now = [], {}, utcnow()
+    for (book, lg), evs in got.items():
+        synced = max((db.kv_get(con, f"c_last:{s}:{lg}") or "" for s in ("ps", "oa")), default="")
+        for ev in evs:
+            eid = idx.resolve(ev, lg, create=False)
+            if eid is None or idx.events[eid]["start"] <= now:
+                continue
+            o, at = ev["odds"], now.isoformat()
+            old = con.execute("SELECT * FROM c_direct WHERE event=? AND book=?", (eid, book)).fetchone()
+            base, base_at = o, at
+            if old is None:         # premier relevé direct du match : on part de la cote déjà en base
+                st = {r["outcome"]: r["odds"] for r in db.rows(
+                    con, "SELECT outcome, odds FROM c_quotes WHERE event=? AND book=? AND market='MATCH_RESULT'"
+                         " AND period='FULL_TIME'", (eid, book))}
+                if len(st) == 3:
+                    base = (st["HOME"], st["DRAW"], st["AWAY"])
+            elif old["base_at"] >= synced:
+                base, base_at = (old["b1"], old["bx"], old["b2"]), old["base_at"]
+            if max(abs(1 / a - 1 / b) for a, b in zip(o, base)) >= DIRECT_MOVE:
+                moved[eid] = lg
+            con.execute("INSERT OR REPLACE INTO c_direct VALUES(?,?,?,?,?,?,?,?,?,?,?)", (eid, book, lg, *o, at, *base, base_at))
+            for k, lab, price in zip(("HOME", "DRAW", "AWAY"), ("1 (domicile)", "Nul", "2 (extérieur)"), o):
+                quotes.append(Quote(eid, book, "MATCH_RESULT", "FULL_TIME", "", k, f"Résultat : {lab}", price, at))
+    con.execute("DELETE FROM c_direct WHERE event NOT IN (SELECT id FROM c_events WHERE start > ?)", (now.isoformat(),))
+    con.commit()
+    return quotes, moved
+
+
+def leagues_to_resync(idx: EventIndex, moved: dict[str, str]) -> set[str]:
+    """Compétitions dont un match proche a vu sa cote bouger : un crédit The Odds API y est utile tout de suite."""
+    end = utcnow() + timedelta(hours=DIRECT_HORIZON_H)
+    return {lg for eid, lg in moved.items() if idx.events[eid]["start"] <= end}
+
+
+def store_direct(con, quotes: list[Quote], moved: dict[str, str], synced: set[str]) -> int:
+    """Enregistre les cotes directes comparables à un prix Pinnacle récent (moins d'1 h).
+
+    Comparer une cote fraîche à un vieux prix Pinnacle créerait de faux avantages, et de fausses notifications, dès que
+    le marché bouge. Si la cote a bougé et que les 4 bookmakers n'ont pas été relus pendant ce passage, elle ne sert
+    qu'à détecter le mouvement."""
+    limit = (utcnow() - timedelta(hours=DIRECT_SHARP_H)).isoformat()
+    ok = {r["event"] for r in db.rows(con, "SELECT event, MIN(fetched_at) t FROM c_quotes WHERE book=? AND market='MATCH_RESULT'"
+                                           " AND period='FULL_TIME' GROUP BY event", (SHARP_BOOK,)) if r["t"] >= limit}
+    ok -= {eid for eid, lg in moved.items() if lg not in synced}
+    keep = [q for q in quotes if q.event in ok]
+    con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)",
+                    [(q.event, q.book, q.market, q.period, q.line, q.outcome, q.label, q.odds, q.fetched_at) for q in keep])
+    con.commit()
+    return len(keep) // 3
 
 
 # ------------------------------------------------------------------ calcul, notifications, bilan
@@ -590,7 +740,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []), "teams": res.get("teams", {}),
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
-            "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk",
+            "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Résultats : football-data.co.uk",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
                           "version": db.kv_get(con, "om_version"), "réglage": om.config(con).to_dict(),
                           "historique": (db.kv_get(con, "om_cfg_hist") or [])[-6:],
@@ -695,25 +845,44 @@ def run(out: Path) -> dict:
             if len(fetched) >= 2:
                 break
         status["PulseScore"] = {"utilisées ce mois": ps.used(), "limite": PS_MONTHLY}
-    # 3. 1N2 rapide The Odds API (1 crédit par compétition), surtout avant les matchs
+    # 3. 1N2 lu directement sur Unibet et Winamax (sans quota) : sert à voir les cotes bouger entre deux relevés
+    direct_quotes, moved, resync = [], {}, set()
+    synced = {lg for lg, r in fetched.items() if isinstance(r, dict) and not str(r.get(SHARP_BOOK, "erreur")).startswith("erreur")}
+    try:
+        got, rep = fetch_direct(con, mins, os.environ.get("APIFY_TOKEN", ""))
+        direct_quotes, moved = direct_moves(con, idx, got)
+        resync = leagues_to_resync(idx, moved) - synced
+        status["relevés directs"] = rep
+    except Exception as e:
+        log.exception("Relevés directs en échec")
+        status["relevés directs"] = f"erreur {type(e).__name__}"
+    # 4. 1N2 rapide The Odds API (1 crédit par compétition), surtout avant les matchs et quand une cote a bougé
     if oa_key:
         remaining = db.kv_get(con, "oddsapi_remaining", 500)
         days_left = max(1, ((now.replace(day=28) + timedelta(days=4)).replace(day=1) - now).days + 1)
         per_day = max(0, (remaining - 40) / days_left)
         spent = db.kv_get(con, f"oa_day:{now:%Y-%m-%d}", 0)
-        for lg in due(con, mins, "oa"):
+        todo = due(con, mins, "oa")
+        todo = [lg for lg in mins if lg in resync] + [lg for lg in todo if lg not in resync]
+        for lg in todo:
             if spent + 1 > per_day:
                 break
             if not ps_allowed(lg, mins, prematch_reserve(con, mins, "oa", utcnow()), int(per_day - spent), 1):
                 continue        # crédit gardé pour le 1N2 d'avant-match d'une compétition qui joue plus tard
             fetched[f"{lg} (1N2)"] = fetch_oddsapi(con, idx, lg, oa_key)
+            if not fetched[f"{lg} (1N2)"].startswith("erreur"):
+                synced.add(lg)
             spent += 1
             db.kv_set(con, f"c_last:oa:{lg}", utcnow().isoformat())
         db.kv_set(con, f"oa_day:{now:%Y-%m-%d}", spent)
         status["The Odds API"] = {"crédits restants": db.kv_get(con, "oddsapi_remaining")}
+    if direct_quotes:
+        n = store_direct(con, direct_quotes, moved, synced)
+        status["étapes"]["relevés directs"] = {"matchs lus": len(direct_quotes) // 3, "comparés à Pinnacle": n,
+                                               "matchs dont une cote a bougé": len(moved)}
     status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
 
-    # 4. apprentissage : clôture et règlement des pronostics suivis, puis ce qui en est tiré
+    # 5. apprentissage : clôture et règlement des pronostics suivis, puis ce qui en est tiré
     learning.close(con, utcnow())
     pending = {r["event"] for r in db.rows(
         con, "SELECT event FROM c_track WHERE settled_at IS NULL AND start < ? UNION SELECT event FROM c_picks"
@@ -732,7 +901,7 @@ def run(out: Path) -> dict:
     except Exception:
         log.exception("OddsMaker : auto-contrôle en échec")
 
-    # 5-6. calcul (avec ce qui a été appris), suivi, notifications à partir de 1 % de bankroll
+    # 6-7. calcul (avec ce qui a été appris), suivi, notifications à partir de 1 % de bankroll
     res = compute(con, idx, learning.Learner(learn))
     om_events, om_mps, om_quotes, om_imps = res.pop("_om")
     om_pub = []
