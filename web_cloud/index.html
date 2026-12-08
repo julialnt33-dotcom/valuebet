@@ -573,14 +573,14 @@ function boostCard(b, name){
 function boostBlock(){
   const A=DATA.boosts||[], L=A.filter(b=>b.verdict!=="non analysé"), N=A.filter(b=>b.verdict==="non analysé"), J=L.filter(b=>b.verdict==="jouer"), O=L.filter(b=>b.verdict!=="jouer");
   let h=`${LEAD.boost()}<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>`;
-  if(!L.length) h += `<div class="empty"><h2>Aucun boost à juger</h2><p>Les bookmakers publient leurs cotes boostées surtout en fin de matinée, les jours de match. La liste est relue toutes les 30 minutes.</p></div>`;
+  if(!L.length) h += `<div class="empty"><h2>Aucun boost à juger</h2><p>Les bookmakers publient leurs cotes boostées surtout en fin de matinée, les jours de match. La liste est suivie en continu.</p></div>`;
   else if(!J.length) h += `<div class="empty"><h2>Aucun boost à jouer</h2><p>${L.length>1?`Les ${L.length} cotes boostées du moment ont été jugées, et aucune ne vaut`:"La cote boostée du moment a été jugée, et elle ne vaut pas"} la mise. Dès qu'une cote boostée sera bonne, elle ira aussi dans « À jouer » et tu recevras une notification.</p></div>`;
   h += J.map(b=>boostCard(b)).join("");
   if(O.length) h += `<h2 class="sec">${J.length?"Les autres":"Pourquoi elles ne valent pas le coup"}</h2>` + O.map(b=>boostCard(b)).join("");
   if(N.length) h += `<details class="more"><summary>Pas analysées (${N.length})</summary><p class="note">ValueBet ne devine jamais : il juge seulement les paris qu'il comprend en entier, sur les compétitions qu'il suit.</p><div class="list">${N.map(b=>`<div class="row" style="cursor:default"><div><div class="when">${esc(b.title)}</div><div class="bet">${esc(b.text)}</div></div><div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div><div class="tags"><span class="t">${esc(b.why||"")}</span></div></div>`).join("")}</div></details>`;
   h += `<details class="more" id="manual"${toolOpen?" open":""}><summary>Tester une cote boostée toi-même (Betclic ou autre)</summary><p class="note">Betclic ne laisse pas lire ses boosts automatiquement. Choisis le match, compose le pari tel qu'il est affiché (une ou plusieurs conditions) et tape la cote boostée.</p>${boostTool()}</details>`;
   h += boostBilan();
-  return h + `<p class="note">Boosts Winamax recensés par <a href="https://www.coteur.com/cotes-boostees" target="_blank" rel="noopener">Coteur.com</a>.</p>`;
+  return h + `<p class="note">Boosts lus sur les pages publiques de Winamax et d'Unibet, avec l'aide de <a href="https://www.coteur.com/cotes-boostees" target="_blank" rel="noopener">Coteur.com</a>.</p>`;
 }
 function boostBilan(){
   const B=DATA.boosts_bilan||{}, rows=Object.entries(B).filter(([k,b])=>b.suivis).map(([k,b])=>`<tr><td>${VERD[k]?VERD[k][1]:esc(k)}</td><td class="num">${b.suivis}</td><td class="num">${b.réglés?`${b.gagnés} / ${b.réglés}`:"–"}</td><td class="num">${b.réglés?num(b.prévus,1):"–"}</td><td class="num" style="color:${(b.bénéfice_unités||0)>=0?"var(--turf)":"var(--red)"}">${b.réglés?(b.bénéfice_unités>0?"+":"")+num(b.bénéfice_unités):"–"}</td></tr>`).join("");

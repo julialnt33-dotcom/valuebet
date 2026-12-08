@@ -128,8 +128,8 @@ prédictions et mesure sa propre qualité dans le temps.
   par championnat et par type de pari, plus une table de calibration. Onglet Progrès.
 - **Onglet Cotes boostées (8 décembre 2026 ; `valuebet/boosts.py`, `valuebet/sources/boost_pages.py`)** : remplace les onglets
   Erreurs et Boosts (le calcul des erreurs est conservé, « À jouer » et l'apprentissage s'en servent).
-  - Sources : Unibet (section « Cotes boostées » de sa page football) et Winamax (recensées par Coteur.com, source citée). Lues
-    toutes les 30 min en journée. Betclic refuse les robots : ses boosts se testent avec l'outil manuel, en bas de l'onglet.
+  - Sources : Unibet (section « Cotes boostées » de sa page football) et Winamax (sa page publique), suivis
+    en direct (voir « Veille des cotes boostées »), Coteur.com en secours. Betclic refuse les robots : ses boosts se testent avec l'outil manuel, en bas de l'onglet.
     Interrupteurs : variables GitHub `BOOST_UNIBET` et `BOOST_COTEUR` à `0`.
   - Le texte du boost est traduit en conditions exactes (résultat, écart, scores, mi-temps, buts, premier but, buteurs, plusieurs
     matchs, au moins k buteurs parmi n, d'un ou plusieurs matchs). S'il n'est pas compris en entier, le boost est affiché « pas analysé », jamais deviné.
