@@ -1,21 +1,22 @@
-import sys, os, re, json, time, html; sys.path.insert(0, ".")
+import sys, re, html, time; sys.path.insert(0, ".")
 import requests
-from valuebet.sources import direct
-from valuebet import cloud
-t = requests.get("https://www.unibet.fr/paris-football", headers=direct.UA, timeout=30).text
-for b in t.split('class="psel-event__link"')[1:]:
-    h = re.search(r'href="([^"]*)"', b)
-    if h and "boost" in h[1]:
-        c = re.sub(r"<!--.*?-->", "", b.split("</psel-event-main>")[0]); print("U", h[1].split("/")[-1], "|", re.findall(r"<(?:p|caption)[^>]*>\s*(.*?)\s*</(?:p|caption)>", c, re.S))
-H = {"X-Secret": os.environ.get("PULSESCORE_KEY", ""), "Accept-Encoding": "gzip"}
-for book in ("betclic", "winamax"):
-    time.sleep(1.5)
-    g = requests.get(f"{cloud.PS_BASE}/{book}/soccer/leagues", params={"page": 1, "limit": 500}, timeout=60, headers=H)
-    j = g.json() if g.status_code == 200 else {}
-    L = j.get("leagues") if isinstance(j, dict) else j
-    names = [(x if isinstance(x, str) else x.get("name") or x.get("league") or str(x)) for x in (L or [])]
-    print("P", book, g.status_code, (list(j) if isinstance(j, dict) else ""), len(names), [n for n in names if re.search(r"(?i)boost|super|sp[ée]cia|promo|grosse|flash|cote", n)], names[:10])
-for u in ("https://www.sportytrader.com/robots.txt", "https://www.ruedesjoueurs.com/robots.txt", "https://www.wincomparator.com/robots.txt", "https://www.coteur.com/robots.txt"):
-    try:
-        q = requests.get(u, headers=direct.UA, timeout=20); print("S", u, q.status_code, re.sub(r"\s*\n\s*", " ; ", q.text)[:500] if q.status_code == 200 else "")
-    except Exception as e: print("S", u, type(e).__name__)
+from valuebet.sources.direct import UA
+r = requests.get("https://www.coteur.com/robots.txt", headers=UA, timeout=20); r.encoding = "utf-8"
+for l in r.text.splitlines(): 
+    if l.strip() and not l.startswith("#"): print("R", l)
+time.sleep(2)
+r = requests.get("https://www.coteur.com/cotes-boostees", headers=UA, timeout=30); r.encoding = "utf-8"
+t = r.text
+print("C", r.status_code, r.url, len(t), re.findall(r"<title>(.*?)</title>", t, re.S), "robots meta", re.findall(r'<meta name="robots"[^>]*>', t))
+m = re.search(r"<h1.*", t, re.S); body = m[0] if m else t
+body = re.sub(r"<script.*?</script>|<style.*?</style>|<svg.*?</svg>", "", body, flags=re.S)
+i = body.find("Cote Boost"); i = max(0, i - 2500)
+for k in range(0, 9000, 1500): print("H", body[i + k:i + k + 1500].replace("\n", "¶"))
+txt = html.unescape(re.sub(r"\s*\n\s*", " | ", re.sub(r"<[^>]+>", "\n", body)))
+print("T", re.sub(r"(\| )+", "| ", txt)[:6000])
+links = sorted(set(re.findall(r'href="([^"]*(?:mention|condition|cgu|legal)[^"]*)"', t))); print("L", links)
+for l in links[:3]:
+    time.sleep(2); u = l if l.startswith("http") else "https://www.coteur.com" + l
+    q = requests.get(u, headers=UA, timeout=20); q.encoding = "utf-8"
+    x = html.unescape(re.sub(r"\s+", " ", re.sub(r"<script.*?</script>|<[^>]+>", " ", q.text, flags=re.S)))
+    print("M", u, q.status_code, [x[max(0, a.start() - 250):a.end() + 350] for a in re.finditer(r"(?i)robot|extraction|automatis|reproduction|propri[ée]t[ée] intellectuelle|base de donn", x)][:5])
