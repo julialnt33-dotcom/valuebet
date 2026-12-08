@@ -18,6 +18,7 @@ L'API de ClubElo refuse les serveurs de GitHub ; on lit donc les notes publiées
 """
 from __future__ import annotations
 
+import html
 import json
 import logging
 import math
@@ -36,7 +37,8 @@ FD_CODES = {"E0": "ENG", "SP1": "ESP", "I1": "ITA", "D1": "GER", "F1": "FRA", "N
             "T1": "TUR", "G1": "GRE", "SC0": "SCO"}
 F1H = 0.45
 DEFAULT = {"c": 0.30, "h": 0.25, "k": 0.33, "rho": -0.06, "n": 0}
-_OBJ = re.compile(r'\{\s*"Colour"[^{}]*?"Elo"[^{}]*?\}')
+_ROW = re.compile(r'<i>\s*Level (?P<lvl>\d+)|<tr><td class="l"><a href="/(?P<c>[A-Z]{3})">(?:(?!</tr>).)*?'
+                  r'<span class="Ast">(?P<n>[^<]+)</span></a></td><td class="r">(?P<e>\d{3,4})</td>', re.S)
 
 # Noms ClubElo -> noms usuels des bookmakers (les autres se reconnaissent seuls)
 ALIASES = {"internazionale": "inter milan", "atletico": "atletico madrid", "psg": "paris saint germain",
@@ -56,14 +58,14 @@ def fetch(day: date | None = None) -> dict[str, dict]:
     url = SITE + (f"{day:%Y-%m-%d}/" if day else "")
     r = requests.get(url, headers=UA, timeout=120)
     r.raise_for_status()
-    out = {}
-    for m in _OBJ.finditer(r.text):
-        try:
-            o = json.loads(m.group(0))
-        except ValueError:
+    out, lvl = {}, None
+    for m in _ROW.finditer(r.text):           # tableaux par pays de la page : « Level N » puis une ligne par club
+        if m.group("lvl"):
+            lvl = int(m.group("lvl"))
             continue
-        if o.get("Name") and o.get("Elo"):
-            out[o["Name"]] = {"elo": float(o["Elo"]), "country": o.get("FedURL") or "", "level": o.get("Level")}
+        name = html.unescape(m.group("n")).strip()
+        if name and name not in out:
+            out[name] = {"elo": float(m.group("e")), "country": m.group("c"), "level": lvl}
     if len(out) < 100:
         raise ValueError(f"page ClubElo illisible ({len(out)} clubs)")
     return out
