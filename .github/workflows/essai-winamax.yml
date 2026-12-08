@@ -7,10 +7,10 @@ permissions:
 jobs:
   essai:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -q requests
+      - run: pip install -q requests playwright && python -m playwright install --with-deps chromium-headless-shell > /dev/null 2>&1
       - run: python outils/essai_winamax.py

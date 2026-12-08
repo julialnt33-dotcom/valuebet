@@ -1,14 +1,19 @@
-"""Essai 2 : où sont les cotes dans les pages publiques de Winamax ?"""
-import json, re, time
-import requests
-UA = {"User-Agent": "ValueBet/1.0 (releve personnel de cotes publiques; +https://github.com/julialnt33-dotcom/valuebet)", "Accept-Language": "fr-FR,fr;q=0.9"}
-s = requests.Session(); s.headers.update(UA)
-for url in ("https://www.winamax.fr/paris-sportifs/sports/1", "https://www.winamax.fr/paris-sportifs/sports/100000", "https://www.winamax.fr/paris-sportifs/extras"):
-    time.sleep(3); x = s.get(url, timeout=30); print("\n==", url, x.status_code, len(x.text))
-    for m in re.finditer(r"(?:var |window\.)?([A-Z_]*STATE[A-Z_]*)\s*=\s*", x.text):
-        try: d, _ = json.JSONDecoder().raw_decode(x.text[m.end():]); print(m[1], {k: (len(v) if hasattr(v, "__len__") else v) for k, v in d.items()})
-        except Exception as e: print(m[1], "illisible", x.text[m.end():m.end() + 80])
-    print("titre :", re.findall(r"<title>(.*?)</title>", x.text, re.S)[:1], "| mot boost :", len(re.findall("boost", x.text, re.I)))
-    print("scripts :", re.findall(r'<script[^>]+src="([^"]+)"', x.text)[:12])
-    print("texte :", re.sub(r"\s+", " ", re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", x.text, flags=re.S))[:400])
-    print("réglages :", re.findall(r'"?(?:[a-zA-Z_]*(?:socket|server|api|host|Url|URL)[a-zA-Z_]*)"?\s*[:=]\s*"[^"]{6,120}"', x.text)[:20])
+"""Essai 3 : la page publique ouverte dans un navigateur normal (identifié) affiche-t-elle les cotes boostées ?"""
+import re, time
+from playwright.sync_api import sync_playwright
+ID = " ValueBet/1.0 (releve personnel de cotes publiques; +https://github.com/julialnt33-dotcom/valuebet)"
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    ua = b.new_page().evaluate("navigator.userAgent") + ID; print("navigateur :", ua)
+    c = b.new_context(user_agent=ua, locale="fr-FR", timezone_id="Europe/Paris", viewport={"width": 1280, "height": 1600})
+    pg = c.new_page(); frames, bad = [], []
+    pg.on("websocket", lambda ws: (print("connexion", ws.url[:140]), ws.on("framereceived", lambda f: frames.append((time.time(), f if isinstance(f, str) else repr(f[:200]))) )))
+    pg.on("response", lambda r: bad.append((r.status, r.url[:110])) if r.status >= 400 else None)
+    for url in ("https://www.winamax.fr/paris-sportifs/sports/100000",):
+        t = time.time(); pg.goto(url, wait_until="domcontentloaded", timeout=45000); pg.wait_for_timeout(15000)
+        tx = pg.inner_text("body"); print("\n==", pg.url, len(tx), "| captcha :", bool(re.search("captcha|robot", tx, re.I)), "| refus :", bad[:6])
+        print(tx[:3500])
+        print("liens :", pg.eval_on_selector_all("a[href*='paris-sportifs']", "x=>[...new Set(x.map(a=>a.getAttribute('href')+' '+a.innerText.trim().slice(0,30).replace(/\\n/g,' ')))].slice(0,60)"))
+    print("messages reçus :", len(frames), "longueurs", [len(f) for _, f in frames][:25])
+    for _, f in frames[:14]: print(">", f[:700].replace("\n", " "))
+    b.close()
