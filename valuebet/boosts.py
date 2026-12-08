@@ -51,7 +51,7 @@ def norm(s: str) -> str:
     s = re.sub(r"(?<=\d),(?=\d)", ".", s)
     s = re.sub(r"\.(?!\d)", " ", s)
     s = re.sub(r"mi[- ]?temps|\bmt\b", "mitemps", s)
-    s = re.sub(r"\b(premiere|1ere|1re)\b|\bpremier\b(?= mitemps)", "1ere", s)
+    s = re.sub(r"\b(premiere|1ere|1re)\b|\b(?:premier|1er)\b(?= mitemps)", "1ere", s)
     s = re.sub(r"\b(seconde|deuxieme|2eme|2nde|2de)\b", "2eme", s)
     s = re.sub(r"\bperiode\b", "mitemps", s)
     for w, d in (("deux", "2"), ("trois", "3"), ("quatre", "4"), ("premier", "1er")):
@@ -197,8 +197,9 @@ GROUP = r"(?:(?:le|la|les|ce|cette|ces) )?(?:trio|duo|quatuor|liste|\d joueurs|j
 SCORERS = [(re.compile(rx), k) for rx, k in (
     (r"^au moins (?P<k>\d) (?:joueurs?|buteurs?) marquent? (?:dans|parmi) " + GROUP + r"(?P<names>.+)$", None),
     (r"^au moins (?P<k>\d) (?:des|parmi les) joueurs suivants marquent? ?:? ?(?P<names>.+)$", None),
-    (r"^(?P<names>.+?) marquent(?: chacun)?(?: (?:au moins )?1 but)?(?: (?:dans|lors de) (?:le match|leurs? matchs?(?: respectifs?)?))?$", "tous"),
-    (r"^(?P<names>.+?) marque(?: (?:au moins )?1 but)?$", "un"))]
+    (r"^(?P<names>.+?) (?:marquent|(?:sont )?buteurs)(?: chacun)?(?: (?:au moins )?1 but)?(?: (?:dans|lors de) (?:le match|leurs? matchs?(?: respectifs?)?))?$", "tous"),
+    (r"^(?P<names>.+?) (?:marque|(?:est )?buteur)(?: (?:au moins )?1 but)?$", "un"))]
+IN_HALF = re.compile(r" (?:en|lors de|dans|durant|pendant)(?: la)? (1ere|2eme) mitemps\b")
 
 
 def _player(name: str, ids: list[str], players) -> tuple[str, str] | None:
@@ -218,6 +219,8 @@ def _player(name: str, ids: list[str], players) -> tuple[str, str] | None:
 def parse_scorers(text: str, ids: list[str], players) -> list[dict] | None:
     """Plusieurs buteurs, d'un même match ou non : « au moins 2 joueurs marquent dans le trio A/B/C », « A et B marquent »…"""
     text = re.sub(r"[\s(,-]*rembourse.*$", "", text).strip()
+    h = IN_HALF.search(text)
+    half, text = ({"1ere": 1, "2eme": 2}[h[1]], IN_HALF.sub("", text, count=1)) if h else (0, text)
     for rx, kind in SCORERS:
         m = rx.match(text)
         if not m:
@@ -225,10 +228,10 @@ def parse_scorers(text: str, ids: list[str], players) -> list[dict] | None:
         names = [x.strip() for x in re.split(r" ?/ ?|, ?(?:et |ou )?| ou " if kind == "un" else r" ?/ ?|, ?(?:et |ou )?| et ", m["names"]) if x.strip()]
         found = [_player(x, ids, players) for x in names]
         k = {"tous": len(names), "un": 1}.get(kind) or int(m["k"])
-        if len(names) < 2 or None in found or len(set(found)) != len(found) or not 1 <= k <= len(names):
+        if len(names) < (1 if half else 2) or None in found or len(set(found)) != len(found) or not 1 <= k <= len(names):
             continue
         events = list(dict.fromkeys(e for e, _ in found))       # le calcul est porté par le premier match, les autres servent aux dates
-        return [{"event": e, "conds": [{"t": "kpl", "k": k, "p": [list(f) for f in found]}] if not i else []} for i, e in enumerate(events)]
+        return [{"event": e, "conds": [{"t": "kpl", "k": k, "p": [list(f) for f in found], "half": half}] if not i else []} for i, e in enumerate(events)]
     return None
 
 
@@ -398,7 +401,7 @@ def leg_prob(conds: list[dict], g: dict, quote) -> float | None:
     if any(c["t"] == "kpl" for c in conds):  # au moins k buteurs parmi n, supposés indépendants
         c, dist = conds[0], [1.0]
         for e, k in c["p"]:
-            q = quote("ANYTIME_GOALSCORER", k, e)
+            q = quote("ANYTIME_GOALSCORER" + (f"@{c['half']}" if c.get("half") else ""), k, e)
             if q is None or len(conds) > 1:
                 return None
             dist = [x * (1 - q) + y * q for x, y in zip(dist + [0.0], [0.0] + dist)]
@@ -526,6 +529,8 @@ def same_bet(conds: list[dict]) -> tuple | None:
             return side(c) + {"nil": "_WIN_TO_NIL", "sbh": "_SCORE_BOTH_HALVES", "weh": "_WIN_EITHER_HALF", "wbh": "_WIN_BOTH_HALVES"}[t], "FULL_TIME", "", "YES"
         if t == "pq":
             return c["m"], "FULL_TIME", "", c["p"]
+        if t == "kpl" and len(c["p"]) == 1:
+            return "ANYTIME_GOALSCORER", per(c), "", c["p"][0][1]
         if t == "pl" and c["n"] <= 3:
             return {1: "ANYTIME_GOALSCORER", 2: "PLAYER_TO_SCORE_2_PLUS", 3: "PLAYER_HATTRICK"}[c["n"]], "FULL_TIME", "", c["p"]
     if len(conds) == 2 and {c["t"] for c in conds} in ({"res", "btts"}, {"res", "tot"}):
@@ -560,12 +565,23 @@ def judge(odds: float, old: float | None, pr: dict) -> dict:
 
 def player_quotes(quotes: list) -> dict:
     """{(match, marché, joueur): chance sans marge} à partir des cotes joueurs des bookmakers français."""
-    by = {}
+    by, halves = {}, {}
     for q in quotes:
+        if q.market == "ANYTIME_GOALSCORER" and q.period in ("FIRST_HALF", "SECOND_HALF") and q.book != "ps3838" and q.odds > 1:
+            halves.setdefault((q.event, q.outcome), {}).setdefault(q.period, {})[q.book] = q.odds
         if q.market in ("ANYTIME_GOALSCORER", "FIRST_GOALSCORER", "PLAYER_TO_SCORE_2_PLUS", "PLAYER_TO_SCORE_OR_ASSIST", "PLAYER_TO_ASSIST") \
                 and q.period == "FULL_TIME" and q.book != "ps3838" and q.odds > 1:
             by.setdefault((q.event, q.market, q.outcome), {})[q.book] = q.odds
-    return {k: SCORER_KEEP * median(1 / o for o in v.values()) for k, v in by.items()}
+    out = {k: SCORER_KEEP * median(1 / o for o in v.values()) for k, v in by.items()}
+    # buteur dans une mi-temps : la marge y est plus forte. On la règle pour que les deux mi-temps redonnent le match entier
+    for (e, k), v in halves.items():
+        p = out.get((e, "ANYTIME_GOALSCORER", k))
+        if p is None or len(v) < 2:
+            continue
+        a, b = (median(1 / o for o in v[x].values()) for x in ("FIRST_HALF", "SECOND_HALF"))
+        f = min(1.0, (a + b - math.sqrt(max(0.0, (a + b) ** 2 - 4 * a * b * p))) / (2 * a * b))
+        out[(e, "ANYTIME_GOALSCORER@1", k)], out[(e, "ANYTIME_GOALSCORER@2", k)] = f * a, f * b
+    return out
 
 
 # ------------------------------------------------------------------ un passage

@@ -230,3 +230,19 @@ def test_several_scorers_probability_and_settlement():
     q.popitem()
     assert boosts.price(legs, imps, {}, q) is None
     assert boosts.outcome(legs, {"e1": (2, 1, 1, 0), "e2": (0, 3, 0, 1)}) is None
+
+
+def test_scorers_in_one_half():
+    for text, n in (("Raphinha et Dembélé marquent en 1ère mi-temps", 2), ("Dembélé et Raphinha buteurs en première mi-temps", 2),
+                    ("Au moins 2 joueurs marquent en 1ère mi-temps parmi le trio : Dembele/Yamal/Raphinha", 3), ("Raphinha marque en 1ère mi-temps", 1)):
+        c = many(text)[0]["conds"][0]
+        assert (c["t"], c["half"], len(c["p"])) == ("kpl", 1, n)
+    assert many("Dembélé et Raphinha marquent dans les deux mi-temps") is None
+    t, at = [], NOW.isoformat()
+    for per, o in (("FULL_TIME", 1.75), ("FIRST_HALF", 2.75), ("SECOND_HALF", 2.32)):
+        t.append(Quote("e1", "betclic", "ANYTIME_GOALSCORER", per, "", "p:raphinha", "Buteur : Raphinha", o, at))
+    q = boosts.player_quotes(t)
+    full, h1, h2 = (q[("e1", m, "p:raphinha")] for m in ("ANYTIME_GOALSCORER", "ANYTIME_GOALSCORER@1", "ANYTIME_GOALSCORER@2"))
+    assert abs(1 - (1 - h1) * (1 - h2) - full) < 1e-9 and 0.23 < h1 < h2 < full
+    from valuebet.boost_tool import scorers
+    assert scorers(t, "e1")[0]["p"] == round(full, 4)          # l'outil manuel lit bien la cote du match entier

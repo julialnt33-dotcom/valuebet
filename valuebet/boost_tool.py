@@ -47,7 +47,7 @@ def scorers(quotes: list, event: str) -> list[dict]:
     """Chance de marquer de chaque joueur (au moins un but), à partir des cotes buteur des bookmakers français."""
     by = {}
     for q in quotes:
-        if q.event == event and q.market == "ANYTIME_GOALSCORER" and q.book != "ps3838" and q.odds > 1:
+        if q.event == event and q.market == "ANYTIME_GOALSCORER" and q.period == "FULL_TIME" and q.book != "ps3838" and q.odds > 1:
             name = q.label.split(" : ", 1)[-1]
             d = by.setdefault(q.outcome, {"name": name, "odds": {}})
             d["odds"][q.book] = q.odds
