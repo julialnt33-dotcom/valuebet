@@ -61,6 +61,7 @@ jobs:
           NTFY_URL: ${{ secrets.NTFY_URL }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          FOOTBALL_DATA_KEY: ${{ secrets.FOOTBALL_DATA_KEY }}
           DIRECT_UNIBET: ${{ vars.DIRECT_UNIBET || '1' }}
           DIRECT_WINAMAX: ${{ vars.DIRECT_WINAMAX || '1' }}
           BOOST_UNIBET: ${{ vars.BOOST_UNIBET || '1' }}
