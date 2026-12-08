@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>ValueBet</title>
 <link rel="manifest" href="manifest.webmanifest">
+<meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#0A5138">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -30,8 +31,8 @@ body[data-v=statpicks]{--base:#20308F;--ink:#141F66;--soft:#E8EDFF}
 body[data-v=boost]{--base:#84194A;--ink:#4D0B2C;--soft:#FDEBF0}
 body[data-v=learn]{--base:#8A3810;--ink:#4A1A05;--soft:#FFF0E0}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;background:#0A5138}
-body{margin:0;background:var(--base);color:#fff;font:400 16px/1.45 var(--body);font-variant-numeric:tabular-nums;padding-bottom:var(--bar);transition:background-color .35s;position:relative;overflow-x:hidden}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;background:var(--base);color:#fff;font:400 16px/1.45 var(--body);font-variant-numeric:tabular-nums;padding-bottom:var(--bar);transition:background-color .35s;position:relative;overflow-x:hidden}
 button,input,select{font:inherit;color:inherit}
 a{color:inherit}
 :focus-visible{outline:3px solid var(--light);outline-offset:2px;border-radius:6px}
@@ -150,6 +151,17 @@ td.num .when{font-stretch:100%;font-weight:500;font-size:13px}
 .btn{border:0;border-radius:14px;padding:13px 18px;font:700 16px var(--body);background:var(--ink);color:#fff;cursor:pointer;margin-top:12px}
 .btn.ghost{background:var(--soft);color:var(--ink)}
 .tool .ft .btn.ghost{background:var(--paper)}
+
+/* Écran verrouillé */
+body.locked nav,body.locked .bell{display:none}
+#lock{padding:22px 22px 24px;max-width:460px}
+#lock label{display:block;font-weight:700;margin-bottom:8px}
+#lock input[type=password]{width:100%;padding:13px 14px;border:2px solid var(--line);border-radius:14px;background:var(--paper);font-size:18px}
+#lock .btn{width:100%}
+#lock .btn:disabled{opacity:.65;cursor:default}
+#lock .err{margin:10px 0 0;color:var(--red);font-weight:600}
+#lock .err:empty{display:none}
+.relock{border:0;background:none;padding:6px 0;text-decoration:underline;text-underline-offset:3px;cursor:pointer;display:block}
 
 /* Fiche des équipes */
 .sheet{display:grid;gap:10px;margin:6px 0 10px}
@@ -319,6 +331,7 @@ const LEAD = {
 const TITLE = {play:"À jouer", statpicks:"Stats", boost:"Cotes boostées", learn:"Progrès"};
 const wide = matchMedia("(min-width:760px)"), poster = v => `url(fond-${v}${wide.matches?"":"-m"}.webp)`;
 let painted="";
+let locked=false, sealed=false, box=null;      // verrou : voir plus bas
 function paint(){          // affiche, couleur et titre de l'onglet ouvert
   const k=view+wide.matches; if(k===painted) return; painted=k;
   document.body.dataset.v=view; $("#ttl").textContent=TITLE[view];
@@ -330,6 +343,7 @@ const hint = (title, text) => `<details class="hint"><summary>${title}</summary>
 function render(){
   document.querySelectorAll("nav button").forEach(x=>{ x.classList.toggle("on", x.dataset.v===view); x.setAttribute("aria-current", x.dataset.v===view?"page":"false"); });
   paint();
+  if(locked) return lockScreen();
   if(!DATA){ $("#main").innerHTML=`<div class="empty"><h2>Chargement</h2><p>Récupération des dernières cotes.</p></div>`; return; }
   let h = showPanel ? pushPanel() : "";
   if(view==="learn"){ h += learnBlock(); }
@@ -348,8 +362,9 @@ function render(){
   }
   h += `<footer>Touchez un pari pour voir le détail du calcul. ${esc(DATA.attribution||"")}<br>
     Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.
-    <details><summary>État technique du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(DATA.status||{},null,1))}</pre></details></footer>`;
+    <details><summary>État technique du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(DATA.status||{},null,1))}</pre></details>${sealed?`<button class="relock" id="relock">Verrouiller cet appareil</button>`:""}</footer>`;
   $("#main").innerHTML = h;
+  const rl=$("#relock"); if(rl) rl.onclick=relock;
   bindPanel(); if(view==="boost") bindBoost();
   document.querySelectorAll("details.fold").forEach(d=>d.ontoggle=()=>{ OPEN[d.dataset.k]=d.open; });
   document.querySelectorAll(".seg button").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
@@ -676,15 +691,55 @@ $("#bell").onclick = ()=>{ showPanel=!showPanel; render(); window.scrollTo(0,0);
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 window.addEventListener("hashchange", ()=>{ const v=fromHash(); if(v){ view=v; render(); } });
 
+// ---- Verrou : les données publiées sont chiffrées (valuebet/coffre.py), le mot de passe reste sur l'appareil.
+// On ne garde que la clé calculée, dans une forme que le navigateur refuse de ressortir.
+const ITER = 600000;
+const store = (mode, fn) => new Promise((ok,ko)=>{ const o=indexedDB.open("valuebet",1); o.onupgradeneeded=()=>o.result.createObjectStore("k"); o.onerror=()=>ko(o.error);
+  o.onsuccess=()=>{ const t=o.result.transaction("k",mode), q=fn(t.objectStore("k")); t.oncomplete=()=>{ o.result.close(); ok(q.result); }; t.onerror=()=>{ o.result.close(); ko(t.error); }; }; });
+let memKey=null;
+const getKey = async () => memKey || (memKey = await store("readonly", s=>s.get("key")).catch(()=>null));
+async function makeKey(pw, salt){
+  const raw = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw.normalize("NFC").trim()), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt, iterations:ITER}, raw, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+}
+async function openBox(b, key){        // "VBD1" · sel (16) · iv (12) · données
+  const z = await crypto.subtle.decrypt({name:"AES-GCM", iv:b.slice(20,32), additionalData:b.slice(0,4)}, key, b.slice(32));
+  return new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+}
+async function getData(){
+  const t="?t="+Date.now(), r = await fetch("data.enc"+t, {cache:"no-store"});
+  if(r.status===404){ const p=await fetch("data.json"+t, {cache:"no-store"}); if(!p.ok) throw new Error("données absentes"); sealed=locked=false; return p.json(); }
+  if(!r.ok) throw new Error("réseau");
+  box = new Uint8Array(await r.arrayBuffer()); sealed = true;
+  const key = await getKey();
+  if(key) try{ const d = await openBox(box, key); locked=false; return d; }catch(e){ memKey=null; }
+  locked = true; return null;
+}
+function lockScreen(){
+  document.body.classList.add("locked"); $("#ttl").textContent="Site privé"; painted=""; $("#upd").textContent="Entre ton mot de passe pour l'ouvrir.";
+  if($("#lock")) return;               // ne pas effacer un mot de passe en cours de saisie
+  $("#main").innerHTML=`<form class="panel" id="lock"><input type="text" name="username" value="ValueBet" autocomplete="username" hidden>
+    <label for="pw">Mot de passe</label><input id="pw" type="password" autocomplete="current-password" required aria-describedby="pwe">
+    <p class="err" id="pwe" role="alert"></p><button class="btn">Ouvrir</button>
+    <p class="note" style="margin:14px 0 0">Cet appareil s'en souviendra : tu ne le taperas qu'une fois.</p></form>`;
+  $("#lock").onsubmit = async e => { e.preventDefault(); const b=$("#lock .btn"), pw=$("#pw").value; $("#pwe").textContent=""; b.disabled=true; b.textContent="Ouverture…";
+    try{ const key = await makeKey(pw, box.slice(4,20)); DATA = await openBox(box, key); memKey=key; locked=false; await store("readwrite", s=>s.put(key,"key")).catch(()=>{}); show(); window.scrollTo(0,0); }
+    catch(err){ b.disabled=false; b.textContent="Ouvrir"; $("#pwe").textContent = typeof DecompressionStream==="undefined" ? "Ce navigateur est trop ancien : mets-le à jour pour ouvrir le site." : "Mot de passe incorrect."; $("#pw").select(); } };
+}
+async function relock(){ memKey=null; await store("readwrite", s=>s.delete("key")).catch(()=>{}); DATA=null; locked=true; render(); window.scrollTo(0,0); }
+
 async function load(){
-  try{
-    const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
-    const c = DATA.status?.["dernières cotes"];
-    $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
-    $("#n-play").textContent = (DATA.play||[]).length;
-    $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
-    $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
-  }catch(e){ $("#upd").textContent = "Hors connexion"; }
+  try{ DATA = await getData(); show(); }
+  catch(e){ $("#upd").textContent = "Hors connexion"; if(!$("#lock")) render(); }
+}
+function show(){
+  if(locked) return render();
+  document.body.classList.remove("locked");
+  const c = DATA.status?.["dernières cotes"];
+  $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
+  $("#n-play").textContent = (DATA.play||[]).length;
+  $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
+  $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
   if(!(view==="boost" && document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost"))) render();
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
 }

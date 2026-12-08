@@ -61,8 +61,10 @@ def keys():
 
 
 def topic(public_key: str) -> str:
-    """Canal ntfy où l'application dépose ses abonnements (dérivé de la clé publique, donc connu de la page)."""
-    return "valuebet-sub-" + hashlib.sha256(public_key.encode()).hexdigest()[:20]
+    """Canal ntfy où l'application dépose ses abonnements. Site verrouillé : le nom dépend aussi d'un secret, pour que
+    personne d'autre ne puisse inscrire son appareil (la page ne le connaît qu'une fois le mot de passe donné)."""
+    s = (os.environ.get("PULSESCORE_KEY") or "").strip() if (os.environ.get("SITE_PASSWORD") or "").strip() else ""
+    return "valuebet-sub-" + hashlib.sha256((public_key + (f"|{s}" if s else "")).encode()).hexdigest()[:20]
 
 
 def _valid(sub: dict) -> bool:
@@ -76,12 +78,13 @@ def _valid(sub: dict) -> bool:
 
 def collect(con, public_key: str) -> int:
     """Relève les nouveaux abonnements déposés par l'application. Renvoie le nombre d'appareils ajoutés."""
-    since = db.kv_get(con, "push_since") or "13h"
+    canal = topic(public_key)
+    since = (db.kv_get(con, "push_since") if db.kv_get(con, "push_topic") == canal else None) or "13h"
     try:
-        r = requests.get(f"{NTFY}/{topic(public_key)}/json", params={"poll": "1", "since": since}, timeout=20)
+        r = requests.get(f"{NTFY}/{canal}/json", params={"poll": "1", "since": since}, timeout=20)
         r.raise_for_status()
     except Exception as e:
-        log.warning("Abonnements : relais injoignable (%s)", e)
+        log.warning("Abonnements : relais injoignable (%s)", type(e).__name__)
         return 0
     added, last = [], None
     for line in r.text.splitlines():
@@ -114,6 +117,7 @@ def collect(con, public_key: str) -> int:
         added.append(sub)
     if last:
         db.kv_set(con, "push_since", last)
+        db.kv_set(con, "push_topic", canal)
     con.commit()
     for sub in added:
         send(con, "ValueBet", "Notifications activées sur cet appareil. Tu seras prévenu dès qu'un pari mérite au moins 1 % de ta bankroll.",

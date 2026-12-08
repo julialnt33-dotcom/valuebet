@@ -194,6 +194,21 @@ prédictions et mesure sa propre qualité dans le temps.
 - Test `test_odds_api_parsing_and_pipeline` réparé : l'heure des cotes relevées suivait l'horloge réelle et non
   celle du passage.
 
+## Site privé : le verrou (8 décembre 2026)
+
+Le dépôt et la page doivent rester publics pour que tout soit gratuit (GitHub Pages, et une tâche qui tourne jour et nuit).
+Ce sont donc les **données** qui sont protégées : elles sont chiffrées avant d'être publiées (`valuebet/coffre.py`).
+
+- **Activer** : créer le secret GitHub `SITE_PASSWORD` (12 caractères au moins, par exemple quatre mots), puis relancer la surveillance.
+  Les données chiffrées étant publiques, un mot de passe court pourrait être deviné par essais successifs.
+- **Changer** : modifier le secret et relancer. Chaque appareil redemande alors le mot de passe une fois.
+- **Publié** : la page, `data.enc` (données de la page, ouvertes par le mot de passe) et `state.enc` (base, ouverte par
+  `PULSESCORE_KEY` ou `ODDS_API_KEY`). `data.json` et `state.db` ne sont plus publiés. Les journaux GitHub ne montrent plus que la durée des passages.
+- **Ne jamais remplacer `PULSESCORE_KEY` et `ODDS_API_KEY` en même temps** : changer l'une, attendre un passage, puis l'autre.
+  Sinon la base ne s'ouvre plus ; la tâche s'arrête alors sans rien écraser, et remettre une des deux anciennes clés suffit.
+- **Ne pas revenir à une version du code d'avant le verrou** : elle ne sait pas lire `state.enc` et repartirait d'une base vide.
+- Reste visible par tous : le code, ce README et l'écran du mot de passe.
+
 ## Apparence du site (8 décembre 2026)
 
 Chaque onglet est un endroit du stade, un soir de match, avec son affiche en fond et sa couleur :
