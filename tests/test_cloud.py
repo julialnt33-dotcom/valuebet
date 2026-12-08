@@ -327,8 +327,10 @@ def test_elo_find_names():
     rt = {"Internazionale": {"elo": 1950, "country": "ITA", "level": 1}, "Inter Turku": {"elo": 1300, "country": "FIN", "level": 1},
           "Man City": {"elo": 1980, "country": "ENG", "level": 1}, "Man United": {"elo": 1800, "country": "ENG", "level": 1},
           "Atlético": {"elo": 1910, "country": "ESP", "level": 1}, "PSG": {"elo": 2000, "country": "FRA", "level": 1},
-          "Sporting": {"elo": 1850, "country": "POR", "level": 1}}
+          "Sporting": {"elo": 1850, "country": "POR", "level": 1},
+          "Slovan Liberec": {"elo": 1556, "country": "CZE", "level": 1}, "Slovan Bratislava": {"elo": 1620, "country": "SVK", "level": 1}}
     assert elo.find("Inter Milan", rt) == "Internazionale"
     assert elo.find("Manchester City", rt) == "Man City" and elo.find("Manchester United", rt) == "Man United"
     assert elo.find("Atlético Madrid", rt) == "Atlético" and elo.find("Paris Saint Germain", rt) == "PSG"
     assert elo.find("Sporting Lisbon", rt) == "Sporting"
+    assert elo.find("ŠK Slovan Bratislava", rt) == "Slovan Bratislava"

@@ -24,6 +24,7 @@ import logging
 import math
 import re
 from datetime import date, datetime, timedelta
+from difflib import SequenceMatcher
 
 import numpy as np
 import requests
@@ -55,7 +56,7 @@ ALIASES = {"internazionale": "inter milan", "atletico": "atletico madrid", "psg"
 # ------------------------------------------------------------------ notes
 def fetch(day: date | None = None) -> dict[str, dict]:
     """Notes publiées par ClubElo (page du jour, ou page datée) : {nom: {elo, country, level}}."""
-    url = SITE + (f"{day:%Y-%m-%d}/" if day else "")
+    url = SITE + (f"{day:%Y-%m-%d}" if day else "")
     r = requests.get(url, headers=UA, timeout=120)
     r.raise_for_status()
     out, lvl = {}, None
@@ -79,12 +80,18 @@ def find(name: str, ratings: dict, country: str | None = None) -> str | None:
         nk = normalize(k)
         if nk == n or ALIASES.get(nk) == n or (ALIASES.get(nk) and same_team(ALIASES[nk], name)):
             return k
-    hits = [k for k in cands if same_team(k, name)]
-    if len(hits) == 1:
-        return hits[0]
-    if hits:                              # plusieurs candidats : le plus haut niveau (Level 1), puis la meilleure note
-        hits.sort(key=lambda k: (ratings[k].get("level") or 9, -ratings[k]["elo"]))
-        return hits[0]
+    hits = [k for k in cands if same_team(k, name) or (ALIASES.get(normalize(k)) and same_team(ALIASES[normalize(k)], name))]
+    if not hits:
+        return None
+    # plusieurs candidats (« Slovan Bratislava » / « Slovan Liberec ») : le plus de mots en commun, puis le plus proche
+    toks = set(n.split())
+
+    def score(k):
+        nk = normalize(ALIASES.get(normalize(k), k))
+        common = len(toks & set(nk.split()))
+        return (common, SequenceMatcher(None, n, nk).ratio(), -(ratings[k].get("level") or 9))
+    best = max(hits, key=score)
+    return best if score(best)[0] >= 1 or len(hits) == 1 else None
     return None
 
 
