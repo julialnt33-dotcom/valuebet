@@ -202,10 +202,12 @@ Onglet Stats, bouton « Joueurs » (`valuebet/joueurs.py`). L'outil lisait les c
 - **Sources** : Fantasy Premier League (public, sans clé : minutes, buts et passes attendus, penaltys, blessures, qui a marqué) et
   football-data.org pour les autres championnats et la Ligue des champions (secret `FOOTBALL_DATA_KEY`, offre gratuite). Ligue 2 non couverte.
 - **Calcul** : buts attendus de l'équipe dans le match × part du joueur × temps de jeu, mélangé aux cotes sans marge (40 % / 60 % en
-  Premier League, 25 % / 75 % ailleurs). Contrôle sur 43 titulaires de clubs anglais cotés buteurs : corrélation 0,92 avec les cotes ;
-  total des chances d'après les stats = 71 % de la somme des 1/cote, donc une marge très forte sur ces paris.
+  Premier League, 25 % / 75 % ailleurs). Contrôle réel du 8 décembre, titulaires cotés buteurs : corrélation avec les cotes de
+  0,92 pour les clubs anglais (42 joueurs) et 0,87 ailleurs (183) ; total des chances d'après les stats = 73 à 76 % de la somme des 1/cote :
+  la marge est très forte sur ces paris. Sur « 2 buts ou plus », 41 à 44 % seulement.
 - **Verdicts** : rentable (positif même en retirant l'incertitude), limite, trop cher. Cote isolée de plus de 22 % : les stats seules doivent la justifier.
 - **Suivi** (`c_joueurs`) : résultats exacts en Premier League ; ailleurs, par différence des totaux de la saison avant et après le match.
+  Le nombre de matchs joués de football-data.org compte déjà le match du soir dès l'annonce des équipes : il n'est retenu que lu 3 h avant.
   Joueur resté sur le banc : remboursé. Les passes du jeu Fantasy sont comptées un peu plus largement que celles des bookmakers.
 - Ces paris ne vont pas dans « À jouer » : il faut d'abord un bilan d'au moins une centaine de paris terminés.
 

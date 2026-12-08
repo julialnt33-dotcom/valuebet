@@ -48,7 +48,7 @@ MARKETS = {"ANYTIME_GOALSCORER": "Buteur", "PLAYER_TO_SCORE_OR_ASSIST": "Marque 
            "PLAYER_TO_SCORE_2_PLUS": "Marque 2 buts ou plus"}
 W_STATS = {"fpl": 0.40, "fdo": 0.25}               # poids de nos statistiques face aux cotes
 SIGMA = {"fpl": 0.16, "fdo": 0.22}
-HORIZON_H, TOP, MAX_ODDS, MIN_STARTS = 96, 30, 9.0, 0.55
+HORIZON_H, TOP, MAX_ODDS, MIN_STARTS = 96, 100, 9.0, 0.55
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_joueurs (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, match TEXT, league TEXT, start TEXT,
