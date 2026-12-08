@@ -111,3 +111,47 @@ def test_coteur_only_adds_max_stake_when_live(site, monkeypatch):
     monkeypatch.setattr(boost_pages, "coteur", lambda: [{**b(odds=9.9), "max": 20}])
     found, _ = cloud.fetch_boosts(con, {"winamax": [b(odds=2.4)], "unibet-fr": []})
     assert [x["odds"] for x in found] == [2.4] and db.rows(con, "SELECT max_stake, odds FROM c_boosts")[0] == {"max_stake": 20, "odds": 2.4}
+
+
+def nba(odds, old, book="winamax"):
+    start = (utcnow() + timedelta(hours=6)).replace(microsecond=0).isoformat()
+    return {"book": book, "title": "NBA", "text": "Boston gagne par au moins 5 points d'écart", "odds": odds, "old": old, "max": 20, "start": start}
+
+
+def test_any_sport_is_judged_from_the_old_price(site):
+    out, sent = site
+    page = lambda: json.loads((out / "data.json").read_text())["boosts"][0]
+    cloud.quick_boosts(out, {"winamax": [nba(2.65, 2.21)]})
+    x = page()
+    assert (x["verdict"], x["source"], x["why"]) == ("éviter", boosts.OLD, "autre sport que le football") and abs(x["prob"] - 0.76 / 2.21) < 1e-3 and sent == []
+    cloud.quick_boosts(out, {"winamax": [nba(3.9, 2.21)]})                                # vrai gros boost : notifié, demi-mise
+    assert page()["verdict"] == "jouer" and page()["play"] and 0 < page()["stake_pct"] <= 0.0125 and len(sent) == 1
+    cloud.quick_boosts(out, {"winamax": [nba(2.65, None)]})                               # ancienne cote déjà connue : conservée
+    assert page()["old"] == 2.21
+    cloud.quick_boosts(out, {"winamax": [{**nba(3.0, None), "text": "Pari sans ancienne cote"}]})
+    assert page()["verdict"] == "non analysé"
+
+
+def test_one_warning_when_a_good_boost_is_cut_or_removed(site):
+    out, sent = site
+    cloud.quick_boosts(out, {"winamax": [nba(3.9, 2.21)]})
+    cloud.quick_boosts(out, {"winamax": [nba(3.85, 2.21)]})                               # petite baisse, toujours bonne : silence
+    assert len(sent) == 1
+    cloud.quick_boosts(out, {"winamax": [nba(2.6, 2.21)]})
+    assert len(sent) == 2 and "3,90 à 2,60" in sent[1]
+    cloud.quick_boosts(out, {"winamax": [nba(2.4, 2.21)]})
+    assert len(sent) == 2                                                                  # une seule fois
+    cloud.quick_boosts(out, {"unibet-fr": [nba(3.9, 2.21, "unibet-fr")]})
+    cloud.quick_boosts(out, {"unibet-fr": [{**nba(2.5, 2.4, "unibet-fr"), "text": "Autre"}]})
+    assert len(sent) == 4 and "retiré" in sent[3]
+
+
+def test_player_stats_shift_scorer_chances():
+    pq = {("e", "ANYTIME_GOALSCORER", "p:x"): 0.40, ("e", "ANYTIME_GOALSCORER@1", "p:x"): 0.21, ("e", "PLAYER_TO_SCORE_2_PLUS", "p:x"): 0.20}
+    up, same = boosts.with_player_stats(pq, {("e", "p:x"): (0.6, 0.4)}), boosts.with_player_stats(pq, {("e", "p:autre"): (0.6, 0.4)})
+    assert same == pq and 0.40 < up[("e", "ANYTIME_GOALSCORER", "p:x")] < 0.5 and up[("e", "ANYTIME_GOALSCORER@1", "p:x")] > 0.21 and up[("e", "PLAYER_TO_SCORE_2_PLUS", "p:x")] < 0.20
+
+
+def test_boost_families():
+    k = lambda *t: boosts.kind([{"event": "e", "conds": [{"t": x} for x in t]}])
+    assert (k("res"), k("res", "btts"), k("kpl"), k("res", "pl"), boosts.kind([])) == ("Résultat", "Combiné", "Buteurs", "Buteurs", "Autre sport ou championnat")

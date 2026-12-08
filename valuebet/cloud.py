@@ -486,8 +486,25 @@ def notify_boosts(con, play: list[dict]) -> int:
                 f"Mise : {_fr(r['stake_pct'] * 100, 1)} % de ta bankroll" + (f", {r['max_stake']} € au plus" if r["max_stake"] else ""),
                 f"Chance de gagner {_fr(r['prob'] * 100, 0)} % · avantage {_fr(r['value'] * 100, 1)} %"]
         if notify(f"À jouer sur {book} : cote boostée, {_fr(r['stake_pct'] * 100, 1)} % de ta bankroll", "\n".join(body), con=con, tag=f"boost|{r['id']}"):
-            con.execute("UPDATE c_boosts SET notified=1 WHERE id=?", (r["id"],))
+            con.execute("UPDATE c_boosts SET notified=1, sent_at=?, sent_odds=? WHERE id=?", (utcnow().isoformat(), r["odds"], r["id"]))
             n += 1
+    con.commit()
+    return n
+
+
+def notify_drops(con, now: datetime) -> int:
+    """Un boost notifié vient d'être baissé sous sa limite, ou retiré : on prévient une fois, en remplaçant la première notification."""
+    n = 0
+    for r in db.rows(con, "SELECT * FROM c_boosts WHERE notified=1 AND dropped=0 AND sent_odds IS NOT NULL AND start > ? AND sent_at > ?",
+                     ((now + timedelta(minutes=5)).isoformat(), (now - timedelta(hours=12)).isoformat())):
+        cut = r["odds"] < r["sent_odds"] - 0.005 and r["verdict"] != "jouer"
+        if not (cut or r["gone_at"]):
+            continue
+        book = boosts.NAMES.get(r["book"], r["book"])
+        body = f"{r['title']} : {r['text']}\n" + (f"La cote {book} est passée de {_fr(r['sent_odds'])} à {_fr(r['odds'])} : elle ne vaut plus la mise." if not r["gone_at"]
+                                                 else f"{book} a retiré cette cote boostée ({_fr(r['sent_odds'])}).")
+        con.execute("UPDATE c_boosts SET dropped=1 WHERE id=?", (r["id"],))
+        n += bool(notify(f"Trop tard : boost {book} {'retiré' if r['gone_at'] else 'baissé'}", body + "\nSi tu l'as déjà joué, ton pari garde sa cote.", con=con, tag=f"boost|{r['id']}"))
     con.commit()
     return n
 
@@ -497,8 +514,8 @@ LIVE: dict = {}         # chances du dernier passage, gardées en mémoire pour 
 
 def judge_boosts(con, found: list[dict], complete: set) -> tuple[list[dict], dict, int]:
     """Juge les boosts, notifie les bons. Renvoie (liste pour la page, comptes, notifications envoyées)."""
-    n = boosts.update(con, found, LIVE["events"], LIVE["quotes"], LIVE["mps"], LIVE["imps"], utcnow(), complete)
-    sent = notify_boosts(con, play := playable_boosts(con, utcnow()))
+    n = boosts.update(con, found, LIVE["events"], LIVE["quotes"], LIVE["mps"], LIVE["imps"], utcnow(), complete, LIVE.get("pstats"))
+    sent = notify_boosts(con, play := playable_boosts(con, utcnow())) + notify_drops(con, utcnow())
     return boosts.export(con, utcnow(), {r["id"] for r in play}), n, sent
 
 
@@ -839,7 +856,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "proches": res.get("proches"), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
-            "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "teams": res.get("teams", {}),
+            "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
@@ -1052,7 +1069,11 @@ def run(out: Path, live: dict | None = None) -> dict:
     try:            # cotes boostées publiées par les bookmakers : traduites, chiffrées et jugées
         found, status["cotes boostées"] = fetch_boosts(con, live)
         fixed = om_stretch.apply(con, om_events, float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0), om_mps)
-        LIVE.update(events=om_events, quotes=om_quotes, mps={**all_mps, **fixed}, imps=om_imps)
+        LIVE.update(events=om_events, quotes=om_quotes, mps={**all_mps, **fixed}, imps=om_imps, pstats={})
+        try:
+            LIVE["pstats"] = joueurs.stat_chances(con, om_quotes, om_events, om_imps, all_mps, utcnow())
+        except Exception:
+            log.exception("Statistiques des joueurs indisponibles pour les boosts")
         res["boosts"], status["étapes"]["cotes boostées"], status["étapes"]["notifications de boosts"] = judge_boosts(con, found, set(live or {}))
     except Exception:
         log.exception("Cotes boostées en échec")

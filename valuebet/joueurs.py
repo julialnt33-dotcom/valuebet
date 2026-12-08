@@ -408,3 +408,22 @@ def run(con, quotes: list, events: dict, imps: dict, mps: dict, now: datetime) -
                             "vérifiés": settle(con, now)}
     con.commit()
     return items, rep
+
+
+def stat_chances(con, quotes: list, events: dict, imps: dict, mps: dict, now: datetime) -> dict:
+    """{(match, joueur): (chance de marquer d'après sa saison, poids)} : sert à juger les cotes boostées sur les buteurs."""
+    squads = Squads([p for c in ("PL", *FDO_COMPS) for p in db.kv_get(con, f"joueurs:{c}") or []])
+    by, out = {}, {}
+    for q in quotes:
+        if q.market == "ANYTIME_GOALSCORER" and q.period == "FULL_TIME" and q.event in events and events[q.event]["start"] > now:
+            by.setdefault(q.event, set()).add(q.outcome)
+    for eid, keys in by.items():
+        g = expected_goals((imps or {}).get(eid), (mps or {}).get(eid))
+        if g is None:
+            continue
+        pair = squads.squads(events[eid]["home"], events[eid]["away"], {k[2:] for k in keys})
+        for k in keys:
+            hit = find(pair, k[2:])
+            if hit and hit[0]["reg"] >= MIN_STARTS:
+                out[(eid, k)] = (chances(hit[0], g[hit[1] == "A"])["ANYTIME_GOALSCORER"], W_STATS[hit[0]["src"]])
+    return out
