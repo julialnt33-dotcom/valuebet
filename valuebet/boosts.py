@@ -561,14 +561,15 @@ def active(con, now: datetime) -> list[dict]:
                    ((now - timedelta(hours=2)).isoformat(), now.isoformat()))
 
 
-def export(con, now: datetime) -> list[dict]:
+def export(con, now: datetime, play: set = frozenset()) -> list[dict]:
+    """`play` : boosts également affichés dans l'onglet « À jouer »."""
     order = {"jouer": 0, "vérifier": 1, "juste": 2, "éviter": 3, "non analysé": 4}
     out = []
     for r in active(con, now):
         legs = json.loads(r["legs"] or "[]")
         out.append({**{k: r[k] for k in ("book", "title", "text", "odds", "old", "start", "why", "prob", "prob_low", "value",
                                          "value_low", "stake_pct", "verdict", "seen_at")},
-                    "max": r["max_stake"], "book_name": NAMES.get(r["book"], r["book"]), "n_matchs": len(legs),
+                    "play": r["id"] in play, "max": r["max_stake"], "book_name": NAMES.get(r["book"], r["book"]), "n_matchs": len(legs),
                     "event": legs[0]["event"] if len(legs) == 1 else None, **json.loads(r["details"] or "{}")})
     return sorted(out, key=lambda x: (order.get(x["verdict"], 9), -(x["value_low"] if x["value_low"] is not None else -9), x["title"]))
 

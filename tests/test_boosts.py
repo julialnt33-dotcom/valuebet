@@ -139,7 +139,13 @@ def test_full_cycle_judged_notified_once_and_settled(tmp_path, monkeypatch):
     json.dumps(out)
     sent = []
     monkeypatch.setattr(cloud, "notify", lambda title, body, **k: sent.append((title, body)) or True)
-    assert cloud.notify_boosts(con, NOW) == 1 and cloud.notify_boosts(con, NOW) == 0
+    con.execute("UPDATE c_boosts SET stake_pct=0.004 WHERE verdict='jouer'")        # petite mise : notifiée aussi
+    play = cloud.playable_boosts(con, NOW)
+    assert cloud.notify_boosts(con, play) == 1 and cloud.notify_boosts(con, cloud.playable_boosts(con, NOW)) == 0
+    assert len(cloud.playable_boosts(con, NOW)) == 1                                  # reste dans « À jouer » après la notification
+    assert [x["play"] for x in boosts.export(con, NOW, {r["id"] for r in play})] == [True, False, False]
+    con.execute("UPDATE c_boosts SET notified=0, stake_pct=0.11 WHERE verdict='jouer'")
+    assert cloud.playable_boosts(con, NOW) == []                                      # plafond de 10 % par jour
     assert "Unibet" in sent[0][0] and "25 € au plus" in sent[0][1]
     after = datetime(2026, 12, 9, 0)
     assert boosts.active(con, after) == [] and boosts.pending(con, after) == {"e1"}
