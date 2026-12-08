@@ -48,7 +48,7 @@ MARKETS = {"ANYTIME_GOALSCORER": "Buteur", "PLAYER_TO_SCORE_OR_ASSIST": "Marque 
            "PLAYER_TO_SCORE_2_PLUS": "Marque 2 buts ou plus"}
 W_STATS = {"fpl": 0.40, "fdo": 0.25}               # poids de nos statistiques face aux cotes
 SIGMA = {"fpl": 0.16, "fdo": 0.22}
-HORIZON_H, TOP, MAX_ODDS, MIN_STARTS = 96, 30, 9.0, 0.55
+HORIZON_H, TOP, MAX_ODDS, MIN_STARTS = 96, 100, 9.0, 0.55
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_joueurs (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, match TEXT, league TEXT, start TEXT,
@@ -109,7 +109,7 @@ def parse_fdo(d: dict, comp: str) -> list[dict]:
                     "keys": aliases(ws[0] if len(ws) > 1 else "", " ".join(ws[1:]) if len(ws) > 1 else name, name),
                     "pos": "G" if "keeper" in pos else "D" if "defen" in pos or "back" in pos else "M" if "midfield" in pos else "A",
                     "n90": 0.85 * played, "starts": played, "min": None, "played": played, "g": int(_f(x.get("goals"))),
-                    "a": None if x.get("assists") is None else int(x["assists"]), "xg": None, "xa": None,
+                    "a": int(_f(x.get("assists"))), "xg": None, "xa": None,
                     "pen": 1 if _f(x.get("penalties")) >= 2 else None, "pens": int(_f(x.get("penalties"))), "ok": 100, "news": ""})
     return out
 
@@ -162,10 +162,11 @@ class Squads:
             goals = sum(p["xg"] for p in L) if fpl else sum(p["g"] for p in L)
             if games < 3 or goals <= 0:
                 continue
-            rate, w = goals / games, 4.0 if fpl else 7.0
+            rate, w = goals / games, 4.0 if fpl else 10.0 if L[0]["comp"] == "CL" else 7.0
             for p in L:
                 pg, pa = PRIOR[p["pos"]]
                 g = 0.75 * p["xg"] + 0.25 * p["g"] if fpl else p["g"]
+                p["a"] = p["a"] or 0                     # vide chez football-data.org : aucune passe
                 a = p["xa"] if fpl else p["a"]
                 p["sg"] = (g + w * pg * rate) / (p["n90"] + w) / rate
                 p["sa"] = None if a is None else (a + w * pa * rate) / (p["n90"] + w) / rate
@@ -350,8 +351,11 @@ def settle(con, now: datetime, session=requests) -> int:
         c = comp.get(r["league"])
         if start > now:
             if c and stats[c]:
-                p = tot(c, names, key)
-                base[str(r["id"])] = [p["played"], p["g"], p["a"]] if p else [0, 0, 0]
+                p, old = tot(c, names, key), base.get(str(r["id"])) or [None, 0, 0]
+                at = db.kv_get(con, f"joueurs_at:{c}")
+                # le nombre de matchs joués compte déjà le match du soir dès l'annonce des équipes : lu au moins 3 h avant, ou ignoré
+                early = bool(at) and start - datetime.fromisoformat(at) >= timedelta(hours=3)
+                base[str(r["id"])] = [(p["played"] if p else 0) if early else old[0], p["g"] if p else 0, (p["a"] or 0) if p else 0]
             continue
         if now - start < timedelta(hours=14 if r["league"] != "soccer_epl" else 5):
             continue
@@ -371,7 +375,7 @@ def settle(con, now: datetime, session=requests) -> int:
                     if p and p["played"] and n0 and p["played"] <= n0 and p["g"] <= g0:
                         done = True                     # n'a pas joué
                     else:
-                        g, a = (p["g"] - g0, None if p["a"] is None else p["a"] - (a0 or 0)) if p else (0, 0)
+                        g, a = (p["g"] - g0, (p["a"] or 0) - (a0 or 0)) if p else (0, 0)
                         res, done = won(r["market"], g, a), True
         except Exception as e:
             log.warning("Résultat joueurs : %s", type(e).__name__)
