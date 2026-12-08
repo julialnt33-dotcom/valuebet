@@ -638,6 +638,11 @@ def run(out: Path) -> dict:
         except Exception as e:
             log.exception("OddsMaker : entraînement en échec")
             status["étapes"]["OddsMaker"] = f"erreur : {e}"
+    if not db.kv_get(con, "mig_elo_statpicks"):      # une fois : paris Elo enregistrés avant les garde-fous du 8/12
+        con.execute("DELETE FROM c_statpicks WHERE league='soccer_uefa_champs_league' AND first_at < '2026-12-08T11:50'"
+                    " AND settled_at IS NULL")
+        db.kv_set(con, "mig_elo_statpicks", 1)
+        con.commit()
     try:                     # fichiers d'historique manquants (tâche précédente interrompue avant la sauvegarde)
         n = elo.ensure_history()
         if n:
