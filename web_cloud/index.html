@@ -6,188 +6,227 @@
 <meta name="robots" content="noindex,nofollow">
 <title>ValueBet</title>
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#0F4D35">
+<meta name="theme-color" content="#0A5138">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ValueBet">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preload" href="shrikhand.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-/* Palette : la craie et le gazon. Jaune et rouge des cartons d'arbitre pour les alertes. */
+/* Un soir de match : chaque onglet est un endroit du stade, avec son affiche et son encre. Affiches : outils/affiches.py */
+@font-face{font-family:"Shrikhand";src:url(shrikhand.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"Bricolage";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-stretch:75% 100%;font-display:swap}
+@font-face{font-family:"Bricolage";src:url(bricolage-ext.woff2) format("woff2");font-weight:200 800;font-stretch:75% 100%;font-display:swap;unicode-range:U+0100-02BA,U+1E00-1E9F,U+1EF2-1EFF}
 :root{
-  --chalk:#F1F4F0; --paper:#FFFFFF; --ink:#13201A; --mute:#5D6B64; --line:#DCE3DD;
-  --pitch:#0F4D35; --pitch-2:#145E41; --turf:#1C7A52; --turf-bg:#E3F1E9;
-  --yellow:#F4C20D; --yellow-bg:#FFF6D6; --red:#C9352C; --red-bg:#FBE9E7;
-  --cond:"Barlow Condensed","Arial Narrow",sans-serif; --body:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --base:#0A5138; --ink:#063324; --soft:#E6F4EA; --light:#FFD24A; --paper:#FFFFFF;
+  --turf:#0E7A48; --turf-bg:#DDF3E5; --red:#C12A2A; --red-bg:#FDE7E4; --yellow:#FFD24A; --yellow-bg:#FFF1C2;
+  --title:"Shrikhand",Georgia,serif; --body:"Bricolage","Avenir Next","Segoe UI",sans-serif;
+  --mute:rgba(255,255,255,.84); --line:rgba(255,255,255,.22); --bar:calc(66px + env(safe-area-inset-bottom));
 }
+body[data-v=statpicks]{--base:#20308F;--ink:#141F66;--soft:#E8EDFF}
+body[data-v=boost]{--base:#84194A;--ink:#4D0B2C;--soft:#FDEBF0}
+body[data-v=learn]{--base:#8A3810;--ink:#4A1A05;--soft:#FFF0E0}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--chalk);color:var(--ink);font:400 15.5px/1.45 var(--body);font-variant-numeric:tabular-nums}
-button,input{font:inherit;color:inherit}
-:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+html{-webkit-text-size-adjust:100%;background:#0A5138}
+body{margin:0;background:var(--base);color:#fff;font:400 16px/1.45 var(--body);font-variant-numeric:tabular-nums;padding-bottom:var(--bar);transition:background-color .35s;position:relative;overflow-x:hidden}
+button,input,select{font:inherit;color:inherit}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--light);outline-offset:2px;border-radius:6px}
 
-/* Bandeau terrain */
-header{background:var(--pitch);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 0 0;position:sticky;top:0;z-index:10;
-  background-image:linear-gradient(90deg,transparent calc(50% - .5px),rgba(255,255,255,.08) calc(50% - .5px),rgba(255,255,255,.08) calc(50% + .5px),transparent calc(50% + .5px))}
-.wrap{max-width:760px;margin:0 auto;padding:0 18px}
-.top{display:flex;align-items:center;gap:12px}
-.brand{font:700 30px/1 var(--cond);letter-spacing:.01em;margin:0;flex:1}
-.brand i{font-style:normal;color:var(--yellow)}
-.upd{font-size:12.5px;line-height:1.3;color:rgba(255,255,255,.72);text-align:right;white-space:nowrap}
-.bell{width:40px;height:40px;border-radius:50%;border:1.5px solid rgba(255,255,255,.35);background:none;color:#fff;display:grid;place-items:center;cursor:pointer;position:relative;flex:none}
-.bell::after{content:"";position:absolute;top:7px;right:7px;width:9px;height:9px;border-radius:50%;border:2px solid var(--pitch);display:none}
-.bell.on::after{display:block;background:#6EE7A8}.bell.off::after{display:block;background:var(--yellow)}
-nav{display:flex;gap:2px;margin-top:14px;overflow-x:auto;scrollbar-width:none}
-nav::-webkit-scrollbar{display:none}
-nav button{flex:1 0 auto;background:none;border:0;color:rgba(255,255,255,.66);font:600 17px/1 var(--cond);padding:12px 6px 13px;cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;display:flex;gap:7px;align-items:center;justify-content:center}
-nav button.on{color:#fff;border-bottom-color:var(--yellow)}
-nav .n{font:600 12px/1 var(--body);background:rgba(255,255,255,.16);border-radius:20px;padding:3px 7px}
-nav button.on .n{background:var(--yellow);color:var(--ink)}
+/* Affiche de l'onglet */
+.bg{position:absolute;inset:0 0 auto;height:calc(117.7vw - 76px);background:center bottom/cover no-repeat;opacity:0;transition:opacity .45s;pointer-events:none}
+.bg.on{opacity:1}
 
-main{max-width:760px;margin:0 auto;padding:18px 18px 40px}
-.lead{color:var(--mute);margin:2px 0 18px;max-width:62ch}
-.lead b{color:var(--ink);font-weight:600}
+/* Haut de page */
+header{position:relative;z-index:2}
+.top{display:flex;align-items:center;gap:12px;padding:calc(12px + env(safe-area-inset-top)) 18px 0;max-width:1080px;margin:0 auto}
+.brand{font:400 25px/1 var(--title);margin:0;flex:1;text-shadow:0 2px 0 var(--ink)}
+.bell{width:44px;height:44px;border-radius:50%;border:0;background:var(--ink);color:#fff;display:grid;place-items:center;cursor:pointer;position:relative;flex:none}
+.bell::after{content:"";position:absolute;top:9px;right:10px;width:10px;height:10px;border-radius:50%;border:2px solid var(--ink);display:none}
+.bell.on::after{display:block;background:#5FE39A}.bell.off::after{display:block;background:var(--light)}
+.hero{max-width:760px;margin:0 auto;padding:calc(81vw - 103px) 18px 0}
+.hero h1{font:400 clamp(50px,15.5vw,92px)/.92 var(--title);margin:0;text-shadow:0 3px 0 var(--ink);text-wrap:balance}
+.upd{font-size:14px;line-height:1.35;color:var(--mute);margin-top:12px}
 
-/* Bankroll */
-.bank{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-weight:500}
-.bank input{width:110px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--paper);font:600 18px var(--cond)}
+/* Onglets : sous le pouce sur téléphone, en haut sur ordinateur */
+nav{position:fixed;z-index:20;inset:auto 0 0;display:flex;background:var(--ink);padding:6px 6px calc(6px + env(safe-area-inset-bottom));transition:background-color .35s}
+nav button{flex:1 1 0;min-width:0;background:none;border:0;border-radius:14px;color:rgba(255,255,255,.76);font:600 12px/1.1 var(--body);padding:8px 2px 7px;cursor:pointer;display:grid;justify-items:center;gap:5px;position:relative;white-space:nowrap}
+nav svg{width:25px;height:25px;display:block}
+nav button.on{color:var(--light)}
+nav .n{position:absolute;top:3px;left:calc(50% + 7px);font:700 11px/17px var(--body);min-width:18px;padding:0 5px;border-radius:9px;background:#fff;color:var(--ink);text-align:center}
+nav button.on .n{background:var(--light)}
 
-/* Ticket « à jouer » : l'élément signature */
-.slip{position:relative;background:var(--paper);border-radius:14px;margin:0 0 16px;box-shadow:0 1px 0 var(--line),0 8px 22px -14px rgba(15,77,53,.45);cursor:pointer}
-.slip .face{display:grid;grid-template-columns:1fr auto;gap:12px;padding:16px 18px 14px}
-.when{color:var(--mute);font-size:13px}
-.bet{font:600 20px/1.15 var(--cond);margin:3px 0 0}
+main{max-width:760px;margin:0 auto;padding:14px 18px 34px;position:relative;z-index:1}
+.lead{margin:0 0 6px;max-width:56ch;font-size:17px;line-height:1.42}
+.lead b{font-weight:700}
+.hint{margin:0 0 20px;color:var(--mute);font-size:15px;max-width:62ch}
+.hint summary{cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line);padding:6px 0}
+.hint p{margin:2px 0 8px}
+
+/* Papier : tout ce qui se lit est posé sur une feuille blanche */
+.slip,.list,.empty,.tool,.verdict,.kpis,.panel,table{background:var(--paper);color:var(--ink);border-radius:18px;--mute:color-mix(in srgb,var(--ink) 72%,#fff);--line:color-mix(in srgb,var(--ink) 15%,#fff)}
+
+.bank{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-weight:600}
+.bank input{width:116px;padding:9px 12px;border:0;border-radius:12px;background:var(--paper);color:var(--ink);font:800 20px var(--body);font-stretch:80%}
+.bank input::placeholder{color:color-mix(in srgb,var(--ink) 45%,#fff)}
+
+/* Ticket « à jouer » */
+.slip{position:relative;margin:0 0 18px;cursor:pointer}
+.slip .face{display:grid;grid-template-columns:1fr auto;gap:12px;padding:18px 20px 16px}
+.when{color:var(--mute);font-size:14px;line-height:1.35}
+.bet{font:700 19px/1.2 var(--body);margin:4px 0 0;text-wrap:pretty}
 .odd{text-align:right}
-.odd b{display:block;font:700 46px/.9 var(--cond);letter-spacing:-.01em}
-.bk{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin-top:6px}
-.bk::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--c,#888)}
+.odd b{display:block;font:800 50px/.86 var(--body);font-stretch:75%;letter-spacing:-.02em}
+.bk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:700;margin-top:8px}
+.bk::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--c,#888)}
 .bk.betclic{--c:#D8152F}.bk.winamax{--c:#111}.bk.unibet{--c:#147B45}
-.perf{position:relative;height:0;border-top:2px dashed var(--line);margin:0 14px}
-.perf::before,.perf::after{content:"";position:absolute;top:-11px;width:20px;height:20px;border-radius:50%;background:var(--chalk)}
-.perf::before{left:-24px}.perf::after{right:-24px}
-.stub{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;align-items:end;padding:14px 18px 16px}
-.stake{font:700 40px/.9 var(--cond);color:var(--pitch)}
-.stake small{font-size:22px}
-.eur{color:var(--mute);font-size:13.5px;line-height:1.3}
-.eur b{color:var(--ink);font-weight:600}
-.gauge{grid-column:1/-1;height:6px;border-radius:6px;background:var(--turf-bg);overflow:hidden;margin-top:8px}
-.gauge i{display:block;height:100%;background:var(--turf);border-radius:6px}
-.facts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:13.5px;color:var(--mute)}
-.facts b{color:var(--ink);font-weight:600}
+.perf{position:relative;height:0;border-top:3px dotted color-mix(in srgb,var(--ink) 28%,#fff);margin:0 18px}
+.perf::before,.perf::after{content:"";position:absolute;top:-14px;width:25px;height:25px;border-radius:50%;background:var(--base);transition:background-color .35s}
+.perf::before{left:-31px}.perf::after{right:-31px}
+.stub{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;align-items:end;padding:16px 20px 18px}
+.stake{font:400 46px/.9 var(--title);color:var(--turf)}
+.stake small{font-size:26px}
+.eur{color:var(--mute);font-size:14.5px;line-height:1.3}
+.eur b{color:var(--ink);font-weight:700}
+.gauge{grid-column:1/-1;height:8px;border-radius:8px;background:var(--soft);overflow:hidden;margin-top:8px}
+.gauge i{display:block;height:100%;background:var(--turf);border-radius:8px}
+.facts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:14.5px;color:var(--mute)}
+.facts b{color:var(--ink);font-weight:700}
 
-/* Listes (meilleures cotes, erreurs) */
-.list{background:var(--paper);border-radius:14px;box-shadow:0 1px 0 var(--line)}
-.row{display:grid;grid-template-columns:1fr auto;gap:10px;padding:14px 16px;border-top:1px solid var(--line);cursor:pointer}
-.row:first-child{border-top:0}
+/* Listes */
+.row{display:grid;grid-template-columns:1fr auto;gap:10px;padding:16px 18px;border-top:1.5px solid var(--line);cursor:pointer}
+.row:first-child{border-top:0;border-radius:18px 18px 0 0}.row:last-child{border-radius:0 0 18px 18px}
 .row .bet{font-size:18px}
-.row .odd b{font-size:32px}
+.row .odd b{font-size:36px}
 .odd .when{display:block}
 .tags{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-.t{font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:20px;background:var(--chalk);color:var(--mute)}
-.t.up{background:var(--turf-bg);color:var(--turf)}.t.down{background:var(--red-bg);color:var(--red)}
-.t.boost{background:var(--yellow-bg);color:#7A5B00;display:inline-flex;align-items:center;gap:6px}
-.t.boost::before{content:"";width:8px;height:11px;border-radius:1.5px;background:var(--yellow);transform:rotate(12deg)}
-
-/* Détail du calcul */
-.why{display:none;grid-column:1/-1;font-size:13.5px;color:var(--mute);border-left:3px solid var(--line);padding:2px 0 2px 12px;margin-top:8px}
-.why div{margin:2px 0}
+.t{font-size:13px;font-weight:600;padding:4px 10px;border-radius:20px;background:var(--soft);color:var(--ink)}
+.t.up{background:var(--turf-bg);color:#0A5F37}.t.down{background:var(--red-bg);color:#A32020}
+.t.boost{background:var(--yellow-bg);color:#6B4B00}
+.why{display:none;grid-column:1/-1;font-size:14.5px;color:var(--mute);background:var(--soft);border-radius:12px;padding:12px 14px;margin-top:8px}
+.why div{margin:3px 0}
 .open .why{display:block}
-.slip .why{margin:0 18px 16px}
+.slip .why{margin:0 20px 18px}
+.row.rk{grid-template-columns:46px 1fr auto}
+.rank{font:400 29px/46px var(--title);text-align:center;width:46px;height:46px;border-radius:50%;background:var(--soft)}
+.rank.podium{background:var(--light)}
 
-/* Vides, bilan, progrès */
-.empty{background:var(--paper);border-radius:14px;padding:26px 20px;box-shadow:0 1px 0 var(--line)}
-.empty h2{font:700 30px/1 var(--cond);margin:0 0 8px}
+/* Vides, titres, tableaux */
+.empty{padding:26px 22px;margin:0 0 18px}
+.empty h2{font:400 31px/1.02 var(--title);margin:0 0 10px;text-wrap:balance}
 .empty p{margin:0;color:var(--mute);max-width:56ch}
-h2.sec{font:700 24px/1.1 var(--cond);margin:34px 0 10px}
-.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line);border-radius:14px;overflow:hidden;box-shadow:0 1px 0 var(--line)}
-.kpis div{background:var(--paper);padding:14px 16px}
-.kpis b{display:block;font:700 30px/1 var(--cond)}
-.kpis span{font-size:13px;color:var(--mute)}
+h2.sec{font:400 29px/1.05 var(--title);margin:36px 0 12px;text-wrap:balance}
+h2.lg{display:flex;align-items:baseline;gap:8px;justify-content:space-between}
+h2.lg span{font:500 15px var(--body);color:var(--mute)}
+.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:1.5px;background:var(--line);overflow:hidden}
+.kpis div{background:var(--paper);padding:16px 18px}
+.kpis b{display:block;font:800 34px/1 var(--body);font-stretch:78%;margin-bottom:4px}
+.kpis span{font-size:14px;line-height:1.3;color:var(--mute);display:block}
 @media (min-width:620px){.kpis{grid-template-columns:repeat(4,1fr)}}
-table{width:100%;border-collapse:collapse;background:var(--paper);border-radius:14px;overflow:hidden;box-shadow:0 1px 0 var(--line);font-size:14px;margin-top:12px}
-th,td{text-align:left;padding:10px 12px;border-top:1px solid var(--line);vertical-align:top}
-th{border-top:0;font-weight:600;color:var(--mute);font-size:12.5px;background:#F8FAF8}
-td.num{font:600 17px var(--cond);white-space:nowrap}
-@media (max-width:480px){th,td{padding:9px 7px}th{font-size:11.5px}td{overflow-wrap:anywhere}}
-.res-gagné{color:var(--turf);font-weight:600}.res-perdu{color:var(--red);font-weight:600}
-.level{background:var(--pitch);color:#fff;border-radius:14px;padding:18px 18px 16px;margin-bottom:14px}
-.level h2{font:700 40px/1 var(--cond);margin:0 0 6px;text-transform:capitalize}
-.level p{margin:0;color:rgba(255,255,255,.8);max-width:54ch}
-.line{position:relative;height:8px;border-radius:8px;background:rgba(255,255,255,.16);margin:16px 0 6px}
-.line i{position:absolute;inset:0 auto 0 0;border-radius:8px;background:var(--yellow)}
-.level small{color:rgba(255,255,255,.7)}
-.note{color:var(--mute);font-size:13.5px;max-width:62ch}
+table{width:100%;border-collapse:separate;border-spacing:0;overflow:hidden;font-size:15px;margin-top:12px}
+th,td{text-align:left;padding:11px 13px;border-top:1.5px solid var(--line);vertical-align:top}
+tr:first-child th{border-top:0}
+th{font-weight:600;color:var(--mute);font-size:13.5px;background:var(--soft)}
+td.num{font:800 18px/1.25 var(--body);font-stretch:78%;white-space:nowrap}
+td.num .when{font-stretch:100%;font-weight:500;font-size:13px}
+@media (max-width:480px){th,td{padding:10px 8px}th{font-size:12.5px}td{overflow-wrap:anywhere}}
+.res-gagné{color:var(--turf);font-weight:700}.res-perdu{color:var(--red);font-weight:700}
+.level{background:var(--light);color:var(--ink);border-radius:18px;padding:20px 20px 18px;margin-bottom:14px}
+.level h2{font:400 44px/1 var(--title);margin:0 0 8px}
+.level h2::first-letter{text-transform:uppercase}
+.level p{margin:0;max-width:54ch;font-weight:500}
+.line{position:relative;height:10px;border-radius:10px;background:rgba(0,0,0,.13);margin:16px 0 7px}
+.line i{position:absolute;inset:0 auto 0 0;border-radius:10px;background:var(--ink)}
+.note{color:var(--mute);font-size:14.5px;max-width:64ch}
 
-/* Panneau notifications */
-.panel{background:var(--paper);border-radius:14px;padding:16px 18px;margin:0 0 18px;border-left:5px solid var(--yellow);box-shadow:0 1px 0 var(--line)}
-.panel h3{font:700 22px/1.1 var(--cond);margin:0 0 6px}
-.panel .match{color:var(--mute);font-size:14px}
-.panel ol{margin:8px 0 0;padding-left:20px;font-size:14.5px}
-.btn{border:0;border-radius:10px;padding:11px 16px;font:600 15px var(--body);background:var(--pitch);color:#fff;cursor:pointer;margin-top:12px}
-.btn.ghost{background:none;color:var(--mute);border:1.5px solid var(--line)}
+/* Panneau notifications, boutons */
+.panel{padding:18px 20px;margin:0 0 18px}
+.panel h3{font:400 25px/1.1 var(--title);margin:0 0 8px}
+.panel .match{color:var(--mute);font-size:15px}
+.panel ol{margin:8px 0 0;padding-left:20px;font-size:15px}
+.btn{border:0;border-radius:14px;padding:13px 18px;font:700 16px var(--body);background:var(--ink);color:#fff;cursor:pointer;margin-top:12px}
+.btn.ghost{background:var(--soft);color:var(--ink)}
+.tool .ft .btn.ghost{background:var(--paper)}
+
 /* Fiche des équipes */
 .sheet{display:grid;gap:10px;margin:6px 0 10px}
 @media (min-width:620px){.sheet{grid-template-columns:1fr 1fr}}
-.sheet>div{background:var(--chalk);border-radius:10px;padding:10px 12px;font-size:13.5px;color:var(--mute)}
-.sheet b{color:var(--ink);font:600 16px var(--cond)}
+.sheet>div{background:var(--paper);color:var(--ink);--mute:color-mix(in srgb,var(--ink) 72%,#fff);border-radius:12px;padding:12px 14px;font-size:14px}
+.sheet b{font:700 16px var(--body)}
 .form{display:inline-flex;gap:3px;margin-left:6px;vertical-align:2px}
-.form i{font:600 11px/18px var(--body);font-style:normal;width:18px;text-align:center;border-radius:4px;color:#fff;background:var(--mute)}
+.form i{font:700 11.5px/19px var(--body);font-style:normal;width:19px;text-align:center;border-radius:50%;color:#fff;background:#5F6C67}
 .form i.V{background:var(--turf)}.form i.D{background:var(--red)}
-/* Onglet Stats : rang du pari, classement général ou par championnat */
-.seg{display:flex;gap:4px;background:var(--line);border-radius:12px;padding:4px;margin:0 0 14px}
-.seg button{flex:1;border:0;border-radius:9px;background:none;color:var(--mute);font:600 17px/1 var(--cond);padding:11px 8px;cursor:pointer}
-.seg button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 2px rgba(19,32,26,.14)}
-.row.rk{grid-template-columns:40px 1fr auto}
-.rank{font:700 34px/1 var(--cond);color:var(--mute);text-align:center;padding-top:2px}
-.rank.podium{color:var(--pitch)}
-.lg{display:flex;align-items:baseline;gap:8px;justify-content:space-between}
-.lg span{font:400 13px var(--body);color:var(--mute)}
-details.more{margin:14px 0 0}
-details.more>summary{cursor:pointer;font-weight:600;color:var(--mute);padding:8px 0}
-/* Outil cotes boostées */
-.tool{background:var(--paper);border-radius:14px;box-shadow:0 1px 0 var(--line);overflow:hidden}
-.tool .hd{padding:14px 16px}
-.tool label.f{display:block;font-size:13px;font-weight:600;color:var(--mute);margin-bottom:5px}
-.tool select,.tool input{padding:9px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--paper);max-width:100%}
+
+/* Choix d'affichage, menus repliables */
+.seg{display:flex;gap:4px;background:var(--ink);border-radius:16px;padding:5px;margin:0 0 16px}
+.seg button{flex:1;border:0;border-radius:12px;background:none;color:#fff;font:700 15.5px/1.1 var(--body);padding:12px 8px;cursor:pointer}
+.seg button.on{background:var(--light);color:var(--ink)}
+details.more{margin:0;border-top:1.5px solid rgba(255,255,255,.24)}
+.list+details.more,.kpis+details.more,.verdict+details.more,.empty+details.more{margin-top:22px}
+details.more>summary{cursor:pointer;font-weight:700;font-size:17px;padding:16px 0}
+details.more[open]{padding-bottom:20px}
+details.more>.note:first-of-type{margin-top:0}
+
+/* Cotes boostées */
+.tool{overflow:hidden}
+.tool .hd{padding:16px 18px}
+.tool label.f{display:block;font-size:14px;font-weight:600;color:var(--mute);margin-bottom:5px}
+.tool select,.tool input{padding:10px 11px;border:1.5px solid var(--line);border-radius:12px;background:var(--paper);max-width:100%}
 .tool select.wide{width:100%}
-.cond{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
-.cond .p{font-size:12.5px;color:var(--mute);margin-left:auto}
+.cond{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:14px 18px;border-top:1.5px solid var(--line)}
+.cond .p{font-size:13px;color:var(--mute);margin-left:auto}
 .cond button{border:0;background:none;color:var(--mute);text-decoration:underline;cursor:pointer;padding:6px}
-.tool .ft{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:14px 16px;border-top:1px solid var(--line);background:#F8FAF8}
-.tool .ft input{width:110px;font:600 22px var(--cond)}
-.verdict{border-radius:14px;padding:16px 18px;margin-top:14px;background:var(--paper);border-left:6px solid var(--line);box-shadow:0 1px 0 var(--line)}
-.verdict.ok{border-left-color:var(--turf)}.verdict.mid{border-left-color:var(--yellow)}.verdict.bad{border-left-color:var(--red)}
-.verdict h3{font:700 28px/1 var(--cond);margin:0 0 6px}
-.verdict .kpis{margin:12px 0 8px;box-shadow:none}
+.tool .ft{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:16px 18px;background:var(--soft)}
+.tool .ft input{width:116px;font:800 22px var(--body);font-stretch:80%}
+.verdict{padding:18px 20px;margin:0 0 16px}
+#bst-res .verdict{margin-top:14px}
+.verdict h3{font:400 33px/1 var(--title);margin:0 0 8px}
+.verdict .kpis{margin:12px 0 8px;border-radius:12px;background:var(--line)}
+.verdict .kpis div{background:var(--soft)}
+.verdict.ok h3{color:var(--turf)}.verdict.mid h3{color:#8A5A00}.verdict.bad h3{color:var(--red)}
 .bo{cursor:pointer}
-.bhead{display:grid;grid-template-columns:1fr auto;gap:12px;margin-bottom:12px}
-.bhead .odd b{font-size:38px}
-.bo .say{margin:0 0 8px;max-width:58ch}
-.bo.ok h3{color:var(--turf)}.bo.bad h3{color:var(--red)}
-.bstk{display:flex;align-items:baseline;gap:10px;margin:0 0 8px}
-.bstk>b{font:700 40px/1 var(--cond);color:var(--pitch);white-space:nowrap}
-footer{color:var(--mute);font-size:12.5px;margin-top:34px;line-height:1.5}
-footer summary{cursor:pointer}
-@media (prefers-reduced-motion:no-preference){.slip,.row{transition:background-color .15s}}
-@media (hover:hover){.row:hover{background:#F8FAF8}}
+.bhead{display:grid;grid-template-columns:1fr auto;gap:14px;margin-bottom:14px}
+.bhead .odd b{font-size:44px}
+.bo .say{margin:0 0 10px;max-width:58ch}
+.bstk{display:flex;align-items:center;gap:12px;margin:0 0 10px;background:var(--light);border-radius:14px;padding:12px 16px}
+.bstk>b{font:400 38px/1 var(--title);white-space:nowrap}
+footer{color:var(--mute);font-size:13.5px;margin-top:34px;line-height:1.5}
+footer summary{cursor:pointer;padding:6px 0}
+@media (hover:hover){.row:hover{background:color-mix(in srgb,var(--soft) 40%,#fff)}nav button:hover{color:#fff}nav button.on:hover{color:var(--light)}}
+
+@media (min-width:760px){
+  :root{--bar:0px}
+  .bg{--w:min(100vw,1500px);width:var(--w);height:calc(var(--w)*.463);inset:0 auto auto 50%;margin-left:calc(var(--w)/-2)}
+  .top{padding-top:20px}
+  .brand{font-size:31px;flex:0 1 auto;margin-right:auto}
+  nav{position:static;padding:5px;border-radius:18px;gap:2px}
+  nav button{display:flex;align-items:center;gap:8px;font-size:15.5px;padding:10px 15px;flex:none}
+  nav svg{width:20px;height:20px}
+  nav .n{position:static}
+  .hero{padding-top:calc(min(100vw,1500px)*.326 - 66px)}
+  .hero h1{font-size:80px}
+  .lead{font-size:18px}
+}
+@media (min-width:760px) and (max-width:900px){nav button{padding:10px 10px;font-size:14.5px;gap:6px}nav svg{display:none}}
+@media (min-width:1500px){.bg{-webkit-mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
-<body>
+<body data-v="play">
+<div class="bg" data-p="play"></div><div class="bg" data-p="statpicks"></div><div class="bg" data-p="boost"></div><div class="bg" data-p="learn"></div>
 <header>
-  <div class="wrap">
-    <div class="top"><h1 class="brand">Value<i>Bet</i></h1><div class="upd" id="upd">chargement…</div>
-      <button class="bell" id="bell" aria-label="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button></div>
-    <nav aria-label="Volets">
-      <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
-      <button data-v="statpicks">Stats<span class="n" id="n-statpicks">–</span></button>
-      <button data-v="boost">Cotes boostées<span class="n" id="n-boost">–</span></button>
-      <button data-v="learn">Progrès</button>
+  <div class="top"><p class="brand">ValueBet</p>
+    <nav aria-label="Onglets">
+      <button data-v="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="10.5" r="7.5"/><path d="m12 7.2 3 2.2-1.1 3.5h-3.8L9 9.4z" fill="currentColor"/><path d="M5 21.5h14"/></svg><span>À jouer</span><span class="n" id="n-play">–</span></button>
+      <button data-v="statpicks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M12 5v14M2.5 9.5H6v5H2.5M21.5 9.5H18v5h3.5"/><circle cx="12" cy="12" r="2.6"/></svg><span>Stats</span><span class="n" id="n-statpicks">–</span></button>
+      <button data-v="boost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5c.6 3.6 5.5 5.6 5.5 11a5.5 5.5 0 0 1-11 0c0-2 .9-3.4 2-4.5.2 1.6.9 2.4 1.8 2.8C9.900 8.500 10.500 5 12 2.500Z"/><path d="M9 21.500h6"/></svg><span>Cotes boostées</span><span class="n" id="n-boost">–</span></button>
+      <button data-v="learn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V11a9 9 0 0 1 18 0v10"/><path d="M8 21v-8.500a4 4 0 0 1 8 0V21M2 21h20"/></svg><span>Progrès</span></button>
     </nav>
-  </div>
+    <button class="bell" id="bell" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button></div>
+  <div class="hero"><h1 id="ttl">À jouer</h1><div class="upd" id="upd">Chargement…</div></div>
 </header>
 <main id="main"></main>
 <script>
@@ -247,7 +286,7 @@ function rowPick(c){
 function statBlock(){
   const F = DATA.statpicks_fix||{}, lc = F.log_loss_contrôle, ALL = DATA.statpicks||[];
   const L = ALL.filter(c=>!c.wild), W = ALL.filter(c=>c.wild);
-  let h = `<p class="lead">${LEAD.statpicks}</p>`, how = `<p class="note">${HOW_STATS}</p>`;
+  let h = LEAD.statpicks(), how = `<p class="note">${HOW_STATS}</p>`;
   if(F.retenue) how += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
   else if(F.n) how += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
   if(ALL.some(c=>c.model==="Elo ClubElo")) how += `<p class="note">Ligue des champions : les clubs viennent de championnats différents, la chance vient donc du modèle Elo (niveau de chaque club d'après ClubElo). Il n'est utilisé que sur le résultat et les handicaps, entre clubs des grands championnats européens, et son bilan est tenu à part ci-dessous.</p>`;
@@ -270,15 +309,26 @@ function statBilan(){
 }
 const HOW_STATS = "Chaque cote est comparée à la chance calculée d'après les statistiques des équipes (buts, tirs, forme), sans comparer les bookmakers entre eux. Plus la cote est haute, plus l'avantage exigé est grand (jamais au-delà de 15). Le rang vient de ce que le pari rapporterait à long terme à ta bankroll, en supposant que les stats se trompent un peu. Un match peut avoir jusqu'à 5 paris, mais un seul par idée : entre un handicap +1,5 et +2 sur la même équipe, seul le plus intéressant est gardé. Les paris d'un même match gagnent ou perdent souvent ensemble.";
 const LEAD = {
-  play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
-  boost:"Toutes les cotes boostées de football lues chez <b>Unibet et Winamax</b>, jugées une par une. ValueBet calcule la vraie chance du pari, la compare à la cote et te dit s'il faut la jouer, et avec quelle part de ta bankroll. Un boost reste souvent moins bon que sa vraie valeur.",
-  statpicks:"Les <b>30 paris les plus intéressants</b> d'après les statistiques des équipes, du nº 1 (le plus intéressant) au nº 30. Un même match peut en avoir plusieurs. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. L'étiquette rouge signale que Pinnacle, plus précis que nos stats, n'est pas d'accord : sois prudent.",
-  learn:"Est-ce que ValueBet voit juste ? Chaque pari proposé est suivi jusqu'au résultat, puis l'outil corrige ses chances et ses mises."
+  play:()=>`<p class="lead">Les paris à placer maintenant, et la part de ta bankroll à miser.</p>`+hint("Comment les mises sont choisies",`Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} % apparaissent ici, et chacun t'est notifié.`),
+  statpicks:()=>`<p class="lead">Les 30 paris les plus intéressants d'après les statistiques des équipes, du meilleur au moins bon. Étiquette rouge : Pinnacle, plus précis que nos stats, n'est pas d'accord.</p>`+hint("Comment lire ce classement","Un même match peut avoir plusieurs paris. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. « À jouer » reste la référence pour miser."),
+  boost:()=>`<p class="lead">Chaque cote boostée d'Unibet et de Winamax, jugée pour toi : à jouer ou à éviter, et avec quelle mise.</p>`+hint("Comment elles sont jugées","ValueBet calcule la vraie chance du pari et la compare à la cote. Un boost reste souvent moins bon que sa vraie valeur : le bookmaker ne fait pas de cadeau."),
+  learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Chaque pari proposé est suivi jusqu'au résultat, puis l'outil corrige ses chances et ses mises.</p>`
 };
 
+const TITLE = {play:"À jouer", statpicks:"Stats", boost:"Cotes boostées", learn:"Progrès"};
+const wide = matchMedia("(min-width:760px)"), poster = v => `url(fond-${v}${wide.matches?"":"-m"}.webp)`;
+let painted="";
+function paint(){          // affiche, couleur et titre de l'onglet ouvert
+  const k=view+wide.matches; if(k===painted) return; painted=k;
+  document.body.dataset.v=view; $("#ttl").textContent=TITLE[view];
+  document.querySelectorAll(".bg").forEach(x=>{ const on=x.dataset.p===view; if(on) x.style.backgroundImage=poster(view); x.classList.toggle("on",on); });
+  document.querySelector('meta[name="theme-color"]').content=getComputedStyle(document.body).getPropertyValue("--base").trim();
+}
+wide.addEventListener("change", paint);
+const hint = (title, text) => `<details class="hint"><summary>${title}</summary><p>${text}</p></details>`;
 function render(){
   document.querySelectorAll("nav button").forEach(x=>{ x.classList.toggle("on", x.dataset.v===view); x.setAttribute("aria-current", x.dataset.v===view?"page":"false"); });
-  const nv=$("nav"), on=$("nav button.on"); if(on) nv.scrollLeft = Math.max(0, on.offsetLeft+on.offsetWidth-nv.offsetLeft-nv.clientWidth);      // onglet actif toujours visible
+  paint();
   if(!DATA){ $("#main").innerHTML=`<div class="empty"><h2>Chargement</h2><p>Récupération des dernières cotes.</p></div>`; return; }
   let h = showPanel ? pushPanel() : "";
   if(view==="learn"){ h += learnBlock(); }
@@ -286,7 +336,7 @@ function render(){
   else if(view==="boost"){ h += boostBlock(); }
   else {
     const list = DATA[view]||[];
-    h += `<p class="lead">${typeof LEAD[view]==="function"?LEAD[view]():LEAD[view]}</p>`;
+    h += LEAD[view]();
     if(view==="play") h += `<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>`;
     if(!list.length){
       h += view==="play"
@@ -329,7 +379,7 @@ function scoreBoard(){
   const gain=(x,u)=>`<td class="num" style="color:${x>=0?"var(--turf)":"var(--red)"}">${x>0?"+":""}${num(x,u==="%"?1:2)} ${u}</td>`;
   const row=(n,d,wait,won,plan,g)=>`<tr><td><b>${n}</b><br><span class="when">${wait} en attente</span></td><td class="num">${d?`${won} / ${d}`:"–"}</td><td class="num">${d&&plan!=null?num(plan,1):"–"}</td>${d?g:`<td class="num">–</td>`}</tr>`;
   const few=Math.max(S.paris||0, st.réglés, bo.réglés)<100;
-  return `<h2 class="sec" style="margin-top:10px">Le bilan, onglet par onglet</h2><table><tr><th>Onglet</th><th>Gagnés</th><th>Prévus</th><th>Résultat</th></tr>
+  return `<h2 class="sec" style="margin-top:24px">Le bilan, onglet par onglet</h2><table><tr><th>Onglet</th><th>Gagnés</th><th>Prévus</th><th>Résultat</th></tr>
     ${row("À jouer",S.paris||0,S.en_attente||0,S["gagnés"]||0,null,gain(S["bénéfice_pct_bankroll"]||0,"%"))}
     ${row("Stats",st.réglés,st.suivis-st.réglés,st.gagnés,st.prévus,gain(st.bénéfice_unités,"u"))}
     ${row("Boosts « À jouer »",bo.réglés,bo.suivis-bo.réglés,bo.gagnés,bo.prévus,gain(bo.bénéfice_unités,"u"))}
@@ -338,7 +388,7 @@ function scoreBoard(){
 }
 function learnBlock(){
   const L = DATA.learning||{}, lv = L.level||"débutant", cats = Object.entries(L.cats||{}).sort((a,b)=>b[1].n-a[1].n);
-  let h = `<p class="lead">${LEAD.learn}</p>${scoreBoard()}
+  let h = `${LEAD.learn()}${scoreBoard()}
   <h2 class="sec">Ce que l'outil a appris</h2><section class="level"><h2>${esc(lv)}</h2><p>${esc(LVL[lv]||LVL["débutant"])}</p>
     <div class="line"><i style="width:${Math.max(1.5,Math.round((L.progress||0)*100))}%"></i></div><small>${L["n_vérifiés"]||0} pronostics vérifiés sur les 300 visés</small></section>
   <div class="kpis"><div><b>${L.n_suivis??0}</b><span>pronostics suivis</span></div>
@@ -504,7 +554,7 @@ function boostCard(b){
 }
 function boostBlock(){
   const A=DATA.boosts||[], L=A.filter(b=>b.verdict!=="non analysé"), N=A.filter(b=>b.verdict==="non analysé"), J=L.filter(b=>b.verdict==="jouer"), O=L.filter(b=>b.verdict!=="jouer");
-  let h=`<p class="lead">${LEAD.boost}</p><label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>`;
+  let h=`${LEAD.boost()}<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>`;
   if(!L.length) h += `<div class="empty"><h2>Aucun boost à juger</h2><p>Les bookmakers publient leurs cotes boostées surtout en fin de matinée, les jours de match. La liste est relue toutes les 30 minutes.</p></div>`;
   else if(!J.length) h += `<div class="empty"><h2>Aucun boost à jouer</h2><p>${L.length>1?`Les ${L.length} cotes boostées du moment ont été jugées, et aucune ne vaut`:"La cote boostée du moment a été jugée, et elle ne vaut pas"} la mise. Tu recevras une notification dès qu'une cote boostée mérite au moins ${num((DATA.min_stake||0.01)*100,0)} % de ta bankroll.</p></div>`;
   h += J.map(boostCard).join("");
@@ -629,7 +679,7 @@ async function load(){
   try{
     const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
     const c = DATA.status?.["dernières cotes"];
-    $("#upd").innerHTML = `Mis à jour ${ago(DATA.generated_at)}<br><span title="Dernier relevé des cotes">Cotes ${c?ago(c):"–"}</span>`;
+    $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
     $("#n-play").textContent = (DATA.play||[]).length;
     $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
     $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
