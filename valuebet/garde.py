@@ -14,7 +14,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-LATE, STUCK, TOLD = 50, 90, 115           # minutes
+LATE, STUCK, TOLD = 50, 90, 190           # minutes
 
 
 def decide(age: float, running: bool) -> list[str]:
@@ -22,7 +22,7 @@ def decide(age: float, running: bool) -> list[str]:
     if age < LATE:
         return []
     act = (["arrêter"] if running and age >= STUCK else []) + (["relancer"] if not running or age >= STUCK else [])
-    return act + (["prévenir"] if age < TOLD else [])      # au-delà, l'alerte de l'heure précédente est déjà partie
+    return act + (["prévenir"] if age < TOLD else [])      # au-delà, il a déjà été prévenu deux ou trois fois
 
 
 def _gh(*a: str) -> str:

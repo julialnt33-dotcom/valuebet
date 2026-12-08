@@ -132,8 +132,9 @@ def test_any_sport_is_judged_from_the_old_price(site):
     assert page()["verdict"] == "non analysé"
 
 
-def test_one_warning_when_a_good_boost_is_cut_or_removed(site):
+def test_one_warning_when_a_good_boost_is_cut_or_removed(site, monkeypatch):
     out, sent = site
+    monkeypatch.setattr(cloud, "GONE_S", 0)
     cloud.quick_boosts(out, {"winamax": [nba(3.9, 2.21)]})
     cloud.quick_boosts(out, {"winamax": [nba(3.85, 2.21)]})                               # petite baisse, toujours bonne : silence
     assert len(sent) == 1

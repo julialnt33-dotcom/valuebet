@@ -69,7 +69,7 @@ def test_morning_summary_once_a_day(tmp_path):
 def test_guard_decisions():
     assert garde.decide(16, True) == [] and garde.decide(49, False) == []
     assert garde.decide(60, False) == ["relancer", "prévenir"] and garde.decide(60, True) == ["prévenir"]
-    assert garde.decide(100, True) == ["arrêter", "relancer", "prévenir"] and garde.decide(180, True) == ["arrêter", "relancer"]
+    assert garde.decide(100, True) == ["arrêter", "relancer", "prévenir"] and garde.decide(240, True) == ["arrêter", "relancer"]
 
 
 def test_backup_is_checked_and_rotated(tmp_path, monkeypatch):

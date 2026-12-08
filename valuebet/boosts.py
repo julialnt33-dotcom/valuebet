@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS c_boosts (id INTEGER PRIMARY KEY AUTOINCREMENT, book 
 def prepare(con) -> None:
     con.executescript(SCHEMA)
     have = {r[1] for r in con.execute("PRAGMA table_info(c_boosts)")}
-    for col in ("gone_at TEXT", "sent_at TEXT", "sent_odds REAL", "dropped INTEGER DEFAULT 0"):
+    for col in ("gone_at TEXT", "sent_at TEXT", "sent_odds REAL", "sent_stake REAL", "dropped INTEGER DEFAULT 0"):
         if col.split()[0] not in have:
             con.execute(f"ALTER TABLE c_boosts ADD COLUMN {col}")
 
