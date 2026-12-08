@@ -36,7 +36,7 @@ ALIASES = {
     "torino fc": "torino", "genes": "genoa", "florence": "fiorentina", "atalanta bergame": "atalanta",
     "juventus turin": "juventus", "milan ac": "milan", "inter milan": "inter", "internazionale": "inter",
     "manchester utd": "man united", "man utd": "man united", "nottingham": "nott m forest",
-    "paris sg": "paris sg", "psg": "paris sg", "olympique de marseille": "marseille", "ol": "lyon",
+    "paris sg": "paris sg", "psg": "paris sg", "psv eindhoven": "psv", "psv": "psv", "olympique de marseille": "marseille", "ol": "lyon",
 }
 # Marqueurs d'équipes réserve, jeunes ou féminines : jamais confondues avec l'équipe première
 _RESERVE = {"b", "ii", "u19", "u20", "u21", "u23", "fortuna", "women", "w", "feminin", "femenino", "feminine", "res", "reserves"}
