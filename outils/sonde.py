@@ -1,23 +1,19 @@
-import json, re, requests
-UA = {"User-Agent": "ValueBet/1.0 (releve personnel de cotes publiques; +https://github.com/julialnt33-dotcom/valuebet)",
-      "Accept-Language": "fr-FR,fr;q=0.9"}
-def shape(x, d=0, key=""):
-    pad = "  " * d
-    if isinstance(x, dict):
-        for k, v in list(x.items())[:40]:
-            if isinstance(v, (dict, list)) and d < 9:
-                print(f"S {pad}{k[:90]}: {type(v).__name__}({len(v)})"); shape(v, d + 1)
-            else:
-                print(f"S {pad}{k[:90]} = {str(v)[:110]}")
-    elif isinstance(x, list) and x:
-        shape(x[0], d + 1) if isinstance(x[0], (dict, list)) else print(f"S {pad}[{str(x[0])[:80]}]")
-r = requests.get("https://www.unibet.fr/paris-football", headers=UA, timeout=30)
-t = r.text
-print("S HTTP", r.status_code, len(t))
-for l in sorted({"/".join(h.split("/")[:5]) for h in re.findall(r'(/paris-football/[a-z0-9/-]+)', t)}): print("L", l)
-ld = json.loads(re.search(r'<script id="sport-main-jsonLd"[^>]*>(.*?)</script>', t, re.S)[1])
-print("J", len(ld), json.dumps(next(e for e in ld if "hampions" in json.dumps(e)), ensure_ascii=False)[:2500])
-st = json.loads(re.search(r'<script id="serverApp-state"[^>]*>(.*?)</script>', t, re.S)[1])
-st.pop("app.config", None); shape(st)
-i = t.find('title="Voir plus de paris pour le match : Bayern Munich vs Slavia Prague')
-print("H", t[i:i + 5000].replace("\n", " "))
+"""Essai réel des relevés directs sur une copie de l'état en ligne (rien n'est publié, aucune notification)."""
+import sys; sys.path.insert(0, ".")
+import os
+from valuebet import cloud, db
+con = db.connect("live/state.db"); con.executescript(cloud.SCHEMA)
+idx = cloud.load_index(con); mins = cloud.schedule(con, "")
+print("R prochains matchs", {k: round(v) for k, v in mins.items()})
+got, rep = cloud.fetch_direct(con, {k: min(v, 71 * 60) for k, v in mins.items()}, os.environ.get("APIFY_TOKEN", ""))
+print("R compte rendu", rep)
+for (b, lg), evs in got.items():
+    known = [e for e in evs if idx.resolve(e, lg, create=False)]
+    print(f"R {b} {lg} : {len(evs)} matchs lus, {len(known)} rattachés ; non rattachés :",
+          [(e['home'], e['away'], e['startTime']) for e in evs if e not in known][:6])
+q, moved = cloud.direct_moves(con, idx, got)
+for e in {x.event for x in q}:
+    d = {x.outcome: x.odds for x in q if x.event == e}
+    st = {r["outcome"]: (r["odds"], r["fetched_at"][11:16]) for r in db.rows(con, "SELECT * FROM c_quotes WHERE event=? AND book='unibet-fr' AND market='MATCH_RESULT' AND period='FULL_TIME'", (e,))}
+    print("R", idx.events[e]["home"], "-", idx.events[e]["away"], "direct", list(d.values()), "| en base", [st.get(k) for k in ("HOME", "DRAW", "AWAY")], "BOUGE" if e in moved else "")
+print("R à relire", cloud.leagues_to_resync(idx, moved), "| enregistrés", cloud.store_direct(con, q, moved, set()))
