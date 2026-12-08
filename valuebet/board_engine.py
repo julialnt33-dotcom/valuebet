@@ -66,6 +66,12 @@ class Bet:
     cat: str = ""                   # type de pari pour l'apprentissage (source · famille)
     trust: float = 1.0              # multiplicateur de mise appris (×0,5 à ×1,5)
     prob_raw: float = 0.0           # probabilité avant la correction apprise
+    margin: float | None = None     # marge du bookmaker sur ce pari (somme des 1/cote des issues − 1)
+    open_odds: float | None = None  # première cote vue chez ce bookmaker
+    pin_open: float | None = None   # probabilité Pinnacle à la première cote vue
+    pin_move: float | None = None   # évolution de la probabilité Pinnacle depuis (points de %)
+    liquidity: str = ""             # type de marché et de championnat (efficience)
+    interest: float = 0.0           # indice d'intérêt 0-100 (le plus intéressant du jour = 100)
 
     def to_dict(self) -> dict:
         d = self.__dict__.copy()
@@ -268,6 +274,12 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
 
     bias = market_bias(by_sel)
     noise_book, noise_mkt = market_noise(by_sel)
+    overround, n_out = defaultdict(float), defaultdict(int)   # marge de chaque bookmaker, pari par pari (principe 3)
+    for q in quotes:
+        if q.market not in PLAYER_MARKETS:
+            overround[q.group] += 1 / q.odds
+            n_out[q.group] += 1
+    opening = cfg.get("open") or {}                  # premières cotes vues (principe 6)
     # prix Pinnacle sans marge par match, et distribution des scores reconstruite (implied.py)
     sharp_ev = defaultdict(dict)
     for sel, books in nv.items():
@@ -354,11 +366,16 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
             if ref_sharp is None and p_model is None:
                 # seule référence : les autres bookmakers. Leur désaccord habituel sur ce pari est une incertitude.
                 sigma += p * min(0.25, noise_mkt.get(okey, 0.08))
+            op = opening.get(sel, {})
+            pin_open = op.get("pin")
+            pin_move = (p_sharp - pin_open) if (p_sharp is not None and pin_open is not None) else None
             value, value_low = p * q.odds - 1, (p - sigma) * q.odds - 1
             pts_conf = (40 if p_sharp is not None else 30 if p_der is not None else 0) + (20 if n_ref >= 2 else 0) + (15 if p_model is not None else 0) \
                 + (15 if spread < 0.03 else 0) + (10 if age_h < 2 else 0)
             if q.odds > 8:
                 pts_conf -= 20          # grosse cote : une petite erreur de probabilité change tout
+            if pin_move is not None and abs(pin_move) >= 0.01:
+                pts_conf += 10 if pin_move > 0 else -10   # le marché sharp va dans le sens du pari, ou contre
             conf = "élevée" if pts_conf >= 75 else "moyenne" if pts_conf >= 45 else "faible"
             nb = noise_book.get((book,) + okey)
             z = (math.log(q.odds / median(others.values())) - nb[0]) / max(nb[1], 0.03) if nb and others else None
@@ -383,7 +400,13 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                     others=others,
                     above_market=above, boost=boost, fetched_at=q.fetched_at, why=why,
                     period=sel[2], line=sel[3], outcome=sel[4],
-                    market_edge=(q.odds * p_cons - 1) if p_cons is not None else 0.0)
+                    market_edge=(q.odds * p_cons - 1) if p_cons is not None else 0.0,
+                    margin=(overround[q.group] - 1) if n_out[q.group] >= 2 and 1.0 <= overround[q.group] <= 1.6 else None,
+                    open_odds=op.get(book), pin_open=pin_open, pin_move=pin_move,
+                    liquidity=" · ".join(liquidity(ev["league"], sel[1])))
+            if pin_move is not None and abs(pin_move) >= 0.01:
+                b.why.append(f"Pinnacle depuis l'ouverture : {pin_open:.1%} → {p_sharp:.1%} "
+                             f"({'le marché va dans le sens du pari' if pin_move > 0 else 'le marché va contre le pari'})")
             if cfg.get("learner") is not None:
                 cfg["learner"].adjust(b)
             if (ref_sharp is not None or p_model is not None) and conf != "faible":
@@ -415,9 +438,14 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
         k = (b.event, b.label)
         if k not in best or b.odds > best[k].odds:
             best[k] = b
-    stats = sorted(best.values(), key=lambda b: -_score(b))
+    stats = list(best.values())
+    lf = getattr(cfg.get("learner"), "league_factor", None)
+    raw = {id(b): interest_raw(b) * (lf(b.league) if lf else 1.0) for b in stats}
+    top = max(raw.values(), default=0.0)
     for b in stats:
         b.kind = "stats"
+        b.interest = round(100 * raw[id(b)] / top, 1) if top > 0 else 0.0
+    stats.sort(key=lambda b: (-b.interest, -_score(b)))     # à intérêt nul : du moins risqué au plus risqué
     # erreurs : d'abord les boosts, puis l'avantage pondéré par la chance de gagner (une erreur à cote 3 est plus
     # exploitable et plus sûre qu'un buteur improbable à cote 20 avec le même écart)
     # une erreur confirmée par nos cotes passe devant, une erreur qu'elles ne confirment pas recule
@@ -465,6 +493,34 @@ def _corr_group(market: str, outcome: str) -> str:
             or "WIN" in market:
         return "résultat"
     return "buts"
+
+
+TOP_LEAGUES = {"soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a", "soccer_france_ligue_one",
+               "soccer_germany_bundesliga", "soccer_uefa_champs_league"}
+MAIN_MARKETS = {"MATCH_RESULT", "OVER_UNDER", "ASIAN_HANDICAP", "DOUBLE_CHANCE", "DRAW_NO_BET", "BOTH_TEAMS_TO_SCORE",
+                "HOME_OVER_UNDER", "AWAY_OVER_UNDER"}
+# fiabilité de la référence selon le marché : très liquide (prix Pinnacle très sûr) -> 1 ; marché joueur -> 0,75
+LIQ = {("grand", "principal"): 1.0, ("grand", "secondaire"): 0.9, ("grand", "joueur"): 0.8,
+       ("secondaire", "principal"): 0.92, ("secondaire", "secondaire"): 0.82, ("secondaire", "joueur"): 0.72}
+
+
+def liquidity(league: str, market: str) -> tuple[str, str]:
+    return ("grand" if league in TOP_LEAGUES else "secondaire",
+            "joueur" if market in PLAYER_MARKETS else "principal" if market in MAIN_MARKETS else "secondaire")
+
+
+def interest_raw(b: Bet) -> float:
+    """Indice d'intérêt (avant mise à l'échelle) : croissance attendue de la bankroll (Kelly/4), multipliée par
+    la part de l'avantage qui résiste à l'incertitude, la fiabilité apprise du type de pari, le mouvement de Pinnacle
+    et la solidité du marché. Une grosse cote n'y gagne rien par elle-même."""
+    p = p_low(b)                       # chance prudente : l'incertitude pèse d'autant plus que la cote est haute
+    f = _kelly(p, b.odds, 0.25)
+    if f <= 0:
+        return 0.0
+    g = p * math.log1p(f * (b.odds - 1)) + (1 - p) * math.log1p(-f)
+    mv = 1.0 + max(-0.3, min(0.3, 10 * b.pin_move)) if b.pin_move is not None else 1.0
+    lg, mk = liquidity(b.league, b.market)
+    return max(0.0, g) * b.trust * mv * LIQ.get((lg, mk), 0.85)
 
 
 def _score(b: Bet) -> float:

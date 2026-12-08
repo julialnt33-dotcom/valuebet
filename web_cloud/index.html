@@ -128,6 +128,37 @@ td.num{font:600 17px var(--cond);white-space:nowrap}
 .panel ol{margin:8px 0 0;padding-left:20px;font-size:14.5px}
 .btn{border:0;border-radius:10px;padding:11px 16px;font:600 15px var(--body);background:var(--pitch);color:#fff;cursor:pointer;margin-top:12px}
 .btn.ghost{background:none;color:var(--mute);border:1.5px solid var(--line)}
+/* Indice d'intérêt et 8 principes */
+.idx{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--mute);margin-top:6px}
+.idx span{flex:none;width:86px;height:6px;border-radius:6px;background:var(--turf-bg);overflow:hidden}
+.idx i{display:block;height:100%;background:var(--turf)}
+ul.pr{list-style:none;margin:4px 0 10px;padding:0;display:grid;gap:5px}
+ul.pr li{position:relative;padding-left:18px;color:var(--mute)}
+ul.pr li::before{content:"";position:absolute;left:0;top:.45em;width:9px;height:9px;border-radius:2px;background:var(--line)}
+ul.pr li.ok::before{background:var(--turf)}ul.pr li.warn::before{background:var(--yellow)}ul.pr li.bad::before{background:var(--red)}
+ul.pr b{color:var(--ink);font-weight:600}
+.sheet{display:grid;gap:10px;margin:6px 0 10px}
+@media (min-width:620px){.sheet{grid-template-columns:1fr 1fr}}
+.sheet>div{background:var(--chalk);border-radius:10px;padding:10px 12px;font-size:13.5px;color:var(--mute)}
+.sheet b{color:var(--ink);font:600 16px var(--cond)}
+.form{display:inline-flex;gap:3px;margin-left:6px;vertical-align:2px}
+.form i{font:600 11px/18px var(--body);font-style:normal;width:18px;text-align:center;border-radius:4px;color:#fff;background:var(--mute)}
+.form i.V{background:var(--turf)}.form i.D{background:var(--red)}
+/* Outil cotes boostées */
+.tool{background:var(--paper);border-radius:14px;box-shadow:0 1px 0 var(--line);overflow:hidden}
+.tool .hd{padding:14px 16px}
+.tool label.f{display:block;font-size:13px;font-weight:600;color:var(--mute);margin-bottom:5px}
+.tool select,.tool input{padding:9px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--paper);max-width:100%}
+.tool select.wide{width:100%}
+.cond{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.cond .p{font-size:12.5px;color:var(--mute);margin-left:auto}
+.cond button{border:0;background:none;color:var(--mute);text-decoration:underline;cursor:pointer;padding:6px}
+.tool .ft{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:14px 16px;border-top:1px solid var(--line);background:#F8FAF8}
+.tool .ft input{width:110px;font:600 22px var(--cond)}
+.verdict{border-radius:14px;padding:16px 18px;margin-top:14px;background:var(--paper);border-left:6px solid var(--line);box-shadow:0 1px 0 var(--line)}
+.verdict.ok{border-left-color:var(--turf)}.verdict.mid{border-left-color:var(--yellow)}.verdict.bad{border-left-color:var(--red)}
+.verdict h3{font:700 28px/1 var(--cond);margin:0 0 6px}
+.verdict .kpis{margin:12px 0 8px;box-shadow:none}
 footer{color:var(--mute);font-size:12.5px;margin-top:34px;line-height:1.5}
 footer summary{cursor:pointer}
 @media (prefers-reduced-motion:no-preference){.slip,.row{transition:background-color .15s}}
@@ -144,6 +175,7 @@ footer summary{cursor:pointer}
       <button data-v="statpicks">Stats<span class="n" id="n-statpicks">–</span></button>
       <button data-v="stats">Cotes<span class="n" id="n-stats">–</span></button>
       <button data-v="errors">Erreurs<span class="n" id="n-errors">–</span></button>
+      <button data-v="boost">Boosts<span class="n" id="n-boost">–</span></button>
       <button data-v="om">Nos cotes</button>
       <button data-v="learn">Progrès</button>
     </nav>
@@ -159,7 +191,7 @@ const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replac
 const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
 const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-const VIEWS=["play","statpicks","stats","errors","om","learn"];
+const VIEWS=["play","statpicks","stats","boost","errors","om","learn"];
 let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{return localStorage.getItem("v")||"play"}catch(e){return "play"}})();
 let showPanel=false;
 let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
@@ -181,17 +213,54 @@ function slip(b){
       <div class="facts"><span>Chance <b>${pct(b.prob)}</b></span><span>Avantage <b>${spct(b.value)}</b></span><span>Fiabilité <b>${esc(b.confidence)}</b></span><span>Pas sous <b>${num(1.03/b.prob)}</b></span>${boostTag(b)}</div></div>
     ${why(b)}</article>`;
 }
+const LG = {"soccer_france_ligue_one":"Ligue 1","soccer_france_ligue_two":"Ligue 2","soccer_epl":"Premier League","soccer_spain_la_liga":"LaLiga","soccer_italy_serie_a":"Serie A","soccer_uefa_champs_league":"Ligue des champions","soccer_germany_bundesliga":"Bundesliga"};
+const SRC={"Pinnacle":"comparé à Pinnacle","Pinnacle dérivé":"comparé au prix reconstitué de Pinnacle","modèle":"comparé au modèle de buts","marché":"comparé aux autres bookmakers seuls","boost":"cotes boostées"};
+const GRP={"résultat":"Résultat du match","buts":"Buts","joueurs":"Buteurs et joueurs","scores & combinés":"Scores et paris combinés","autres":"Autres paris"};
+const catName = k => { const [s,g]=String(k||"").split(" · "); return `${GRP[g]||g||"?"}, ${SRC[s]||s||""}`; };
+const LIQ = {"grand · principal":["ok","grand championnat, marché principal : le prix de référence est très sûr"],
+  "grand · secondaire":["info","grand championnat, marché secondaire : prix de référence un peu moins sûr"],
+  "grand · joueur":["warn","marché joueur : prix de référence moins sûr, mises souvent limitées"],
+  "secondaire · principal":["info","championnat moins suivi, marché principal"],
+  "secondaire · secondaire":["warn","championnat moins suivi et marché secondaire : prix plus fragiles"],
+  "secondaire · joueur":["warn","championnat moins suivi et marché joueur : prix fragiles"]};
+function principles(b){
+  const pl = b.value_low!=null ? (b.value_low+1)/b.odds : null, S = b.sources||{};
+  const src = Object.entries(S).filter(([k,v])=>v!=null).map(([k,v])=>`${k} ${pct(v,1)}`).join(", ");
+  const T = (DATA.teams||{})[b.event], R = DATA.learning?.["fiabilité"]?.championnats?.[b.league];
+  const ps = S["Pinnacle"], liq = LIQ[b.liquidity]||["info", b.liquidity||"–"];
+  const it = [
+    ["info","Probabilité réelle",`${pct(b.prob,1)}, ${pct(pl,1)} en tenant compte de la marge d'erreur. ${src?"Sources : "+src+".":""}`],
+    [b.value_low>0?"ok":b.value>0?"warn":"bad","Valeur attendue",`${pct(b.prob,1)} × ${num(b.odds)} − 1 = ${spct(b.value)} ; ${spct(b.value_low)} avec la chance prudente.`],
+    [b.margin==null?"info":b.margin<0.06?"ok":b.margin<0.1?"warn":"bad","Marge du bookmaker", b.margin==null?"non calculable : toutes les issues ne sont pas cotées.":`${esc(b.book_name)} garde ${pct(b.margin,1)} sur ce marché${b.margin<0.06?", c'est peu":b.margin<0.1?", dans la moyenne":", c'est beaucoup"}.`],
+    [b.market_edge>0.02?"ok":"info","Différence entre bookmakers", Object.keys(b.others||{}).length ? `${spct(b.market_edge)} par rapport aux autres bookmakers. Ailleurs : ${elsewhere(b.others)}.` : `${esc(b.book_name)} est le seul bookmaker suivi à proposer ce pari.`],
+    ["info","Statistiques", T ? `forme ${esc(T.home?.forme5||"?")} pour ${esc(b.match.split(" – ")[0])}, ${esc(T.away?.forme5||"?")} pour ${esc(b.match.split(" – ")[1]||"")} ; fiche détaillée ci-dessous. Blessures et suspensions : comprises dans le prix de Pinnacle.` : "pas de fiche pour ce match (équipes absentes de l'historique)."],
+    [b.pin_move==null?"info":b.pin_move>=0.01?"ok":b.pin_move<=-0.01?"bad":"info","Mouvement des cotes", b.pin_move==null ? `pas encore mesuré chez Pinnacle${b.open_odds?(b.open_odds===b.odds?` ; ${esc(b.book_name)} n'a pas bougé depuis la première cote vue`:` ; ${esc(b.book_name)} : ${num(b.open_odds)} → ${num(b.odds)}`):""}.` : `Pinnacle ${pct(b.pin_open,1)} → ${pct(ps,1)} depuis la première cote vue${b.pin_move>=0.01?", le marché va dans le sens du pari":b.pin_move<=-0.01?", le marché va contre le pari":", stable"}.${b.open_odds?` ${esc(b.book_name)} : ${num(b.open_odds)} → ${num(b.odds)}.`:""}`],
+    [liq[0],"Liquidité et type de marché", liq[1]+"."],
+    [(b.trust||1)>=1.02?"ok":(b.trust||1)<=0.98?"bad":"info","Fiabilité du modèle",`confiance apprise ×${num(b.trust||1)} sur « ${esc(catName(b.cat))} ».${R&&R["vérifiés"]?` ${LG[b.league]||esc(b.league)} : ${R["vérifiés"]} pronostics vérifiés, rendement ${spct(R.roi)}${R.clv!=null?`, valeur avant-match ${spct(R.clv)}`:""}.`:""}`]];
+  return `<ul class="pr">${it.map(([s,t,x])=>`<li class="${s}"><b>${t}</b> : ${x}</li>`).join("")}</ul>`;
+}
+function teamSheet(eid, home, away){
+  const T=(DATA.teams||{})[eid]; if(!T) return "";
+  const side=(p,n)=> !p ? `<div><b>${esc(n)}</b><br>pas d'historique</div>` : `<div><b>${esc(n)}</b><span class="form" title="5 derniers matchs, le plus récent à droite">${[...(p.forme5||"")].map(r=>`<i class="${r}">${r}</i>`).join("")}</span><br>
+    ${num(p.points10,2)} point par match sur les 10 derniers ; ${num(p.buts_pour10,1)} but marqué et ${num(p.buts_contre10,1)} encaissé par match${p.occasions_pour10!=null?` ; occasions ${num(p.occasions_pour10,1)} pour, ${num(p.occasions_contre10,1)} contre`:""}.<br>
+    ${p.lieu==="domicile"?"À domicile":"À l'extérieur"} : ${p.points_lieu!=null?num(p.points_lieu,2)+" point par match":"–"} (${p.matchs_lieu} des 10 derniers). Repos : ${p.repos_jours} jours.<br>
+    <span class="when">${(p.derniers||[]).map(esc).join(" ; ")}</span></div>`;
+  return `<div class="sheet">${side(T.home,home)}${side(T.away,away)}</div>${T.elo?`<div class="when">Note Elo (ClubElo) : ${esc(T.elo[0])} ${T.elo[1]}, ${esc(T.elo[2])} ${T.elo[3]}.</div>`:""}${(T.h2h||[]).length?`<div class="when">Confrontations : ${T.h2h.map(esc).join(" ; ")}.</div>`:""}`;
+}
 function rowStats(b){
-  return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
+  const [h,a]=String(b.match).split(" – ");
+  return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div>
+      ${(b.interest||0)>=0.5?`<div class="idx" title="Indice d'intérêt : le pari le plus intéressant du jour vaut 100"><span><i style="width:${Math.max(3,b.interest)}%"></i></span>Intérêt ${Math.round(b.interest)}/100</div>`:`<div class="idx">Intérêt nul : l'avantage disparaît avec la marge d'erreur</div>`}</div>
     <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
-    <div class="tags"><span class="t ${b.value>0?"up":"down"}">Avantage ${spct(b.value)}</span><span class="t">Chance ${pct(b.prob)}</span><span class="t">Cote juste ${num(b.fair_odds)}</span><span class="t">Fiabilité ${esc(b.confidence)}</span></div>${why(b)}</div>`;
+    <div class="tags"><span class="t ${b.value>0?"up":"down"}">Avantage ${spct(b.value)}</span><span class="t">Chance ${pct(b.prob)}</span><span class="t">Cote juste ${num(b.fair_odds)}</span>${b.pin_move!=null&&Math.abs(b.pin_move)>=0.01?`<span class="t ${b.pin_move>0?"up":"down"}">Marché ${b.pin_move>0?"dans le sens du pari":"contre le pari"}</span>`:""}${b.margin!=null?`<span class="t">Marge ${pct(b.margin,1)}</span>`:""}</div>
+    <div class="why">${principles(b)}${teamSheet(b.event,h,a)}${(b.why||[]).map(w=>`<div>${esc(w)}</div>`).join("")}<div>Cote relevée ${ago(b.fetched_at)}</div></div></div>`;
 }
 function rowPick(c){
   const agree = c.market_agrees==null ? "" : `<span class="t ${c.market_agrees?"up":"down"}">${c.market_agrees?"Pinnacle aussi y voit de la valeur":"Pinnacle n'y voit pas de valeur"} (cote juste ${num(1/c.pinnacle)})</span>`;
   return `<div class="row" tabindex="0"><div><div class="when">${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(c.label)}</div></div>
     <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
     <div class="tags">${c.stale?`<span class="t boost">Cote relevée ${ago(c.fetched_at)} : vérifie-la avant de jouer</span>`:""}${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
-    <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div></div></div>`;
+    <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div>${c.model?`<div>Modèle : ${esc(c.model)}.</div>`:""}${teamSheet(c.event,...String(c.match).split(" – "))}</div></div>`;
 }
 function statBlock(){
   const F = DATA.statpicks_fix||{}, lc = F.log_loss_contrôle, ALL = DATA.statpicks||[];
@@ -221,7 +290,8 @@ function rowErr(b){
 
 const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
-  stats:"Meilleures cotes du jour : celles qui paient le plus par rapport à la vraie chance du pari, estimée avec Pinnacle (directement, ou en reconstituant son prix à partir de ses autres cotes) et le modèle de buts. Tous types de paris, au meilleur prix entre Betclic, Winamax et Unibet.",
+  stats:"Les cotes les plus intéressantes du jour, qui ne sont pas les plus hautes. Chaque pari reçoit un <b>indice d'intérêt</b> (100 pour le meilleur du jour) : ce qu'il fait gagner à long terme à ta bankroll, réduit quand la chance estimée est incertaine, quand le modèle s'est trompé sur ce type de pari ou ce championnat, quand le marché est peu sûr ou quand Pinnacle bouge contre le pari. Une grosse cote n'y gagne rien par elle-même. Touche un pari pour voir les 8 critères et la fiche des équipes.",
+  boost:"Une cote boostée est plus haute que d'habitude, mais pas forcément intéressante : le bookmaker choisit souvent des paris qu'il sait improbables. Choisis le match, compose le pari tel qu'il est affiché chez le bookmaker (une ou plusieurs conditions), tape la cote boostée : ValueBet calcule la vraie chance et te dit si elle vaut le coup.",
   errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées. Chaque erreur est vérifiée par Pinnacle et par nos propres cotes (onglet « Nos cotes ») : celles qu'ils contredisent nettement sont écartées.",
   statpicks:"Les cotes les plus intéressantes du jour <b>d'après les statistiques des équipes seulement</b> (buts, tirs, forme), sans comparer les bookmakers entre eux. Les grosses cotes n'apparaissent que si elles valent vraiment le coup : plus la cote est haute, plus un écart peut venir d'une simple imprécision, donc plus l'avantage exigé est grand (jamais au-delà de 15). Un avantage de plus de 35 % est écarté : à ce niveau, ce sont les stats qui ignorent quelque chose (blessures, effectif). Le classement favorise un avantage solide sur une cote raisonnable.",
   om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
@@ -235,6 +305,7 @@ function render(){
   if(view==="learn"){ h += learnBlock(); }
   else if(view==="om"){ h += omBlock(); }
   else if(view==="statpicks"){ h += statBlock(); }
+  else if(view==="boost"){ h += boostBlock(); }
   else {
     const list = DATA[view]||[];
     h += `<p class="lead">${typeof LEAD[view]==="function"?LEAD[view]():LEAD[view]}</p>`;
@@ -251,7 +322,7 @@ function render(){
     Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.
     <details><summary>État technique du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(DATA.status||{},null,1))}</pre></details></footer>`;
   $("#main").innerHTML = h;
-  bindPanel();
+  bindPanel(); if(view==="boost") bindBoost();
   document.querySelectorAll(".slip,.row").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ bankroll=+b.value||0; try{localStorage.setItem("bankroll",bankroll)}catch(e){}; render(); };
 }
@@ -282,8 +353,6 @@ function learnBlock(){
   <p class="note">La valeur face à la cote d'avant-match compare la cote prise à la vraie chance du pari juste avant le coup d'envoi. Positive, elle montre que le modèle bat le marché, même quand le résultat ne suit pas : sur quelques matchs, la chance pèse lourd.</p>`;
   if(L.weights) h += `<p class="note">Mélange appris : Pinnacle ${pct(L.weights.w_sharp)}, modèle ${pct(L.weights.w_model)}, autres bookmakers ${pct(L.weights.w_cons)}, sur ${L.weights.n} pronostics.</p>`;
   if(cats.length){
-    const SRC={"Pinnacle":"comparé à Pinnacle","Pinnacle dérivé":"comparé au prix reconstitué de Pinnacle","modèle":"comparé au modèle de buts","marché":"comparé aux autres bookmakers seuls","boost":"cotes boostées"};
-    const GRP={"résultat":"Résultat du match","buts":"Buts","joueurs":"Buteurs et joueurs","scores & combinés":"Scores et paris combinés","autres":"Autres paris"};
     h += `<h2 class="sec">Par type de pari</h2><div class="list">`+
     cats.map(([k,c])=>{ const [src,grp]=k.split(" · "); let act;
       if(c.disabled) act=`<span class="t down">Mis de côté</span>`;
@@ -293,9 +362,150 @@ function learnBlock(){
         <div class="odd"><b>${c.n}</b><span class="when">suivis</span></div>
         <div class="tags">${act}${c.réussite!=null?`<span class="t">Gagnés ${pct(c.réussite)} sur ${c.n_res}, ${pct(c.prévue)} prévus</span>`:""}${c.clv!=null?`<span class="t ${c.clv>=0?"up":"down"}">Avant-match ${spct(c.clv)} sur ${c.n_clv}</span>`:""}</div></div>`; }).join("")+`</div>`;
   } else h += `<div class="empty" style="margin-top:16px"><h2>Pas encore de match joué</h2><p>Les premiers bilans arrivent après les matchs du week-end.</p></div>`;
+  h += reliabilityBlock();
   return h + `<p class="note" style="margin-top:14px">Les résultats viennent de football-data.co.uk, publiés avec un ou deux jours de retard. Les paris sur les joueurs sont jugés seulement sur la cote d'avant-match.</p>`;
 }
 
+
+function reliabilityBlock(){
+  const F = DATA.learning?.["fiabilité"]; if(!F || !F.global || !F.global.suivis) return "";
+  const c = (x,good) => x==null ? "–" : `<span style="color:${good?"var(--turf)":"var(--red)"}">${spct(x)}</span>`;
+  const row = (name, m) => `<tr><td>${name}</td><td class="num">${m["vérifiés"]}<br><span class="when">${m.suivis} suivis</span></td>
+    <td class="num">${m.brier!=null?num(m.brier,3):"–"}${m["brier_marché"]!=null?`<br><span class="when">marché ${num(m["brier_marché"],3)}</span>`:""}</td>
+    <td class="num">${m.log_loss!=null?num(m.log_loss,3):"–"}</td><td class="num">${c(m.roi,(m.roi||0)>=0)}</td><td class="num">${c(m.clv,(m.clv||0)>=0)}</td></tr>`;
+  const head = `<tr><th></th><th>Vérifiés</th><th>Brier</th><th>Log loss</th><th>Rendement</th><th>CLV</th></tr>`;
+  const lg = Object.entries(F.championnats||{}).sort((a,b)=>b[1].suivis-a[1].suivis);
+  const ty = Object.entries(F.types||{}).filter(([k,m])=>m["vérifiés"]).sort((a,b)=>b[1]["vérifiés"]-a[1]["vérifiés"]).slice(0,10);
+  let h = `<h2 class="sec">Fiabilité du modèle</h2><p class="note">Brier et log loss mesurent l'écart entre les chances annoncées et les résultats (plus bas = mieux ; « marché » : la même mesure avec la cote prise, marge comprise). Le rendement est calculé à mise égale, 1 unité par pari. La CLV compare la cote prise à la vraie chance juste avant le match : positive, elle montre que le modèle bat le marché même quand les résultats ne suivent pas encore. Ces mesures pèsent dans l'indice d'intérêt de l'onglet Cotes, par type de pari et par championnat.</p>
+  <div style="overflow-x:auto"><table>${head}${row("<b>Tous les pronostics</b>",F.global)}${lg.map(([k,m])=>row(esc(LG[k]||k),m)).join("")}</table></div>`;
+  if(ty.length) h += `<div style="overflow-x:auto"><table>${head}${ty.map(([k,m])=>row(esc(catName(k)),m)).join("")}</table></div>`;
+  if((F.calibration||[]).length) h += `<h2 class="sec">Calibration</h2><p class="note">Quand le modèle annonce entre 40 et 50 % de chances, les paris doivent passer à peu près 45 fois sur 100. Un écart durable est corrigé automatiquement.</p>
+    <table><tr><th>Chance annoncée</th><th>Paris</th><th>Prévu</th><th>Observé</th></tr>${F.calibration.map(x=>`<tr><td>${esc(x.tranche)}</td><td class="num">${x.n}</td><td class="num">${pct(x["prévu"])}</td><td class="num" style="color:${Math.abs(x["observé"]-x["prévu"])<0.08?"inherit":"var(--red)"}">${pct(x["observé"])}</td></tr>`).join("")}</table>`;
+  return h;
+}
+
+// ------------------------------------------------------------ outil cotes boostées
+const CT = {res:"Résultat du match", dc:"Double chance", btts:"Les deux équipes marquent", tot:"Nombre de buts du match",
+  team:"Buts d'une équipe", mrg:"Gagne avec plusieurs buts d'écart", cs:"Score exact", nil:"Gagne sans encaisser",
+  ht:"Résultat à la mi-temps", h1:"Buts en 1re mi-temps", whb:"Gagne les deux mi-temps", pl:"Un joueur marque"};
+const HALF = new Set(["ht","h1","whb"]);
+let BST = {event:null, conds:[{t:"res",v:"HOME"}], odds:""};
+function bstEvent(){ const L=DATA.boost||[]; let e=L.find(x=>x.event===BST.event); if(!e && L.length){ e=L[0]; BST.event=e.event; } return e; }
+function condDefault(t, ev){
+  const P=(ev&&ev.players||[])[0];
+  return ({res:{v:"HOME"},dc:{v:"HOME_DRAW"},btts:{v:"YES"},tot:{side:"OVER",line:2.5},team:{team:"H",side:"OVER",line:1.5},
+    mrg:{team:"H",by:2},cs:{h:1,a:0},nil:{team:"H"},ht:{v:"HOME"},h1:{side:"OVER",line:0.5},whb:{team:"H"},
+    pl:{k:P?P.k:"",team:"H",n:1}})[t];
+}
+const opt = (v,l,cur) => `<option value="${esc(v)}"${String(v)===String(cur)?" selected":""}>${esc(l)}</option>`;
+function condFields(c, ev){
+  const tm = f => `<select data-f="${f}">${opt("H",ev.home,c[f])}${opt("A",ev.away,c[f])}</select>`;
+  const side = `<select data-f="side">${opt("OVER","plus de",c.side)}${opt("UNDER","moins de",c.side)}</select>`;
+  const line = (max) => `<select data-f="line">${Array.from({length:max},(_,i)=>i+0.5).map(x=>opt(x,num(x,1),c.line)).join("")}</select>`;
+  const res = `<select data-f="v">${opt("HOME",ev.home,c.v)}${opt("DRAW","match nul",c.v)}${opt("AWAY",ev.away,c.v)}</select>`;
+  switch(c.t){
+    case "res": case "ht": return res;
+    case "dc": return `<select data-f="v">${opt("HOME_DRAW",ev.home+" ou nul",c.v)}${opt("DRAW_AWAY","nul ou "+ev.away,c.v)}${opt("HOME_AWAY",ev.home+" ou "+ev.away,c.v)}</select>`;
+    case "btts": return `<select data-f="v">${opt("YES","oui",c.v)}${opt("NO","non",c.v)}</select>`;
+    case "tot": return side+line(7)+" buts";
+    case "h1": return side+line(4)+" buts";
+    case "team": return tm("team")+" marque "+side+line(5)+" buts";
+    case "mrg": return tm("team")+` gagne avec au moins <select data-f="by">${[2,3,4].map(x=>opt(x,x,c.by)).join("")}</select> buts d'écart`;
+    case "cs": return `<select data-f="h">${[0,1,2,3,4,5,6].map(x=>opt(x,x,c.h)).join("")}</select> – <select data-f="a">${[0,1,2,3,4,5,6].map(x=>opt(x,x,c.a)).join("")}</select>`;
+    case "nil": case "whb": return tm("team");
+    case "pl": { const P=ev.players||[];
+      if(!P.length) return `<span class="when">aucun buteur coté pour ce match chez les bookmakers suivis</span>`;
+      return `<select data-f="k">${P.map(x=>opt(x.k,`${x.name} (${pct(x.p)})`,c.k)).join("")}</select> de ${tm("team")} marque <select data-f="n">${opt(1,"au moins 1 but",c.n)}${opt(2,"au moins 2 buts",c.n)}${opt(3,"3 buts ou plus",c.n)}</select>`; }
+  }
+  return "";
+}
+function condTest(c,i,j,a,b,cc,d){
+  const R = (x,y)=> x>y?"HOME":x===y?"DRAW":"AWAY";
+  switch(c.t){
+    case "res": return R(i,j)===c.v;
+    case "dc": return c.v==="HOME_DRAW"?i>=j:c.v==="DRAW_AWAY"?i<=j:i!==j;
+    case "btts": return (i>0&&j>0)===(c.v==="YES");
+    case "tot": return c.side==="OVER"? i+j>+c.line : i+j<+c.line;
+    case "h1": return c.side==="OVER"? a+b>+c.line : a+b<+c.line;
+    case "team": { const g=c.team==="H"?i:j; return c.side==="OVER"? g>+c.line : g<+c.line; }
+    case "mrg": return (c.team==="H"?i-j:j-i) >= +c.by;
+    case "cs": return i===+c.h && j===+c.a;
+    case "nil": return c.team==="H"? i>j&&j===0 : j>i&&i===0;
+    case "ht": return R(a,b)===c.v;
+    case "whb": return c.team==="H"? a>b&&cc>d : b>a&&d>cc;
+  }
+  return true;
+}
+const fact = n => { let f=1; for(let x=2;x<=n;x++) f*=x; return f; };
+function teamDist(ev, side){ const d=Array(16).fill(0); ev.ft.forEach((r,i)=>r.forEach((w,j)=>{ d[side==="H"?i:j]+=w; })); return d; }
+function share(ev, p, side){   // part des buts de l'équipe marqués par le joueur, cohérente avec sa chance de marquer
+  const d=teamDist(ev,side), tot=d.reduce((x,y)=>x+y,0), f=s=>d.reduce((t,w,k)=>t+w*(1-Math.pow(1-s,k)),0);
+  if(f(1) <= p*tot) return 1;
+  let lo=0, hi=1; for(let n=0;n<50;n++){ const m=(lo+hi)/2; if(f(m)<p*tot) lo=m; else hi=m; } return (lo+hi)/2;
+}
+function groupProb(k, pls){   // chance que chaque joueur du groupe atteigne son nombre de buts, l'équipe en marquant k
+  const r = Math.max(0, 1-pls.reduce((t,p)=>t+p.s,0)); let tot=0;
+  const rec=(i,left,coef,prob)=>{ if(i===pls.length){ tot+=coef/fact(left)*prob*Math.pow(r,left); return; }
+    for(let x=pls[i].n;x<=left;x++) rec(i+1,left-x,coef/fact(x),prob*Math.pow(pls[i].s,x)); };
+  rec(0,k,fact(k),1); return tot;
+}
+function boostProb(ev, conds){
+  const halves = conds.some(c=>HALF.has(c.t));
+  if(halves && !(ev.fh&&ev.sh)) return {err:"Pas de chances par mi-temps pour ce match : retire la condition sur la mi-temps."};
+  const pls=[];
+  for(const c of conds.filter(c=>c.t==="pl")){ const P=(ev.players||[]).find(x=>x.k===c.k); if(!P) return {err:"Choisis un joueur coté pour ce match."}; pls.push({team:c.team,n:+c.n,s:share(ev,P.p,c.team)}); }
+  const G={H:pls.filter(p=>p.team==="H"),A:pls.filter(p=>p.team==="A")};
+  for(const g of Object.values(G)){ const t=g.reduce((x,p)=>x+p.s,0); if(t>1) g.forEach(p=>p.s/=t); }
+  const mc=conds.filter(c=>c.t!=="pl"); let nm=0, dn=0;
+  const visit=(w,i,j,a,b,cc,d)=>{ dn+=w; if(w<1e-10 || !mc.every(x=>condTest(x,i,j,a,b,cc,d))) return;
+    nm += w*(G.H.length?groupProb(i,G.H):1)*(G.A.length?groupProb(j,G.A):1); };
+  if(halves){ ev.fh.forEach((r1,a)=>r1.forEach((w1,b)=>{ if(w1<1e-9) return; ev.sh.forEach((r2,cc)=>r2.forEach((w2,d)=>visit(w1*w2,a+cc,b+d,a,b,cc,d))); })); }
+  else ev.ft.forEach((r,i)=>r.forEach((w,j)=>visit(w,i,j)));
+  return {p: dn? nm/dn : 0};
+}
+const logit = p => Math.log(p/(1-p)), sigm = x => 1/(1+Math.exp(-x));
+function boostResult(){
+  const ev=bstEvent(); if(!ev) return "";
+  const r=boostProb(ev,BST.conds); if(r.err) return `<div class="verdict mid"><h3>À compléter</h3><p class="note">${esc(r.err)}</p></div>`;
+  const p=Math.min(0.995,Math.max(0.0005,r.p)), o=parseFloat(String(BST.odds).replace(",","."));
+  const npl=BST.conds.filter(c=>c.t==="pl").length;
+  const sig = ({"Pinnacle":0.10,"OddsMaker":0.20,"Elo":0.25})[ev.source]??0.25;
+  const pl = sigm(logit(p) - sig - 0.12*npl - 0.04*Math.max(0,BST.conds.length-2));
+  let h = `<div class="kpis"><div><b>${pct(p,1)}</b><span>vraie chance estimée</span></div><div><b>${num(1/p)}</b><span>cote juste</span></div>
+    <div><b>${num(1.02/pl)}</b><span>intéressante à partir de</span></div><div><b>${pct(pl,1)}</b><span>chance prudente</span></div></div>`;
+  if(!(o>1)) return `<div class="verdict">${h}<p class="note">Tape la cote boostée pour avoir le verdict.</p></div>`;
+  const ev1=p*o-1, evl=pl*o-1, k=Math.min(0.025,Math.max(0,(pl*o-1)/(o-1)/4));
+  const cls = evl>=0.02?"ok":ev1>=0?"mid":"bad";
+  const title = cls==="ok"?"Intéressante":cls==="mid"?"Juste correcte":"Pas intéressante";
+  const txt = cls==="ok" ? `Même avec une marge d'erreur sur la chance, la cote boostée paie plus que le risque : avantage ${spct(ev1)} (${spct(evl)} au pire raisonnable).`
+    : cls==="mid" ? `La cote boostée est à peu près à sa valeur (avantage ${spct(ev1)}), mais l'avantage n'est pas assez sûr : ${spct(evl)} dans le cas prudent.`
+    : `Même boostée, la cote reste sous sa vraie valeur (${spct(ev1)}) : le bookmaker garde l'avantage.`;
+  const stake = cls==="ok" && k>0 ? `<p class="note">Mise conseillée : ${num(k*100,1)} % de ta bankroll${bankroll?` (${num(k*bankroll)} €)`:""}. Les boosts ont souvent une mise maximale : si elle est plus basse, mise le maximum autorisé.</p>` : "";
+  const parts = BST.conds.length>1 ? `<p class="note">Chaque condition seule : ${BST.conds.map(c=>{const q=boostProb(ev,[c]); return `${esc(CT[c.t])} ${q.err?"–":pct(q.p)}`;}).join(" ; ")}. Les conditions liées (un buteur et la victoire de son équipe, par exemple) sont calculées ensemble, pas multipliées.</p>` : "";
+  return `<div class="verdict ${cls}"><h3>${title}</h3><p style="margin:0">${txt}</p>${h}${stake}${parts}</div>`;
+}
+function boostBlock(){
+  const L=DATA.boost||[]; let h=`<p class="lead">${LEAD.boost}</p>`;
+  if(!L.length) return h+`<div class="empty"><h2>Aucun match à évaluer</h2><p>L'outil couvre les matchs des 4 prochains jours dès que leurs cotes sont relevées.</p></div>`;
+  const ev=bstEvent();
+  h += `<div class="tool" id="boost"><div class="hd"><label class="f" for="bst-ev">Match</label><select id="bst-ev" class="wide">${L.map(e=>opt(e.event,`${e.match} (${LG[e.league]||e.league}, ${when(e.start)})`,BST.event)).join("")}</select>
+    <div class="when" style="margin-top:6px">Chances tirées ${ev.source==="Pinnacle"?"des prix de Pinnacle (le bookmaker de référence)":ev.source==="Elo"?"du modèle Elo des clubs européens":"de notre modèle statistique"}${(ev.players||[]).length?`, ${ev.players.length} buteurs cotés`:""}.</div></div>`;
+  BST.conds.forEach((c,i)=>{ h += `<div class="cond" data-i="${i}"><select data-f="t">${Object.entries(CT).map(([k,v])=>opt(k,v,c.t)).join("")}</select>${condFields(c,ev)}${BST.conds.length>1?`<button data-del="${i}">Retirer</button>`:""}</div>`; });
+  h += `<div class="ft">${BST.conds.length<5?`<button class="btn ghost" id="bst-add" style="margin:0">Ajouter une condition</button>`:""}<div><label class="f" for="bst-o">Cote boostée</label><input id="bst-o" inputmode="decimal" placeholder="3,50" value="${esc(BST.odds)}"></div></div></div>
+    <div id="bst-res">${boostResult()}</div>`;
+  h += `<h2 class="sec">Fiche des équipes</h2>${teamSheet(ev.event,ev.home,ev.away)||`<p class="note">Pas de fiche pour ce match.</p>`}`;
+  return h + `<p class="note">La chance d'un buteur vient des cotes des bookmakers, marge retirée ; sa part des buts de son équipe en est déduite, ce qui permet de combiner « il marque » et « son équipe gagne » sans les multiplier comme s'ils étaient indépendants. Vérifie que la composition du pari correspond exactement à celle du bookmaker.</p>`;
+}
+function bindBoost(){
+  const ev=bstEvent(); if(!ev) return;
+  const s=$("#bst-ev"); if(s) s.onchange=()=>{ BST.event=s.value; const e=bstEvent(); BST.conds=BST.conds.map(c=>c.t==="pl"?{t:"pl",...condDefault("pl",e)}:c); render(); };
+  document.querySelectorAll("#boost .cond").forEach(row=>{ const i=+row.dataset.i;
+    row.querySelectorAll("select[data-f]").forEach(sel=>sel.onchange=()=>{ const f=sel.dataset.f;
+      if(f==="t") BST.conds[i]={t:sel.value,...condDefault(sel.value,ev)}; else BST.conds[i][f]=sel.value; render(); });
+    const d=row.querySelector("[data-del]"); if(d) d.onclick=()=>{ BST.conds.splice(i,1); render(); }; });
+  const a=$("#bst-add"); if(a) a.onclick=()=>{ BST.conds.push({t:"tot",...condDefault("tot",ev)}); render(); };
+  const o=$("#bst-o"); if(o) o.oninput=()=>{ BST.odds=o.value; $("#bst-res").innerHTML=boostResult(); };
+}
 
 function omBlock(){
   const O = DATA.oddsmaker||{}, B = O.bilan||{}, T = Object.entries(B.types||{}).sort((a,b)=>b[1].n-a[1].n), C = O.cotes||[], BT = O.test_passé;
@@ -390,9 +600,10 @@ async function load(){
     const c = DATA.status?.["dernières cotes"];
     $("#upd").innerHTML = `Mis à jour ${ago(DATA.generated_at)}<br><span title="Dernier relevé des cotes">Cotes ${c?ago(c):"–"}</span>`;
     for(const k of ["stats","errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
+    const nb=$("#n-boost"); if(nb) nb.textContent=(DATA.boost||[]).length;
     $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
   }catch(e){ $("#upd").textContent = "Hors connexion"; }
-  render();
+  if(!(view==="boost" && document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost"))) render();
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
 }
 document.querySelectorAll("nav button").forEach(x=>x.onclick=()=>{ view=x.dataset.v; try{localStorage.setItem("v",view)}catch(e){}; history.replaceState(null,"","#"+view); render(); window.scrollTo(0,0); });

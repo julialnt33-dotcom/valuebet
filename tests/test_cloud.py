@@ -328,9 +328,79 @@ def test_elo_find_names():
           "Man City": {"elo": 1980, "country": "ENG", "level": 1}, "Man United": {"elo": 1800, "country": "ENG", "level": 1},
           "Atlético": {"elo": 1910, "country": "ESP", "level": 1}, "PSG": {"elo": 2000, "country": "FRA", "level": 1},
           "Sporting": {"elo": 1850, "country": "POR", "level": 1},
-          "Slovan Liberec": {"elo": 1556, "country": "CZE", "level": 1}, "Slovan Bratislava": {"elo": 1620, "country": "SVK", "level": 1}}
+          "Slovan Liberec": {"elo": 1556, "country": "CZE", "level": 1}, "Bratislava": {"elo": 1620, "country": "SVK", "level": 1}}
     assert elo.find("Inter Milan", rt) == "Internazionale"
     assert elo.find("Manchester City", rt) == "Man City" and elo.find("Manchester United", rt) == "Man United"
     assert elo.find("Atlético Madrid", rt) == "Atlético" and elo.find("Paris Saint Germain", rt) == "PSG"
     assert elo.find("Sporting Lisbon", rt) == "Sporting"
-    assert elo.find("ŠK Slovan Bratislava", rt) == "Slovan Bratislava"
+    assert elo.find("ŠK Slovan Bratislava", rt) == "Bratislava"
+
+
+def test_opening_odds_and_interest_index():
+    import sqlite3
+    from datetime import datetime, timedelta
+    from valuebet import cloud, board_engine
+    from valuebet.boards import Quote
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(cloud.SCHEMA)
+    con.execute("INSERT INTO c_events VALUES('e','soccer_epl','A','B','2026-12-10T20:00:00',NULL)")
+    t1, t2 = "2026-12-09T08:00:00", "2026-12-09T18:00:00"
+    q1 = [Quote("e", "ps3838", "MATCH_RESULT", "FULL_TIME", "", o, o, x, t1) for o, x in (("HOME", 2.0), ("DRAW", 3.6), ("AWAY", 4.0))]
+    op = cloud.record_open(con, q1)
+    q2 = [Quote("e", "ps3838", "MATCH_RESULT", "FULL_TIME", "", o, o, x, t2) for o, x in (("HOME", 1.85), ("DRAW", 3.7), ("AWAY", 4.6))]
+    op = cloud.record_open(con, q2)
+    key = ("e", "MATCH_RESULT", "FULL_TIME", "", "HOME")
+    assert op[key]["ps3838"] == 2.0 and 0.45 < op[key]["pin"] < 0.5          # première cote gardée
+    now = datetime(2026, 12, 9, 19)
+    ev = {"e": {"home": "A", "away": "B", "league": "soccer_epl", "start": datetime(2026, 12, 10, 20)}}
+    qs = q2 + [Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 2.05, t2),
+               Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "DRAW", "N", 3.3, t2),
+               Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 3.6, t2)]
+    res = board_engine.evaluate(qs, ev, {}, now, {"open": op})
+    b = next(x for x in res["stats"] if x.outcome == "HOME" and x.book == "betclic")
+    assert b.pin_move is not None and b.pin_move > 0.01 and b.margin is not None and b.margin > 0
+    assert b.interest == 100.0 and b.liquidity == "grand · principal"
+
+
+def test_team_profile_from_history():
+    from datetime import datetime
+    from valuebet.sources import football_data
+    from valuebet.team_stats import TeamStats
+    df = football_data.load("DEMO")
+    ts = TeamStats(df, datetime(2026, 12, 1))
+    t = ts.teams[0]
+    p = ts.profile(t, "home")
+    assert p and len(p["forme5"]) == 5 and set(p["forme5"]) <= set("VND") and 0 <= p["points10"] <= 3
+    assert p["repos_jours"] >= 0 and len(p["derniers"]) == 5
+    other = next(x for x in ts.teams if x != t)
+    assert isinstance(ts.h2h(t, other), list)
+
+
+def test_reliability_metrics():
+    from valuebet import learning
+    rows = [{"league": "soccer_epl", "cat": "Pinnacle · résultat", "prob": 0.5, "odds": 2.1, "won": w, "clv": 0.02}
+            for w in (1, 0, 1, 1, 0, 0, 1, 0, 1, 0)]
+    r = learning.reliability(rows)
+    g = r["global"]
+    assert g["vérifiés"] == 10 and g["brier"] == 0.25 and abs(g["roi"] - (5 * 1.1 - 5) / 10) < 1e-9 and g["clv"] == 0.02
+    assert r["calibration"][0]["observé"] == 0.5 and "soccer_epl" in r["championnats"]
+
+
+def test_boost_tool_export():
+    from datetime import datetime, timedelta
+    from valuebet import boost_tool
+    from valuebet.boards import Quote
+    from valuebet.oddsmaker.model import half_matrix
+    from valuebet.oddsmaker.markets import MatchProbs
+    now = datetime(2026, 12, 9, 12)
+    m1, m2 = half_matrix(0.7, 0.5, -0.05), half_matrix(0.9, 0.6, -0.05)
+    mp = MatchProbs(m1, m2, (0.7, 0.5), (0.9, 0.6))
+    ev = {"e": {"home": "A", "away": "B", "league": "soccer_epl", "start": now + timedelta(days=1)}}
+    qs = [Quote("e", b, "ANYTIME_GOALSCORER", "FULL_TIME", "", "p:x", "Buteur : X Y", o, now.isoformat())
+          for b, o in (("betclic", 2.2), ("winamax", 2.4), ("unibet-fr", 2.3))]
+    out = boost_tool.export(ev, qs, {"e": mp}, {}, now)
+    assert len(out) == 1 and out[0]["source"] == "OddsMaker" and len(out[0]["ft"]) == 8
+    assert abs(sum(map(sum, out[0]["ft"])) - 1) < 0.01
+    pl = out[0]["players"][0]
+    assert pl["name"] == "X Y" and abs(pl["p"] - 0.82 / 2.3) < 1e-3

@@ -81,10 +81,13 @@ def find(name: str, ratings: dict, country: str | None = None) -> str | None:
         if nk == n or ALIASES.get(nk) == n or (ALIASES.get(nk) and same_team(ALIASES[nk], name)):
             return k
     hits = [k for k in cands if same_team(k, name) or (ALIASES.get(normalize(k)) and same_team(ALIASES[normalize(k)], name))]
+    toks = set(n.split())
+    key = max(toks, key=len) if toks else ""
+    if len(key) >= 5:          # ex. « ŠK Slovan Bratislava » : tout club dont le nom contient « bratislava »
+        hits += [k for k in cands if key in normalize(k).split() and k not in hits]
     if not hits:
         return None
     # plusieurs candidats (« Slovan Bratislava » / « Slovan Liberec ») : le plus de mots en commun, puis le plus proche
-    toks = set(n.split())
 
     def score(k):
         nk = normalize(ALIASES.get(normalize(k), k))
@@ -93,7 +96,6 @@ def find(name: str, ratings: dict, country: str | None = None) -> str | None:
     best = max(hits, key=score)
     # le mot le plus distinctif du nom (le plus long : « bratislava », pas « slovan ») doit se retrouver, sinon il
     # faut une forte ressemblance d'ensemble
-    key = max(toks, key=len) if toks else ""
     nb = normalize(ALIASES.get(normalize(best), best))
     if key and key not in nb.split() and SequenceMatcher(None, n, nb).ratio() < 0.75:
         return None
@@ -234,10 +236,13 @@ def daily(con, now: datetime, weekly_fit: bool = True) -> dict:
                 if len(df):
                     frames[code] = df[df["date"] >= now - timedelta(days=500)]
             snaps = snapshots((now - timedelta(days=500)).date(), (now - timedelta(days=1)).date())
-            p = fit(history(frames, snaps))
-            p["at"] = now.isoformat()
-            db.kv_set(con, "elo_params", p)
-            rep["ajustement"] = {k: v for k, v in p.items() if k != "at"}
+            q = fit(history(frames, snaps))
+            if q.get("raison"):               # données manquantes (site injoignable) : on garde l'ajustement précédent
+                rep["ajustement"] = f"reporté : {q.get('n') or 0} matchs seulement"
+            else:
+                q["at"] = now.isoformat()
+                db.kv_set(con, "elo_params", q)
+                rep["ajustement"] = {k: v for k, v in q.items() if k != "at"}
         except Exception as e:
             log.exception("Elo : ajustement en échec")
             rep["ajustement"] = f"erreur : {e}"

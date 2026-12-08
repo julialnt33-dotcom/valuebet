@@ -35,6 +35,7 @@ STALE_H = 8
 SIGMA = {"buts": 0.15, "résultat": 0.18, "handicaps et écarts": 0.20, "scores et combinés": 0.25,
          "déroulé du match": 0.22, "tirs": 0.25}
 MAX_PER_MATCH = 2
+ELO_EXTRA = 0.05           # modèle Elo (coupes d'Europe) moins précis qu'OddsMaker : marge d'erreur élargie
 # Au-delà de +35 % d'avantage, l'écart vient presque toujours de ce que les stats ignorent (blessures, effectif
 # changé, vrai niveau d'un promu) et non d'une erreur du bookmaker : ces paris sont écartés.
 MAX_EDGE = 0.35
@@ -90,13 +91,14 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
         p = mp.prob(q.market, q.period, q.line, q.outcome, e["home"], e["away"])
         if p is None or not MIN_PROB <= p <= 0.97:
             continue
-        p_adj, _ = applier.adjust(q.market, q.period, p) if applier is not None else (p, None)
+        is_elo = hasattr(mp, "elo")       # coupe d'Europe : modèle Elo, sans les corrections apprises par OddsMaker
+        p_adj, _ = applier.adjust(q.market, q.period, p) if applier is not None and not is_elo else (p, None)
         if p_adj is None:          # type de pari où le modèle a été coupé par son auto-contrôle
             continue
         g = group(q.market, q.period)
         if g.split(" · ")[0] in EXCLUDED:
             continue
-        sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0)
+        sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (ELO_EXTRA if is_elo else 0.0)
         p_low = _sig(_logit(p_adj) - sigma)
         value, value_low = q.odds * p_adj - 1, q.odds * p_low - 1
         if value_low < need(q.odds) or value > WILD_MAX:
@@ -108,6 +110,8 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             "start": e["start"].isoformat(), "label": q.label, "book": q.book, "book_name": TARGETS[q.book],
             "odds": q.odds, "prob": round(p_adj, 4), "prob_low": round(p_low, 4), "fair_odds": round(1 / p_adj, 2),
             "value": round(value, 4), "value_low": round(value_low, 4), "type": g, "fetched_at": q.fetched_at,
+            "model": "Elo ClubElo" if is_elo else "OddsMaker",
+            "elo": list(mp.elo) if is_elo else None,
             "pinnacle": round(ref, 4) if ref else None,
             "market_agrees": (q.odds * ref > 1.0) if ref else None,
             "score": _growth(p_low, q.odds),

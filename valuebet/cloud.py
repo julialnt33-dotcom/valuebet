@@ -32,7 +32,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track
+from . import stats_picks, stats_track, elo, boost_tool, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .teams import match_team, same_team
@@ -303,6 +303,10 @@ def matrices(con, idx: EventIndex, events: dict) -> dict:
     except Exception:
         log.exception("OddsMaker indisponible, retour au modèle de buts")
         out = {}
+    try:                     # coupes d'Europe : modèle Elo (ClubElo), clubs de championnats différents
+        out.update({k: v for k, v in elo.match_probs(con, {i: e for i, e in events.items() if i not in out}).items()})
+    except Exception:
+        log.exception("Modèle Elo indisponible")
     for eid, e in events.items():
         if eid in out:
             continue
@@ -344,6 +348,28 @@ def implied_models(con, quotes: list) -> dict:
     return out
 
 
+def record_open(con, quotes: list) -> dict:
+    """Première cote vue de chaque pari chez chaque bookmaker, et première probabilité Pinnacle sans marge
+    (principe 6 : mouvement des cotes de l'ouverture au coup d'envoi). Renvoie {pari: {bookmaker: cote, "pin": p}}."""
+    con.execute("CREATE TABLE IF NOT EXISTS c_open (event TEXT, market TEXT, period TEXT, line TEXT, outcome TEXT,"
+                " book TEXT, odds REAL, p REAL, at TEXT, PRIMARY KEY (event, market, period, line, outcome, book))")
+    rows = [(q.event, q.market, q.period, q.line, q.outcome, q.book, q.odds, None, q.fetched_at) for q in quotes]
+    ps = [q for q in quotes if q.book == board_engine.SHARP]
+    at = {q.event: q.fetched_at for q in ps}
+    rows += [(*sel, "pin", None, b[board_engine.SHARP], at.get(sel[0], "")) for sel, b in board_engine.no_vig(ps).items()
+             if board_engine.SHARP in b]
+    con.executemany("INSERT OR IGNORE INTO c_open VALUES(?,?,?,?,?,?,?,?,?)", rows)
+    con.execute("DELETE FROM c_open WHERE event NOT IN (SELECT id FROM c_events)")
+    out = defaultdict(dict)
+    evs = {q.event for q in quotes}
+    for r in db.rows(con, "SELECT * FROM c_open"):
+        if r["event"] in evs:
+            out[(r["event"], r["market"], r["period"], r["line"], r["outcome"])][r["book"]] = \
+                r["p"] if r["book"] == "pin" else r["odds"]
+    con.commit()
+    return out
+
+
 def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> dict:
     now = utcnow()
     events = {k: v for k, v in idx.events.items() if v["start"] > now}
@@ -363,10 +389,15 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
     if learner is not None:
         cfg.update({k: v for k, v in learner.weights.items() if k.startswith("w_")})
     cfg["implied"] = implied_models(con, quotes)
+    try:
+        cfg["open"] = record_open(con, quotes)
+    except Exception:
+        log.exception("Cotes d'ouverture indisponibles")
     cfg["om"] = om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS)
     mps = matrices(con, idx, events)
     res = board_engine.evaluate(quotes, events, mps, now, cfg)
     res["_om"] = (events, {k: v for k, v in mps.items() if hasattr(v, "prob")}, quotes, cfg["implied"])
+    res["_mps"] = mps
     return res
 
 
@@ -448,6 +479,9 @@ def final_scores(con, events: set[str]) -> dict:
         e = e[0]
         code = LEAGUES.get(e["league"], {}).get("fd")
         if not code:
+            sc = _oa_score(con, e)
+            if sc:
+                out[eid] = sc
             continue
         if code not in frames:
             try:
@@ -470,6 +504,41 @@ def final_scores(con, events: set[str]) -> dict:
                     pass
                 break
     return out
+
+
+def _oa_score(con, e) -> tuple | None:
+    """Score final d'un match sans fichier football-data (Ligue des champions) : endpoint « scores » de The Odds API
+    (2 crédits, 3 derniers jours), interrogé au plus une fois toutes les 6 h par compétition."""
+    key = os.environ.get("ODDS_API_KEY")
+    if not key:
+        return None
+    lg = e["league"]
+    cache = db.kv_get(con, f"oa_scores:{lg}") or {}
+    if cache.get("at", "") < (utcnow() - timedelta(hours=6)).isoformat():
+        try:
+            r = requests.get(f"https://api.the-odds-api.com/v4/sports/{lg}/scores", timeout=30,
+                             params={"apiKey": key, "daysFrom": 3, "dateFormat": "iso"})
+            if r.status_code == 200:
+                if r.headers.get("x-requests-remaining"):
+                    db.kv_set(con, "oddsapi_remaining", int(float(r.headers["x-requests-remaining"])))
+                games = [{"home": g["home_team"], "away": g["away_team"], "t": g["commence_time"],
+                          "s": {x["name"]: x["score"] for x in (g.get("scores") or [])}}
+                         for g in r.json() if g.get("completed") and g.get("scores")]
+                old = {(g["home"], g["t"]): g for g in cache.get("games", [])}
+                old.update({(g["home"], g["t"]): g for g in games})
+                cache = {"at": utcnow().isoformat(), "games": list(old.values())[-200:]}
+                db.kv_set(con, f"oa_scores:{lg}", cache)
+        except Exception:
+            log.exception("Scores The Odds API indisponibles")
+    start = datetime.fromisoformat(e["start"])
+    for g in cache.get("games", []):
+        if abs((_utc(g["t"]) - start).total_seconds()) <= 3 * 3600 and same_team(g["home"], e["home"]) \
+                and same_team(g["away"], e["away"]):
+            try:
+                return int(g["s"][g["home"]]), int(g["s"][g["away"]]), None, None
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
 
 
 def settle(con, scores: dict) -> int:
@@ -516,7 +585,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
-            "statpicks_bilan": stats_track.summary(con),
+            "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []), "teams": res.get("teams", {}),
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API · Résultats : football-data.co.uk",
@@ -526,7 +595,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
                           "test_passé": db.kv_get(con, "om_backtest")}}
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / "data.json.tmp"
-    tmp.write_text(json.dumps(data, ensure_ascii=False, default=str))
+    tmp.write_text(json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":")))
     tmp.replace(out / "data.json")
 
 
@@ -567,6 +636,16 @@ def run(out: Path) -> dict:
         except Exception as e:
             log.exception("OddsMaker : entraînement en échec")
             status["étapes"]["OddsMaker"] = f"erreur : {e}"
+    # Ligue des champions : notes Elo du jour (ClubElo) et réajustement hebdomadaire du modèle
+    if db.kv_get(con, "elo_day") != f"{now:%Y-%m-%d}":
+        try:
+            rep = elo.daily(con, now)
+            status["étapes"]["Elo (coupes d'Europe)"] = rep
+            if isinstance(rep.get("notes"), int) or "notes" not in rep:   # notes du jour lues : rien à refaire
+                db.kv_set(con, "elo_day", f"{now:%Y-%m-%d}")
+        except Exception as e:
+            log.exception("Elo : mise à jour en échec")
+            status["étapes"]["Elo (coupes d'Europe)"] = f"erreur : {e}"
     # correction du biais « outsider » des stats (onglet Stats), réapprise chaque semaine sur les résultats réels
     st = db.kv_get(con, "om_stretch") or {}
     if not st.get("at") or datetime.fromisoformat(st["at"]) < now - timedelta(days=om_stretch.REFIT_DAYS):
@@ -645,7 +724,8 @@ def run(out: Path) -> dict:
     om_events, om_mps, om_quotes, om_imps = res.pop("_om")
     om_pub = []
     try:
-        status["étapes"]["OddsMaker cotes figées"] = om_tracker.freeze(con, om_events, om_mps, om_quotes, utcnow(),
+        om_only = {k: v for k, v in om_mps.items() if not hasattr(v, "elo")}   # l'auto-contrôle juge OddsMaker seul
+        status["étapes"]["OddsMaker cotes figées"] = om_tracker.freeze(con, om_events, om_only, om_quotes, utcnow(),
                                                                          db.kv_get(con, "om_version") or "om", om_imps)
         nv = board_engine.no_vig([q for q in om_quotes if q.book == board_engine.SHARP])
         om_pub = om.published(con, om_events, om_mps, {s: b[board_engine.SHARP] for s, b in nv.items()})
@@ -673,6 +753,20 @@ def run(out: Path) -> dict:
     except Exception:
         log.exception("Onglet « selon les stats » en échec")
         res["statpicks"] = []
+    # outil « Évaluer une cote boostée » (grilles de scores, buteurs) et fiches statistiques des équipes
+    all_mps = res.pop("_mps", {})
+    try:
+        res["boost"] = boost_tool.export(om_events, om_quotes, all_mps, om_imps, utcnow())
+    except Exception:
+        log.exception("Outil boosts en échec")
+        res["boost"] = []
+    try:
+        shown = {b.event for b in res["stats"][:30] + res["errors"][:30] + res["play"]} | \
+                {c["event"] for c in res.get("statpicks", [])} | {x["event"] for x in res["boost"]}
+        res["teams"] = team_stats.profiles(con, om_events, shown, utcnow())
+    except Exception:
+        log.exception("Fiches équipes en échec")
+        res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
     status["étapes"]["pronostics suivis (nouveaux)"] = learning.record(con, res["stats"] + res["errors"], res["play"], utcnow())
