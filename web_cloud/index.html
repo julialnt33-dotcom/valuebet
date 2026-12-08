@@ -185,7 +185,6 @@ footer summary{cursor:pointer}
       <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
       <button data-v="statpicks">Stats<span class="n" id="n-statpicks">–</span></button>
       <button data-v="boost">Cotes boostées<span class="n" id="n-boost">–</span></button>
-      <button data-v="om">Nos cotes</button>
       <button data-v="learn">Progrès</button>
     </nav>
   </div>
@@ -200,8 +199,9 @@ const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replac
 const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
 const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-const VIEWS=["play","statpicks","boost","om","learn"];
-let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{const v=localStorage.getItem("v");return VIEWS.includes(v)?v:"play"}catch(e){return "play"}})();      // onglet supprimé : retour à « À jouer »
+const VIEWS=["play","statpicks","boost","learn"];
+const OLD={om:"learn",errors:"boost",stats:"play"}, fromHash=()=>{ const v=location.hash.slice(1); return OLD[v]||(VIEWS.includes(v)?v:null); };      // anciens onglets
+let DATA=null, view=fromHash() || (()=>{try{const v=localStorage.getItem("v");return OLD[v]||(VIEWS.includes(v)?v:"play")}catch(e){return "play"}})();      // onglet supprimé : retour à « À jouer »
 let showPanel=false;
 let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
 
@@ -273,16 +273,15 @@ const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
   boost:"Toutes les cotes boostées de football lues chez <b>Unibet et Winamax</b>, jugées une par une. ValueBet calcule la vraie chance du pari, la compare à la cote et te dit s'il faut la jouer, et avec quelle part de ta bankroll. Un boost reste souvent moins bon que sa vraie valeur.",
   statpicks:"Les <b>30 paris les plus intéressants</b> d'après les statistiques des équipes, du nº 1 (le plus intéressant) au nº 30. Un même match peut en avoir plusieurs. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. L'étiquette rouge signale que Pinnacle, plus précis que nos stats, n'est pas d'accord : sois prudent.",
-  om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
-  learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
+  learn:"Est-ce que ValueBet voit juste ? Chaque pari proposé est suivi jusqu'au résultat, puis l'outil corrige ses chances et ses mises."
 };
 
 function render(){
   document.querySelectorAll("nav button").forEach(x=>{ x.classList.toggle("on", x.dataset.v===view); x.setAttribute("aria-current", x.dataset.v===view?"page":"false"); });
+  const nv=$("nav"), on=$("nav button.on"); if(on) nv.scrollLeft = Math.max(0, on.offsetLeft+on.offsetWidth-nv.offsetLeft-nv.clientWidth);      // onglet actif toujours visible
   if(!DATA){ $("#main").innerHTML=`<div class="empty"><h2>Chargement</h2><p>Récupération des dernières cotes.</p></div>`; return; }
   let h = showPanel ? pushPanel() : "";
   if(view==="learn"){ h += learnBlock(); }
-  else if(view==="om"){ h += omBlock(); }
   else if(view==="statpicks"){ h += statBlock(); }
   else if(view==="boost"){ h += boostBlock(); }
   else {
@@ -301,6 +300,7 @@ function render(){
     <details><summary>État technique du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(DATA.status||{},null,1))}</pre></details></footer>`;
   $("#main").innerHTML = h;
   bindPanel(); if(view==="boost") bindBoost();
+  document.querySelectorAll("details.fold").forEach(d=>d.ontoggle=()=>{ OPEN[d.dataset.k]=d.open; });
   document.querySelectorAll(".seg button").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
   document.querySelectorAll(".slip,.row,.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ bankroll=+b.value||0; try{localStorage.setItem("bankroll",bankroll)}catch(e){}; render(); };
@@ -320,19 +320,36 @@ const LVL = {"débutant":"Il commence : il lui faut une cinquantaine de pronosti
   "en apprentissage":"Il accumule des preuves et corrige les types de paris où il se trompe.",
   "fiable":"Plus de 300 pronostics vérifiés, et des cotes qui battent le marché en moyenne.",
   "à surveiller":"En moyenne, ses cotes ne battent pas encore le marché juste avant le match : il réduit ses mises en conséquence."};
+const OM_LEAD = "OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. Chaque cote est figée avant le match puis vérifiée : son poids monte là où il voit juste, et il est coupé là où il se trompe.";
+const OPEN = {};       // menus ouverts, gardés ouverts quand la page se rafraîchit
+const fold = (id, title, body) => body ? `<details class="more fold" data-k="${id}"${OPEN[id]?" open":""}><summary>${title}</summary>${body}</details>` : "";
+function scoreBoard(){
+  const S=DATA.summary||{}, T=DATA.statpicks_bilan||{}, B=DATA.boosts_bilan||{}, sum=(...x)=>x.filter(Boolean).reduce((a,b)=>({suivis:a.suivis+b.suivis,réglés:a.réglés+b.réglés,gagnés:a.gagnés+b.gagnés,prévus:a.prévus+b.prévus,bénéfice_unités:a.bénéfice_unités+b.bénéfice_unités}),{suivis:0,réglés:0,gagnés:0,prévus:0,bénéfice_unités:0});
+  const st=sum(T["normaux"]?.tous, T["Ligue des champions (modèle Elo)"]?.tous), bo=sum(B["jouer"]), no=sum(B["éviter"]);
+  const gain=(x,u)=>`<td class="num" style="color:${x>=0?"var(--turf)":"var(--red)"}">${x>0?"+":""}${num(x,u==="%"?1:2)} ${u}</td>`;
+  const row=(n,d,wait,won,plan,g)=>`<tr><td><b>${n}</b><br><span class="when">${wait} en attente</span></td><td class="num">${d?`${won} / ${d}`:"–"}</td><td class="num">${d&&plan!=null?num(plan,1):"–"}</td>${d?g:`<td class="num">–</td>`}</tr>`;
+  const few=Math.max(S.paris||0, st.réglés, bo.réglés)<100;
+  return `<h2 class="sec" style="margin-top:10px">Le bilan, onglet par onglet</h2><table><tr><th>Onglet</th><th>Gagnés</th><th>Prévus</th><th>Résultat</th></tr>
+    ${row("À jouer",S.paris||0,S.en_attente||0,S["gagnés"]||0,null,gain(S["bénéfice_pct_bankroll"]||0,"%"))}
+    ${row("Stats",st.réglés,st.suivis-st.réglés,st.gagnés,st.prévus,gain(st.bénéfice_unités,"u"))}
+    ${row("Boosts « À jouer »",bo.réglés,bo.suivis-bo.réglés,bo.gagnés,bo.prévus,gain(bo.bénéfice_unités,"u"))}
+    ${no.suivis?row("Boosts « À éviter »",no.réglés,no.suivis-no.réglés,no.gagnés,no.prévus,gain(no.bénéfice_unités,"u")):""}</table>
+    <p class="note">« À jouer » est en % de bankroll, avec les mises conseillées. Les autres sont en unités (u) : 1 unité misée sur chaque pari. « Prévus » : le nombre de paris gagnés que l'outil annonçait.${few?" <b>Il y a encore trop peu de paris terminés pour conclure</b> : il en faut au moins une centaine par ligne.":""}${no.suivis?" Pour les boosts « À éviter », une perte montre que l'outil a eu raison.":""}</p>`;
+}
 function learnBlock(){
   const L = DATA.learning||{}, lv = L.level||"débutant", cats = Object.entries(L.cats||{}).sort((a,b)=>b[1].n-a[1].n);
-  let h = `<p class="lead">${LEAD.learn}</p>
-  <section class="level"><h2>${esc(lv)}</h2><p>${esc(LVL[lv]||LVL["débutant"])}</p>
+  let h = `<p class="lead">${LEAD.learn}</p>${scoreBoard()}
+  <h2 class="sec">Ce que l'outil a appris</h2><section class="level"><h2>${esc(lv)}</h2><p>${esc(LVL[lv]||LVL["débutant"])}</p>
     <div class="line"><i style="width:${Math.max(1.5,Math.round((L.progress||0)*100))}%"></i></div><small>${L["n_vérifiés"]||0} pronostics vérifiés sur les 300 visés</small></section>
   <div class="kpis"><div><b>${L.n_suivis??0}</b><span>pronostics suivis</span></div>
     <div><b>${L.réussite!=null?pct(L.réussite):"–"}</b><span>réussite réelle${L.prévue!=null?`, ${pct(L.prévue)} prévue`:""}</span></div>
     <div><b style="color:${(L.clv||0)>=0?"var(--turf)":"var(--red)"}">${L.clv!=null?spct(L.clv):"–"}</b><span>valeur face à la cote d'avant-match</span></div>
-    <div><b>${L.conseillés_réussite!=null?pct(L.conseillés_réussite):"–"}</b><span>paris conseillés gagnés</span></div></div>
+    <div><b style="color:${(L["fiabilité"]?.global?.roi||0)>=0?"var(--turf)":"var(--red)"}">${spct(L["fiabilité"]?.global?.roi)}</b><span>rendement de tous les pronostics, à mise égale</span></div></div>
   <p class="note">La valeur face à la cote d'avant-match compare la cote prise à la vraie chance du pari juste avant le coup d'envoi. Positive, elle montre que le modèle bat le marché, même quand le résultat ne suit pas : sur quelques matchs, la chance pèse lourd.</p>`;
   if(L.weights) h += `<p class="note">Mélange appris : Pinnacle ${pct(L.weights.w_sharp)}, modèle ${pct(L.weights.w_model)}, autres bookmakers ${pct(L.weights.w_cons)}, sur ${L.weights.n} pronostics.</p>`;
+  let types="";
   if(cats.length){
-    h += `<h2 class="sec">Par type de pari</h2><div class="list">`+
+    types = `<p class="note">« Mis de côté » : l'outil perdait de la valeur sur ce type de pari, il ne le propose plus.</p><div class="list">`+
     cats.map(([k,c])=>{ const [src,grp]=k.split(" · "); let act;
       if(c.disabled) act=`<span class="t down">Mis de côté</span>`;
       else { const a=[]; if(Math.abs(c.delta)>=0.02) a.push(`chances ${c.delta>0?"relevées":"baissées"}`); if(Math.abs(c.trust-1)>=0.05) a.push(`mises ×${num(c.trust)}`);
@@ -341,7 +358,8 @@ function learnBlock(){
         <div class="odd"><b>${c.n}</b><span class="when">suivis</span></div>
         <div class="tags">${act}${c.réussite!=null?`<span class="t">Gagnés ${pct(c.réussite)} sur ${c.n_res}, ${pct(c.prévue)} prévus</span>`:""}${c.clv!=null?`<span class="t ${c.clv>=0?"up":"down"}">Avant-match ${spct(c.clv)} sur ${c.n_clv}</span>`:""}</div></div>`; }).join("")+`</div>`;
   } else h += `<div class="empty" style="margin-top:16px"><h2>Pas encore de match joué</h2><p>Les premiers bilans arrivent après les matchs du week-end.</p></div>`;
-  h += reliabilityBlock();
+  h += fold("types","Par type de pari",types) + fold("fiab","Précision détaillée, championnat par championnat",reliabilityBlock())
+    + fold("cotes","Nos propres cotes des prochains matchs",omCotes()) + fold("om","Auto-contrôle de notre modèle",omControl());
   return h + `<p class="note" style="margin-top:14px">Les résultats viennent de football-data.co.uk, publiés avec un ou deux jours de retard. Les paris sur les joueurs sont jugés seulement sur la cote d'avant-match.</p>`;
 }
 
@@ -355,7 +373,7 @@ function reliabilityBlock(){
   const head = `<tr><th></th><th>Vérifiés</th><th>Brier</th><th>Log loss</th><th>Rendement</th><th>CLV</th></tr>`;
   const lg = Object.entries(F.championnats||{}).sort((a,b)=>b[1].suivis-a[1].suivis);
   const ty = Object.entries(F.types||{}).filter(([k,m])=>m["vérifiés"]).sort((a,b)=>b[1]["vérifiés"]-a[1]["vérifiés"]).slice(0,10);
-  let h = `<h2 class="sec">Fiabilité du modèle</h2><p class="note">Brier et log loss mesurent l'écart entre les chances annoncées et les résultats (plus bas = mieux ; « marché » : la même mesure avec la cote prise, marge comprise). Le rendement est calculé à mise égale, 1 unité par pari. La CLV compare la cote prise à la vraie chance juste avant le match : positive, elle montre que le modèle bat le marché même quand les résultats ne suivent pas encore. Ces mesures pèsent dans l'indice d'intérêt de l'onglet Cotes, par type de pari et par championnat.</p>
+  let h = `<p class="note">Brier et log loss mesurent l'écart entre les chances annoncées et les résultats (plus bas = mieux ; « marché » : la même mesure avec la cote prise, marge comprise). Le rendement est calculé à mise égale, 1 unité par pari. La CLV compare la cote prise à la vraie chance juste avant le match : positive, elle montre que le modèle bat le marché même quand les résultats ne suivent pas encore. Ces mesures pèsent dans les mises conseillées, par type de pari et par championnat.</p>
   <div style="overflow-x:auto"><table>${head}${row("<b>Tous les pronostics</b>",F.global)}${lg.map(([k,m])=>row(esc(LG[k]||k),m)).join("")}</table></div>`;
   if(ty.length) h += `<div style="overflow-x:auto"><table>${head}${ty.map(([k,m])=>row(esc(catName(k)),m)).join("")}</table></div>`;
   if((F.calibration||[]).length) h += `<h2 class="sec">Calibration</h2><p class="note">Quand le modèle annonce entre 40 et 50 % de chances, les paris doivent passer à peu près 45 fois sur 100. Un écart durable est corrigé automatiquement.</p>
@@ -524,29 +542,25 @@ function bindBoost(){
   const o=$("#bst-o"); if(o) o.oninput=()=>{ BST.odds=o.value; $("#bst-res").innerHTML=boostResult(); };
 }
 
-function omBlock(){
-  const O = DATA.oddsmaker||{}, B = O.bilan||{}, T = Object.entries(B.types||{}).sort((a,b)=>b[1].n-a[1].n), C = O.cotes||[], BT = O.test_passé;
+function omCotes(){
+  const C=(DATA.oddsmaker||{}).cotes||[], cols=["1","N","2","+2,5","2 marquent","MT 1","MT N","MT 2"];
+  if(!C.length) return "";
+  return `<p class="note">${OM_LEAD}</p><p class="note">En petit : Pinnacle sans sa marge, quand il cote le pari. Un écart net signale un désaccord à surveiller, pas forcément une erreur.</p>
+    <div style="overflow-x:auto"><table><tr><th>Match</th>${cols.map(c=>`<th class="num">${c}</th>`).join("")}</tr>${C.slice(0,40).map(m=>`<tr><td style="min-width:150px">${esc(m.match)}<br><span class="when">${when(m.start)} · buts attendus ${num(m.buts_attendus[0],1)}–${num(m.buts_attendus[1],1)}</span></td>${cols.map(c=>{const x=(m.cotes||{})[c]||{}; return `<td class="num"><b>${num(x.cote)}</b>${x.pinnacle?`<br><span class="when">${num(x.pinnacle)}</span>`:""}</td>`;}).join("")}</tr>`).join("")}</table></div>`;
+}
+function omControl(){
+  const O = DATA.oddsmaker||{}, B = O.bilan||{}, T = Object.entries(B.types||{}).sort((a,b)=>b[1].n-a[1].n), BT = O.test_passé, R=O.réglage||{};
   const cut = T.filter(([k,c])=>c.coupé).length;
-  let h = `<p class="lead">${LEAD.om}</p>
-  <div class="kpis"><div><b>${B.n_suivis??0}</b><span>cotes figées suivies</span></div><div><b>${B.n_vérifiés??0}</b><span>vérifiées au résultat</span></div>
+  let h = `<div class="kpis"><div><b>${B.n_suivis??0}</b><span>cotes figées suivies</span></div><div><b>${B.n_vérifiés??0}</b><span>vérifiées au résultat</span></div>
     <div><b>${T.length-cut}</b><span>types de paris utilisés</span></div><div><b style="color:${cut?"var(--red)":"inherit"}">${cut}</b><span>types coupés</span></div></div>`;
-  if(BT) h += `<section class="level"><h2>Test sur le passé</h2><p>${esc(BT.phrase||"")}</p></section>`;
-  if(C.length){
-    const cols=["1","N","2","+2,5","2 marquent","MT 1","MT N","MT 2"];
-    h += `<h2 class="sec">Nos cotes des prochains matchs</h2><p class="note">En petit : Pinnacle sans sa marge, quand il cote le pari. Un écart net signale un désaccord à surveiller, pas forcément une erreur.</p>
-    <div style="overflow-x:auto"><table><tr><th>Match</th>${cols.map(c=>`<th class="num">${c}</th>`).join("")}</tr>${C.slice(0,40).map(m=>`<tr><td>${esc(m.match)}<br><span class="when">${when(m.start)} · buts attendus ${num(m.buts_attendus[0],1)}–${num(m.buts_attendus[1],1)}</span></td>${cols.map(c=>{const x=(m.cotes||{})[c]||{}; return `<td class="num"><b>${num(x.cote)}</b>${x.pinnacle?`<br><span class="when">${num(x.pinnacle)}</span>`:""}</td>`;}).join("")}</tr>`).join("")}</table></div>`;
-  } else h += `<div class="empty" style="margin-top:16px"><h2>Pas encore de cotes</h2><p>OddsMaker s'entraîne lors de l'entretien quotidien, puis cote les matchs relevés.</p></div>`;
-  if(T.length){
-    h += `<h2 class="sec">Auto-contrôle par type de pari</h2><div class="list">`+T.map(([k,c])=>{
+  if(BT) h += `<p class="note"><b>Test sur le passé.</b> ${esc(BT.phrase||"")}</p>`;
+  if(T.length) h += `<div class="list">`+T.map(([k,c])=>{
       const etat = c.coupé ? `<span class="t down">Coupé : moins bon que le marché</span>` : `<span class="t ${c.poids>0.15?"up":""}">Poids ${pct(c.poids)} face au marché</span>`;
       const ll = c.ll_modèle!=null&&c.ll_marché!=null ? `<span class="t ${c.ll_modèle<=c.ll_marché?"up":"down"}">Erreur ${num(c.ll_modèle,3)} contre ${num(c.ll_marché,3)} pour le marché</span>` : "";
       return `<div class="row" style="cursor:default"><div><div class="bet">${esc(k)}</div><div class="when">gagnés ${pct(c.réussite)} pour ${pct(c.prévue)} prévus</div></div>
         <div class="odd"><b>${c.n}</b><span class="when">vérifiés</span></div><div class="tags">${etat}${ll}${Math.abs(c.correction)>=0.02?`<span class="t">Chances ${c.correction>0?"relevées":"baissées"}</span>`:""}</div></div>`; }).join("")+`</div>
-    <p class="note">« Erreur » : log loss, plus elle est basse mieux c'est. Le poids d'OddsMaker est celui qui rend le mélange avec le marché le plus juste sur les matchs passés, rapproché de 15 % tant qu'il y a peu de matchs.</p>`;
-  }
-  const R=O.réglage||{};
-  h += `<p class="note">Réglage en vigueur (${esc(O.version||"–")}) : demi-vie ${num(R.half_life,0)} jours, part des buts réels ${pct(R.alpha)} (le reste vient des tirs), niveau des promus ${num(R.promo,2)}. Il est remis en jeu chaque semaine et ne change que si un autre réglage fait mieux sur les matchs récents.${(O.historique||[]).length?" Derniers changements : "+O.historique.map(x=>esc(x.at.slice(0,10))+(x.retour?" (retour arrière)":"")).join(", ")+".":""}</p>`;
-  return h;
+    <p class="note">« Erreur » : log loss, plus elle est basse mieux c'est. Le poids de notre modèle est celui qui rend le mélange avec le marché le plus juste sur les matchs passés, rapproché de 15 % tant qu'il y a peu de matchs.</p>`;
+  return h + `<p class="note">Réglage en vigueur (${esc(O.version||"–")}) : demi-vie ${num(R.half_life,0)} jours, part des buts réels ${pct(R.alpha)} (le reste vient des tirs), niveau des promus ${num(R.promo,2)}. Il est remis en jeu chaque semaine et ne change que si un autre réglage fait mieux sur les matchs récents.${(O.historique||[]).length?" Derniers changements : "+O.historique.map(x=>esc(x.at.slice(0,10))+(x.retour?" (retour arrière)":"")).join(", ")+".":""}</p>`;
 }
 
 // ------------------------------------------------------------ application et notifications
@@ -609,7 +623,7 @@ function pushPanel(){
 function bindPanel(){ document.querySelectorAll(".panel [data-a]").forEach(b=>b.onclick=()=> b.dataset.a==="on"?enablePush():disablePush()); }
 $("#bell").onclick = ()=>{ showPanel=!showPanel; render(); window.scrollTo(0,0); };
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
-window.addEventListener("hashchange", ()=>{ const v=location.hash.slice(1); if(VIEWS.includes(v)){ view=v; render(); } });
+window.addEventListener("hashchange", ()=>{ const v=fromHash(); if(v){ view=v; render(); } });
 
 async function load(){
   try{
