@@ -33,6 +33,11 @@ jobs:
       - name: Installer
         run: pip install -q -r requirements-cloud.txt
 
+      - name: Navigateur pour la veille des cotes boostées
+        continue-on-error: true
+        timeout-minutes: 4
+        run: python -m playwright install --with-deps chromium-headless-shell > /dev/null
+
       - name: Reprendre l'état du passage précédent
         run: |
           mkdir -p live
@@ -59,6 +64,7 @@ jobs:
           DIRECT_UNIBET: ${{ vars.DIRECT_UNIBET || '1' }}
           DIRECT_WINAMAX: ${{ vars.DIRECT_WINAMAX || '1' }}
           BOOST_UNIBET: ${{ vars.BOOST_UNIBET || '1' }}
+          BOOST_WINAMAX: ${{ vars.BOOST_WINAMAX || '1' }}
           BOOST_COTEUR: ${{ vars.BOOST_COTEUR || '1' }}
           BANKROLL: ${{ vars.BANKROLL }}
           PLAY_MIN_STAKE: ${{ vars.PLAY_MIN_STAKE }}

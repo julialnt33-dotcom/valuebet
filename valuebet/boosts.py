@@ -29,7 +29,7 @@ from .teams import same_team
 log = logging.getLogger("valuebet.boosts")
 NAMES = {"betclic": "Betclic", "winamax": "Winamax", "unibet-fr": "Unibet"}
 HORIZON_D = 4
-CAP, KELLY, MIN_EDGE, MAX_EDGE, MIN_STAKE = 0.025, 0.25, 0.02, 0.35, 0.002
+CAP, KELLY, MIN_EDGE, MAX_EDGE, MAX_EDGE_OLD, MIN_STAKE = 0.025, 0.25, 0.02, 0.35, 1.0, 0.002
 SIGMA = {"Pinnacle": 0.10, "OddsMaker": 0.20, "Elo": 0.25, "modèle de buts": 0.25}     # comme l'outil manuel de l'onglet
 W_STATS = {"OddsMaker": 0.25, "Elo": 0.10}         # poids de nos statistiques face à Pinnacle (qui compte pour 1)
 RESULT = {"res", "nodraw", "dc", "mrg"}            # seules conditions où le modèle Elo a été validé
@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS c_boosts (id INTEGER PRIMARY KEY AUTOINCREMENT, book 
   stake_pct REAL, verdict TEXT, details TEXT, first_at TEXT, seen_at TEXT, notified INTEGER DEFAULT 0, result REAL,
   settled_at TEXT, UNIQUE(book, title, text));
 """
+
+
+
+
+def prepare(con) -> None:
+    con.executescript(SCHEMA)
+    if "gone_at" not in {r[1] for r in con.execute("PRAGMA table_info(c_boosts)")}:
+        con.execute("ALTER TABLE c_boosts ADD COLUMN gone_at TEXT")
 
 
 # ------------------------------------------------------------------ lecture du texte
@@ -553,7 +561,8 @@ def judge(odds: float, old: float | None, pr: dict) -> dict:
         low, p = min(low, _sig(_logit(1 / old) - (_logit(p) - _logit(low)))), 1 / old
     v, vl = p * odds - 1, low * odds - 1
     stake = round(min(CAP, max(0.0, vl / (odds - 1)) * KELLY), 4)
-    if v > MAX_EDGE:
+    # avantage énorme : suspect, sauf si le bookmaker affiche lui-même l'ancienne cote et qu'elle confirme notre chance (gros boost)
+    if v > (MAX_EDGE_OLD if old and p >= 0.75 / old else MAX_EDGE):
         verdict, stake = "vérifier", 0.0
     elif vl >= MIN_EDGE and stake >= MIN_STAKE:
         verdict = "jouer"
@@ -585,13 +594,20 @@ def player_quotes(quotes: list) -> dict:
 
 
 # ------------------------------------------------------------------ un passage
-def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: dict, now: datetime) -> dict:
-    """Enregistre les boosts lus, et (re)juge tous ceux encore affichés avec les chances du moment."""
+def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: dict, now: datetime, complete: set = frozenset()) -> dict:
+    """Enregistre les boosts lus, et (re)juge tous ceux encore affichés avec les chances du moment.
+
+    `complete` : bookmakers dont `found` est la liste entière ; leurs boosts absents viennent donc d'être retirés."""
     for b in found:
         con.execute("INSERT INTO c_boosts(book, title, text, odds, old, max_stake, start, first_at, seen_at) VALUES(?,?,?,?,?,?,?,?,?)"
                     " ON CONFLICT(book, title, text) DO UPDATE SET odds=excluded.odds, old=COALESCE(excluded.old, old),"
-                    " max_stake=COALESCE(excluded.max_stake, max_stake), start=COALESCE(excluded.start, start), seen_at=excluded.seen_at",
+                    " max_stake=COALESCE(excluded.max_stake, max_stake), start=COALESCE(excluded.start, start), seen_at=excluded.seen_at, gone_at=NULL",
                     (b["book"], b["title"], b["text"], b["odds"], b["old"], b["max"], b["start"], now.isoformat(), now.isoformat()))
+    for book in complete:
+        here = {(b["title"], b["text"]) for b in found if b["book"] == book}
+        for r in active(con, now):
+            if here and r["book"] == book and (r["title"], r["text"]) not in here:
+                con.execute("UPDATE c_boosts SET gone_at=? WHERE id=?", (now.isoformat(), r["id"]))
     known = set(imps or {}) | set(mps or {})
     index = {}
     for q in quotes:
@@ -627,8 +643,8 @@ def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: 
 
 
 def active(con, now: datetime) -> list[dict]:
-    """Boosts vus il y a moins de 2 h (au-delà : retirés par le bookmaker) et dont le match n'a pas commencé."""
-    return db.rows(con, "SELECT * FROM c_boosts WHERE seen_at >= ? AND (start IS NULL OR start > ?) AND settled_at IS NULL",
+    """Boosts encore affichés par le bookmaker (vus il y a moins de 2 h, sans retrait constaté), match non commencé."""
+    return db.rows(con, "SELECT * FROM c_boosts WHERE seen_at >= ? AND gone_at IS NULL AND (start IS NULL OR start > ?) AND settled_at IS NULL",
                    ((now - timedelta(hours=2)).isoformat(), now.isoformat()))
 
 

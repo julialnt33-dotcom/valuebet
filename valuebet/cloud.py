@@ -422,14 +422,16 @@ def direct_moves(con, idx: EventIndex, got: dict) -> tuple[list[Quote], dict[str
     return quotes, moved
 
 
-def fetch_boosts(con) -> tuple[list[dict], dict]:
-    """Cotes boostées publiées : Unibet sur son site, Winamax sur Coteur.com. Toutes les 30 min en journée."""
+def fetch_boosts(con, live: dict | None = None) -> tuple[list[dict], dict]:
+    """Cotes boostées publiées. `live` : bookmakers suivis en direct (veille.py). Pour les autres : Unibet sur son site et
+    Winamax sur Coteur.com, toutes les 30 min en journée."""
+    live = live or {}
     now, rep, out = utcnow(), {}, []
     every = 28 if 7 <= datetime.now(_paris()).hour < 23 else 100
     got = {}
     for src, env, fn in (("unibet", "BOOST_UNIBET", boost_pages.unibet), ("coteur", "BOOST_COTEUR", boost_pages.coteur)):
         last, stop = db.kv_get(con, f"c_last:boost-{src}"), db.kv_get(con, f"direct_pause:boost-{src}") or {}
-        if not _on(env) or (last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < every):
+        if not _on(env) or (src == "unibet" and "unibet-fr" in live) or (last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < every):
             continue
         if stop.get("until", "") > now.isoformat():
             rep[src] = f"en pause ({stop.get('why')})"
@@ -444,10 +446,15 @@ def fetch_boosts(con) -> tuple[list[dict], dict]:
         except Exception as e:
             log.warning("Boosts %s : %s", src, type(e).__name__)
             rep[src] = f"erreur {type(e).__name__}"
-    out = list(got.get("unibet", []))
+    out = list(got.get("unibet", [])) + [b for rows in live.values() for b in rows]
     # Coteur reprend aussi Unibet, avec un texte un peu différent : seulement si le site d'Unibet n'a rien donné
-    direct_ok = "unibet" in got or (_on("BOOST_UNIBET") and not (db.kv_get(con, "direct_pause:boost-unibet") or {}).get("until", "") > now.isoformat())
-    out += [b for b in got.get("coteur", []) if b["book"] != "unibet-fr" or not direct_ok]
+    direct_ok = "unibet" in got or "unibet-fr" in live or (_on("BOOST_UNIBET") and not (db.kv_get(con, "direct_pause:boost-unibet") or {}).get("until", "") > now.isoformat())
+    for b in got.get("coteur", []):
+        if b["book"] in live:               # suivi en direct : Coteur n'apporte plus que la mise maximale
+            if b["max"]:
+                con.execute("UPDATE c_boosts SET max_stake=COALESCE(max_stake, ?) WHERE book=? AND title=? AND text=?", (b["max"], b["book"], b["title"], b["text"]))
+        elif b["book"] != "unibet-fr" or not direct_ok:
+            out.append(b)
     con.commit()
     return out, rep
 
@@ -483,6 +490,37 @@ def notify_boosts(con, play: list[dict]) -> int:
             n += 1
     con.commit()
     return n
+
+
+LIVE: dict = {}         # chances du dernier passage, gardées en mémoire pour juger un boost à la seconde où il paraît
+
+
+def judge_boosts(con, found: list[dict], complete: set) -> tuple[list[dict], dict, int]:
+    """Juge les boosts, notifie les bons. Renvoie (liste pour la page, comptes, notifications envoyées)."""
+    n = boosts.update(con, found, LIVE["events"], LIVE["quotes"], LIVE["mps"], LIVE["imps"], utcnow(), complete)
+    sent = notify_boosts(con, play := playable_boosts(con, utcnow()))
+    return boosts.export(con, utcnow(), {r["id"] for r in play}), n, sent
+
+
+def quick_boosts(out: Path, live: dict) -> bool:
+    """Entre deux passages : des boosts ont paru, changé ou disparu. Vrai si « À jouer » change (le site est alors à republier)."""
+    if not LIVE or not (out / "data.json").exists():
+        return False
+    settings.db_path = str(out / "state.db")
+    con = db.connect()
+    try:
+        rows, _, sent = judge_boosts(con, [b for r in live.values() for b in r], set(live))
+        data = json.loads((out / "data.json").read_text())
+        key = lambda l: {(b["book"], b["title"], b["text"], b["odds"]) for b in l if b.get("play")}
+        moved = key(rows) != key(data.get("boosts", []))
+        data.update(boosts=rows, boosts_bilan=boosts.summary(con), generated_at=utcnow().isoformat() + "Z")
+        tmp = out / "data.json.tmp"
+        tmp.write_text(json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":")))
+        tmp.replace(out / "data.json")
+        con.commit()
+        return moved or sent > 0
+    finally:
+        con.close()
 
 
 def leagues_to_resync(idx: EventIndex, moved: dict[str, str]) -> set[str]:
@@ -804,7 +842,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "teams": res.get("teams", {}),
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
-            "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Unibet, Coteur.com (Winamax) · Résultats : football-data.co.uk",
+            "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
                           "version": db.kv_get(con, "om_version"), "réglage": om.config(con).to_dict(),
                           "historique": (db.kv_get(con, "om_cfg_hist") or [])[-6:],
@@ -816,14 +854,15 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
 
 
 # ------------------------------------------------------------------ un passage
-def run(out: Path) -> dict:
+def run(out: Path, live: dict | None = None) -> dict:
+    """`live` : cotes boostées affichées à l'instant par les bookmakers suivis en direct."""
     t0 = time.time()
     settings.db_path = str(out / "state.db")
     con = db.connect()
     con.executescript(SCHEMA)
     con.executescript(learning.SCHEMA)
     con.executescript(stats_track.SCHEMA)
-    con.executescript(boosts.SCHEMA)
+    boosts.prepare(con)
     con.executescript(push.SCHEMA)
     con.executescript(om_tracker.SCHEMA)
     ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
@@ -1009,11 +1048,10 @@ def run(out: Path) -> dict:
         log.exception("Outil boosts en échec")
         res["boost"] = []
     try:            # cotes boostées publiées par les bookmakers : traduites, chiffrées et jugées
-        found, status["cotes boostées"] = fetch_boosts(con)
+        found, status["cotes boostées"] = fetch_boosts(con, live)
         fixed = om_stretch.apply(con, om_events, float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0), om_mps)
-        status["étapes"]["cotes boostées"] = boosts.update(con, found, om_events, om_quotes, {**all_mps, **fixed}, om_imps, utcnow())
-        status["étapes"]["notifications de boosts"] = notify_boosts(con, play := playable_boosts(con, utcnow()))
-        res["boosts"] = boosts.export(con, utcnow(), {r["id"] for r in play})
+        LIVE.update(events=om_events, quotes=om_quotes, mps={**all_mps, **fixed}, imps=om_imps)
+        res["boosts"], status["étapes"]["cotes boostées"], status["étapes"]["notifications de boosts"] = judge_boosts(con, found, set(live or {}))
     except Exception:
         log.exception("Cotes boostées en échec")
         res["boosts"] = []

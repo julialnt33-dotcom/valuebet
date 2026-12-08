@@ -128,8 +128,8 @@ prédictions et mesure sa propre qualité dans le temps.
   par championnat et par type de pari, plus une table de calibration. Onglet Progrès.
 - **Onglet Cotes boostées (8 décembre 2026 ; `valuebet/boosts.py`, `valuebet/sources/boost_pages.py`)** : remplace les onglets
   Erreurs et Boosts (le calcul des erreurs est conservé, « À jouer » et l'apprentissage s'en servent).
-  - Sources : Unibet (section « Cotes boostées » de sa page football) et Winamax (recensées par Coteur.com, source citée). Lues
-    toutes les 30 min en journée. Betclic refuse les robots : ses boosts se testent avec l'outil manuel, en bas de l'onglet.
+  - Sources : Unibet (section « Cotes boostées » de sa page football) et Winamax (sa page publique), suivis
+    en direct (voir « Veille des cotes boostées »), Coteur.com en secours. Betclic refuse les robots : ses boosts se testent avec l'outil manuel, en bas de l'onglet.
     Interrupteurs : variables GitHub `BOOST_UNIBET` et `BOOST_COTEUR` à `0`.
   - Le texte du boost est traduit en conditions exactes (résultat, écart, scores, mi-temps, buts, premier but, buteurs, plusieurs
     matchs, au moins k buteurs parmi n, d'un ou plusieurs matchs). S'il n'est pas compris en entier, le boost est affiché « pas analysé », jamais deviné.
@@ -194,6 +194,22 @@ prédictions et mesure sa propre qualité dans le temps.
   seule fois par passage ; mi-temps/fin de match d'OddsMaker calculé en une fois.
 - Test `test_odds_api_parsing_and_pipeline` réparé : l'heure des cotes relevées suivait l'horloge réelle et non
   celle du passage.
+
+## Veille des cotes boostées en direct (8 décembre 2026)
+
+Un boost trop généreux est souvent corrigé en quelques minutes. Entre deux passages de 15 min, `valuebet/veille.py` suit donc
+les boosts en continu et `cloud.quick_boosts` les juge aussitôt, avec les chances gardées en mémoire du dernier passage.
+
+- **Winamax** : sa page publique « Cotes boostées » reste ouverte dans un navigateur sans écran. Elle se met à jour toute seule,
+  relue toutes les 5 s sans nouvelle requête. **Unibet** : page relue toutes les 2 min (10 min la nuit).
+- **Notification immédiate** pour un bon boost. Le site n'est republié que si « À jouer » change, 5 fois par heure au plus en plus
+  des passages normaux (GitHub Pages demande moins de 10 publications par heure).
+- **Boost baissé ou retiré** : il quitte la page dès la lecture suivante (colonne `gone_at`), au lieu de 2 h auparavant.
+- **Gros boost** : au-delà de 35 % d'avantage, il reste « À vérifier », sauf si l'ancienne cote du bookmaker confirme notre chance.
+- **Règles** : robot identifié, aucun compte, pages permises par les robots.txt. Un refus (401, 403, 429, captcha) met la source en
+  pause 6 h, sans contournement ; Coteur.com prend le relais toutes les 30 min. Winamax suivi en direct : Coteur ne donne plus que la mise maximale.
+- **Pendant un passage** (environ une minute tous les quarts d'heure) et au changement de tâche (toutes les 5 h 40), la veille s'interrompt un instant.
+- **Couper** : variables GitHub `BOOST_WINAMAX` ou `BOOST_UNIBET` à `0`.
 
 ## Site privé : le verrou (8 décembre 2026)
 

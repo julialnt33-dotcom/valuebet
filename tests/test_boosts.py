@@ -112,13 +112,15 @@ def test_verdicts_and_stakes():
     capped = boosts.judge(2.50, 2.20, pr(0.60, 0.57))
     assert capped["prob"] == round(1 / 2.2, 4) and capped["value"] < 0.14
     assert boosts.judge(5.0, None, pr(0.40, 0.37))["verdict"] == "vérifier" and boosts.judge(5.0, None, pr(0.40, 0.37))["stake_pct"] == 0
+    assert boosts.judge(3.0, 2.0, pr(0.46, 0.43))["verdict"] == "jouer"                # gros boost confirmé par l'ancienne cote
+    assert boosts.judge(5.0, 4.8, pr(0.46, 0.43))["verdict"] == "juste" and boosts.judge(4.0, 2.0, pr(0.36, 0.34))["verdict"] == "vérifier"
     assert boosts.judge(9.0, None, pr(0.145, 0.14))["stake_pct"] <= boosts.CAP
 
 
 def _con(tmp_path):
     con = db.connect(str(tmp_path / "b.db"))
     con.executescript(cloud.SCHEMA)
-    con.executescript(boosts.SCHEMA)
+    boosts.prepare(con)
     return con
 
 
