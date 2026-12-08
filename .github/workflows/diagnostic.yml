@@ -6,43 +6,15 @@ jobs:
   sondes:
     runs-on: ubuntu-latest
     steps:
-      - name: Sondes (ClubElo, cotes boostées, marchés joueurs Pinnacle, scores LDC, historiques)
-        env:
-          PS: ${{ secrets.PULSESCORE_KEY }}
-          OA: ${{ secrets.ODDS_API_KEY }}
+      - name: Pages ClubElo
         run: |
-          python3 - <<'PY'
-          import os, json, urllib.request, urllib.parse, collections, gzip, re
-          def get(url, headers=None, t=150):
-              req = urllib.request.Request(url, headers=headers or {"User-Agent": "Mozilla/5.0 valuebet"})
-              with urllib.request.urlopen(req, timeout=t) as r:
-                  b = r.read()
-                  if r.headers.get("Content-Encoding") == "gzip": b = gzip.decompress(b)
-                  return r.status, b
-          print("=== Elo")
-          for u in ("http://api.clubelo.com/2026-12-07", "https://api.clubelo.com/2026-12-07", "http://clubelo.com/", "https://www.eloratings.net/", "https://elofootball.com/"):
-              try:
-                  st, b = get(u); txt = b.decode("utf-8", "replace"); print(u, st, len(txt), "|", txt[:160].replace("\n", " / "))
-              except Exception as e: print(u, "ERREUR", e)
-          H = {"X-Secret": os.environ["PS"], "Accept-Encoding": "gzip"}
-          B = "https://api.pulsescore.net/api"
-          for book in ("betclic", "winamax", "unibet-fr"):
-              try:
-                  st, b = get(f"{B}/{book}/soccer/leagues/{urllib.parse.quote('Ligue des Champions', safe='')}/events?page=1&limit=50", H)
-                  evs = json.loads(b).get("events") or []
-                  names = collections.Counter()
-                  ex = {}
-                  for e in evs:
-                      for m in e.get("markets") or []:
-                          if m.get("canonicalMarket") == "OTHER":
-                              n = re.sub(r"\d+([.,]\d+)?", "#", m.get("rawName") or "?")
-                              names[n] += 1
-                              ex.setdefault(n, (e.get("home"), m.get("rawName"), [(s.get("rawName"), s.get("odds"), s.get("rawOdds")) for s in (m.get("selections") or [])][:3]))
-                  print(f"--- {book} : {sum(names.values())} marchés OTHER, {len(names)} types")
-                  print("   ", [(n, c) for n, c in names.most_common(70)])
-                  hits = [(n, ex[n]) for n in names if re.search(r"boost|super|cote|promo|sp[eé]cial|\+|bonus|happy|max", n, re.I)]
-                  print("    candidats boost :", hits[:15])
-                  mi = [e.get("moreInfo") for e in evs if e.get("moreInfo")][:2]
-                  print("    moreInfo :", json.dumps(mi, ensure_ascii=False)[:400])
-              except Exception as e: print(book, "ERREUR", str(e)[:200])
-          PY
+          mkdir -p out
+          for p in "" "ENG" "Ranking" "Liverpool" ; do
+            curl -s -m 120 -A "Mozilla/5.0" -o "out/clubelo_${p:-home}.html" -w "$p %{http_code} %{size_download}\n" "http://clubelo.com/$p" || true
+          done
+          curl -s -m 60 -A "Mozilla/5.0" -o out/elofootball.html -w "elofootball %{http_code} %{size_download}\n" https://elofootball.com/ || true
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages
+          path: out
