@@ -32,7 +32,7 @@ ALIASES = {
     "real valladolid": "valladolid", "valence": "valencia", "barcelone": "barcelona", "fc barcelone": "barcelona",
     "atletico de madrid": "ath madrid", "atl madrid": "ath madrid", "ath bilbao": "ath bilbao", "athletic club": "ath bilbao",
     "real oviedo": "oviedo", "elche cf": "elche", "ca osasuna": "osasuna", "levante ud": "levante",
-    "naples": "napoli", "ssc naples": "napoli", "rome": "roma", "lazio rome": "lazio", "turin": "torino",
+    "venise": "venezia", "naples": "napoli", "ssc naples": "napoli", "rome": "roma", "lazio rome": "lazio", "turin": "torino",
     "torino fc": "torino", "genes": "genoa", "florence": "fiorentina", "atalanta bergame": "atalanta",
     "juventus turin": "juventus", "milan ac": "milan", "inter milan": "inter", "internazionale": "inter",
     "manchester utd": "man united", "man utd": "man united", "nottingham": "nott m forest",

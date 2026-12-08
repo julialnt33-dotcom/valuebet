@@ -131,9 +131,9 @@ def winamax(token: str, leagues: list[str], session=requests) -> dict[str, list[
     """Un lancement de l'Actor pour toutes les compétitions demandées. La clé passe dans l'en-tête, jamais dans l'adresse."""
     r = session.post(f"https://api.apify.com/v2/acts/{APIFY_ACTOR}/run-sync-get-dataset-items", timeout=200,
                      params={"timeout": 150, "memory": 256},
-                     headers={"Authorization": f"Bearer {token}"},
+                     headers={"Authorization": f"Bearer {token.strip()}"},      # clé parfois collée avec un retour à la ligne
                      json={"country": "FR", "sports": ["football"], "markets": ["1x2"], "includeLive": False,
-                           "competitions": [WINAMAX_WORDS[lg] for lg in leagues if lg in WINAMAX_WORDS], "maxItems": 300})
+                           "competitions": [WINAMAX_WORDS[lg] for lg in leagues if lg in WINAMAX_WORDS], "maxItems": 600})
     _check(r)
     rows = r.json()
     return parse_winamax(rows if isinstance(rows, list) else [])
