@@ -92,6 +92,15 @@ class Learner:
     def weights(self) -> dict:
         return self.s.get("weights") or DEFAULT_W
 
+    def league_factor(self, league: str) -> float:
+        """Principe 8 par championnat : la valeur moyenne face aux cotes d'avant-match (CLV) dans ce championnat,
+        rapprochée de zéro tant qu'il y a peu de pronostics clôturés, fait varier l'indice d'intérêt de ±20 %."""
+        m = ((self.s.get("fiabilité") or {}).get("championnats") or {}).get(league) or {}
+        n, clv = m.get("clôturés") or 0, m.get("clv")
+        if not n or clv is None:
+            return 1.0
+        return max(0.8, min(1.2, math.exp(3 * clv * n / (n + CLV_SHRINK))))
+
     def adjust(self, b) -> None:
         """Corrige la probabilité, la fiabilité et la confiance d'un pari selon l'expérience passée."""
         cat = category(b)
@@ -339,6 +348,7 @@ def fit(con) -> dict:
     else:
         level = "en apprentissage"
     return {
+        "fiabilité": reliability(rows),
         "level": level, "progress": round(min(1.0, n_res / 300), 3), "global_delta": round(gd, 4),
         "n_suivis": len(rows), "n_vérifiés": n_res, "n_clôturés": n_clv,
         "réussite": round(sum(r["won"] for r in res) / n_res, 3) if n_res else None,
@@ -349,6 +359,43 @@ def fit(con) -> dict:
         "logloss": round(_logloss([r["prob_raw"] for r in res], [r["won"] for r in res]), 4) if res else None,
         "weights": _fit_weights(res), "cats": cats,
     }
+
+
+def _metrics(rows: list) -> dict:
+    """Qualité d'un ensemble de pronostics suivis : nombre, Brier, log loss, réussite réelle / prévue, rendement à
+    mise égale (1 unité par pari), valeur face à la cote d'avant-match (CLV)."""
+    res = [r for r in rows if r["won"] is not None and r["prob"]]
+    clv = [max(-0.5, min(1.0, r["clv"])) for r in rows if r["clv"] is not None]
+    out = {"suivis": len(rows), "vérifiés": len(res), "clôturés": len(clv),
+           "clv": round(sum(clv) / len(clv), 4) if clv else None}
+    if res:
+        ps, ys = [min(max(r["prob"], 1e-4), 1 - 1e-4) for r in res], [r["won"] for r in res]
+        out.update({
+            "brier": round(sum((p - y) ** 2 for p, y in zip(ps, ys)) / len(ps), 4),
+            "brier_marché": round(sum((1 / r["odds"] - y) ** 2 for r, y in zip(res, ys)) / len(ys), 4),
+            "log_loss": round(_logloss(ps, ys), 4),
+            "réussite": round(sum(ys) / len(ys), 3), "prévue": round(sum(ps) / len(ps), 3),
+            "roi": round(sum((r["odds"] - 1) if r["won"] else -1 for r in res) / len(res), 4)})
+    return out
+
+
+def reliability(rows: list) -> dict:
+    """Principe 8 : fiabilité globale, par championnat, par type de pari, et calibration (prévu / observé par
+    tranche de probabilité)."""
+    by_lg, by_cat = defaultdict(list), defaultdict(list)
+    for r in rows:
+        by_lg[r["league"] or "?"].append(r)
+        by_cat[r["cat"] or "?"].append(r)
+    calib = []
+    res = [r for r in rows if r["won"] is not None and r["prob"]]
+    for lo in (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
+        b = [r for r in res if lo <= r["prob"] < lo + 0.1]
+        if len(b) >= 5:
+            calib.append({"tranche": f"{int(lo * 100)}-{int(lo * 100) + 10} %", "n": len(b),
+                          "prévu": round(sum(r["prob"] for r in b) / len(b), 3),
+                          "observé": round(sum(r["won"] for r in b) / len(b), 3)})
+    return {"global": _metrics(rows), "championnats": {k: _metrics(v) for k, v in by_lg.items()},
+            "types": {k: _metrics(v) for k, v in by_cat.items()}, "calibration": calib}
 
 
 def prune(con, now: datetime) -> None:
