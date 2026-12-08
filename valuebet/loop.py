@@ -15,24 +15,42 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
+
+from . import coffre
 
 log = logging.getLogger("valuebet.loop")
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def publish(out: Path) -> bool:
-    """Copie l'application dans `out` et la pousse en un seul commit sur la branche `live`."""
+    """Publie l'application et les données en un seul commit sur la branche `live`."""
     token, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    with tempfile.TemporaryDirectory() as d:
+        site = Path(d)
+        try:
+            prepare(out, site)
+        except Exception as e:          # rien n'est publié : la version en ligne reste la dernière bonne
+            log.error("Préparation du site impossible : %s %s", type(e).__name__, e if isinstance(e, coffre.Illisible) else "")
+            return False
+        return bool(token and repo) and push_live(site, token, repo)
+
+
+def prepare(out: Path, site: Path) -> None:
+    """Met dans `site` exactement ce qui sera public : la page, et les données (chiffrées si le site est verrouillé)."""
     for f in (ROOT / "web_cloud").iterdir():
         if f.is_file():
-            shutil.copy2(f, out / f.name)
-    (out / ".nojekyll").touch()
-    if not token or not repo:
-        return False
-    shutil.rmtree(out / ".git", ignore_errors=True)
-    run = lambda *a: subprocess.run(["git", *a], cwd=out, check=True, capture_output=True, text=True)
+            shutil.copy2(f, site / f.name)
+    (site / ".nojekyll").touch()
+    files = coffre.lock(out) if coffre.locked(out) else [p for p in out.glob("*") if p.name in ("data.json", "state.db", "state.db-wal")]
+    for p in files:
+        shutil.copy2(p, site / p.name)
+
+
+def push_live(site: Path, token: str, repo: str) -> bool:
+    run = lambda *a: subprocess.run(["git", *a], cwd=site, check=True, capture_output=True, text=True)
     try:
         run("init", "-q", "-b", "live")
         run("config", "user.name", "valuebet-bot")
@@ -56,6 +74,13 @@ def main() -> None:
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    try:
+        coffre.restore(out)
+    except coffre.Illisible as e:       # on s'arrête sans rien écraser et sans relancer en boucle
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                f.write("stop=1\n")
+        raise SystemExit(f"Base chiffrée illisible : {e}")
     end = time.time() + a.minutes * 60
     n = 0
     while True:
@@ -63,7 +88,9 @@ def main() -> None:
         n += 1
         try:
             status = one_pass(out)
-            log.info("Passage %d : %s", n, json.dumps(status, ensure_ascii=False, default=str)[:600])
+            # les journaux GitHub d'un dépôt public sont publics : rien du contenu une fois le site verrouillé
+            log.info("Passage %d : %s", n, f"{status.get('durée (s)')} s" if coffre.locked(out)
+                     else json.dumps(status, ensure_ascii=False, default=str)[:600])
         except Exception:
             log.exception("Passage %d en échec, on continue", n)
         publish(out)

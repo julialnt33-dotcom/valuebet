@@ -48,12 +48,14 @@ jobs:
           restore-keys: historique-
 
       - name: Surveillance en continu (un passage toutes les 15 min)
+        id: boucle
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PULSESCORE_KEY: ${{ secrets.PULSESCORE_KEY }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
           DIRECT_UNIBET: ${{ vars.DIRECT_UNIBET || '1' }}
           DIRECT_WINAMAX: ${{ vars.DIRECT_WINAMAX || '1' }}
           BOOST_UNIBET: ${{ vars.BOOST_UNIBET || '1' }}
@@ -67,7 +69,7 @@ jobs:
         run: python -m valuebet.loop --out live --minutes 340 --every 15
 
       - name: Relancer la tâche suivante
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.boucle.outputs.stop != '1' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run surveillance.yml -R ${{ github.repository }} --ref main

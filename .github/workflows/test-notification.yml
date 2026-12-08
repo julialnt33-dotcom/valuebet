@@ -26,19 +26,23 @@ jobs:
       - name: Base des appareils inscrits
         run: |
           mkdir -p live
-          git fetch -q --depth=1 origin live && git --work-tree=live checkout FETCH_HEAD -- state.db && git reset -q
+          git fetch -q --depth=1 origin live && git --work-tree=live checkout FETCH_HEAD -- . && git reset -q
       - name: Envoyer
         env:
           NTFY_URL: ${{ secrets.NTFY_URL }}
+          PULSESCORE_KEY: ${{ secrets.PULSESCORE_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
           MESSAGE: ${{ inputs.message }}
         run: |
           python - <<'PY'
           import os, sqlite3
-          from valuebet import push
+          from pathlib import Path
+          from valuebet import coffre, push
+          coffre.restore(Path("live"))
           con = sqlite3.connect("live/state.db"); con.row_factory = sqlite3.Row
           subs = con.execute("SELECT device FROM c_subs").fetchall()
           ok = push.send(con, "ValueBet", os.environ["MESSAGE"], url=os.environ["SITE_URL"] + "#play", tag="test")
-          print(f"Appareils inscrits : {len(subs)} ({', '.join(r['device'] for r in subs)}) ; notifications envoyées : {ok}")
+          print(f"Appareils inscrits : {len(subs)} ; notifications envoyées : {ok}")
           if subs and not ok: raise SystemExit("aucun envoi réussi")
           PY
