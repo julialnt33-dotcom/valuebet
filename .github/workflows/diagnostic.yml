@@ -9,12 +9,19 @@ jobs:
       - name: Pages ClubElo
         run: |
           mkdir -p out
-          for p in "" "ENG" "Ranking" "Liverpool" ; do
+          for p in "" "ENG" "Liverpool" ; do
             curl -s -m 120 -A "Mozilla/5.0" -o "out/clubelo_${p:-home}.html" -w "$p %{http_code} %{size_download}\n" "http://clubelo.com/$p" || true
           done
-          curl -s -m 60 -A "Mozilla/5.0" -o out/elofootball.html -w "elofootball %{http_code} %{size_download}\n" https://elofootball.com/ || true
-          ls -la out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pages
-          path: out
+          python3 - <<'PY'
+          import re, glob
+          for f in sorted(glob.glob("out/*.html")):
+              t = open(f, encoding="utf-8", errors="replace").read()
+              print("=====", f, len(t))
+              i = t.find("Liverpool")
+              print("contexte Liverpool :", re.sub(r"\s+", " ", t[max(0, i-700):i+500]))
+              links = re.findall(r'href="(/[^"#?]{2,40})"', t)
+              print("liens :", sorted(set(links))[:80])
+              print("tables :", t.count("<table"), "| tr :", t.count("<tr"), "| scripts json :", len(re.findall(r"JSON|json|data-", t)))
+              nums = re.findall(r">([A-Z][A-Za-zÀ-ÿ .'-]{2,30})<[^>]*>\s*<[^>]*>\s*(\d{4})<", t)
+              print("paires nom/nombre :", nums[:20])
+          PY
