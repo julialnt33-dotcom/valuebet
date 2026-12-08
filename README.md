@@ -92,6 +92,11 @@ prédictions et mesure sa propre qualité dans le temps.
   15 derniers mois) ; l'ajustement n'est remplacé que si les données sont complètes. Contrôle sur 800 matchs gardés
   de côté : log loss 1N2 1,015 (fréquences seules 1,072 ; marché 0,988). Utilisé par les onglets Stats et Nos cotes
   avec une marge d'erreur plus large (+0,05 au logit) ; matchs réglés avec les scores de The Odds API.
+  Garde-fous ajoutés après le premier passage réel : l'onglet Cotes n'utilise pas Elo (il gonflait les petits scores,
+  0-0 à 8 % contre 5 % pour Pinnacle) ; dans l'onglet Stats, Elo ne sert qu'au résultat et aux handicaps du match
+  entier, et seulement quand les deux clubs viennent des 11 championnats où le modèle est ajusté (un club norvégien
+  ou azerbaïdjan a une note qui repose sur peu de matchs européens). Les fichiers d'historique manquants sont
+  retéléchargés à chaque passage (le cache GitHub n'est sauvé qu'en fin de tâche réussie).
 - **Onglet Cotes classé sur 8 principes** (`board_engine.interest_raw`), indice 0-100 (100 = meilleur du jour) :
   1. probabilité réelle : Pinnacle direct ou reconstitué, modèle, marché, mélangés en log-cotes ;
   2. valeur attendue p × cote − 1, et sa version prudente ;

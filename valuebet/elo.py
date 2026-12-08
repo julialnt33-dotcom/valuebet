@@ -298,5 +298,8 @@ def match_probs(con, events: dict, leagues: tuple = ("soccer_uefa_champs_league"
         if h and a and h != a:
             mp = match_probs_from(p, rt[h]["elo"], rt[a]["elo"])
             mp.elo = (h, round(rt[h]["elo"]), a, round(rt[a]["elo"]))
+            # le modèle n'est ajusté et contrôlé que sur les clubs des 11 championnats suivis : ailleurs (Norvège,
+            # Azerbaïdjan…), la note Elo repose sur peu de matchs européens et le modèle n'est pas validé
+            mp.elo_ok = {rt[h]["country"], rt[a]["country"]} <= set(FD_CODES.values())
             out[eid] = mp
     return out
