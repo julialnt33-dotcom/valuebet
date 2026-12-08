@@ -212,6 +212,24 @@ def snapshots(start: date, end: date, step_days: int = 14) -> dict[date, dict]:
 
 
 # ------------------------------------------------------------------ service
+def ensure_history(codes=None) -> int:
+    """Télécharge les fichiers d'historique manquants (3 dernières saisons). Le dossier vient du cache de GitHub,
+    qui n'est sauvé qu'en fin de tâche réussie : après une tâche interrompue, des fichiers peuvent manquer alors que
+    l'entretien du jour est noté comme fait. Ne fait aucune requête quand tout est là."""
+    from pathlib import Path
+    from .config import settings
+    from .sources import football_data
+    seasons = settings.history_seasons[-3:]
+    d = Path(settings.history_dir)
+    n = 0
+    for code in codes or list(FD_CODES) + ["F2"]:
+        if all((d / f"{code}_{s}.csv").exists() for s in seasons):
+            continue
+        football_data.download(code, seasons=seasons, force_current=False)
+        n += 1
+    return n
+
+
 def daily(con, now: datetime, weekly_fit: bool = True) -> dict:
     """Notes du jour (chaque jour) et réajustement du modèle (chaque semaine)."""
     from . import db

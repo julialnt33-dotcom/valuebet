@@ -404,3 +404,15 @@ def test_boost_tool_export():
     assert abs(sum(map(sum, out[0]["ft"])) - 1) < 0.01
     pl = out[0]["players"][0]
     assert pl["name"] == "X Y" and abs(pl["p"] - 0.82 / 2.3) < 1e-3
+
+
+def test_ensure_history_skips_when_present(tmp_path, monkeypatch):
+    from valuebet import elo
+    from valuebet.config import settings
+    from valuebet.sources import football_data
+    monkeypatch.setattr(settings, "history_dir", str(tmp_path))
+    calls = []
+    monkeypatch.setattr(football_data, "download", lambda code, **k: calls.append(code))
+    for s in settings.history_seasons[-3:]:
+        (tmp_path / f"E0_{s}.csv").write_text("x")
+    assert elo.ensure_history(["E0", "D1"]) == 1 and calls == ["D1"]

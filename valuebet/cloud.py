@@ -638,6 +638,12 @@ def run(out: Path) -> dict:
         except Exception as e:
             log.exception("OddsMaker : entraînement en échec")
             status["étapes"]["OddsMaker"] = f"erreur : {e}"
+    try:                     # fichiers d'historique manquants (tâche précédente interrompue avant la sauvegarde)
+        n = elo.ensure_history()
+        if n:
+            status["étapes"]["historique complété"] = n
+    except Exception:
+        log.exception("Historique : téléchargement en échec")
     # Ligue des champions : notes Elo du jour (ClubElo) et réajustement hebdomadaire du modèle
     if db.kv_get(con, "elo_jour") != f"{now:%Y-%m-%d}":
         try:
