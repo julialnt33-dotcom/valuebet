@@ -7,10 +7,17 @@ permissions:
 jobs:
   essai:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -q requests playwright tzdata && python -m playwright install --with-deps chromium-headless-shell > /dev/null 2>&1
-      - run: python outils/essai_winamax.py
+      - run: pip install -q -r requirements-cloud.txt && python -m playwright install --with-deps chromium-headless-shell > /dev/null
+      - run: python -m valuebet.loop --out essai --minutes 10 --every 3
+        env: { DEMO: "0", AUTO_SCHEDULER: "0", BOOST_COTEUR: "0", DIRECT_UNIBET: "0", DIRECT_WINAMAX: "0", LEAGUES: soccer_uefa_champs_league }
+      - run: |
+          python - <<'EOF'
+          import json
+          d = json.load(open("essai/data.json")); print("généré", d["generated_at"], "boosts :", len(d["boosts"]))
+          for b in d["boosts"]: print(b["book"], b["odds"], b["old"], b["start"], b["seen_at"], b["title"], "|", b["text"][:60], "|", b["verdict"], b["why"])
+          EOF
