@@ -1,7 +1,7 @@
 name: Essai cotes boostées
 on:
   push:
-    branches: [sonde-boosts]
+    branches: [essai-boosts]
 permissions:
   contents: read
 jobs:
