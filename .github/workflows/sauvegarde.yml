@@ -1,0 +1,36 @@
+# Chaque lundi : copie chiffrée et vérifiée de la base sur la branche « sauvegarde » (les 4 dernières sont gardées).
+name: Sauvegarde hebdomadaire
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency:
+  group: sauvegarde
+jobs:
+  copie:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-cloud.txt
+      - run: pip install -q -r requirements-cloud.txt
+      - name: Copier, vérifier et ranger
+        env:
+          PULSESCORE_KEY: ${{ secrets.PULSESCORE_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p live copies
+          git fetch -q --depth=1 origin live && git --work-tree=live checkout FETCH_HEAD -- state.enc && git reset -q
+          if git fetch -q --depth=1 origin sauvegarde; then git --work-tree=copies checkout FETCH_HEAD -- . && git reset -q; fi
+          python -m valuebet.sauvegarde ranger live/state.enc copies
+          echo "Copies chiffrées de la base ValueBet. Pour en remettre une en service : action « Restaurer une sauvegarde »." > copies/LISEZ-MOI.txt
+          cd copies && rm -rf .git && git init -q -b sauvegarde && git add -A
+          git -c user.name=valuebet -c user.email=valuebet@users.noreply.github.com commit -q -m "Sauvegarde $(date -u +%F)"
+          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" sauvegarde

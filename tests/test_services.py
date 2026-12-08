@@ -1,0 +1,92 @@
+"""Réglages des notifications, résumé du matin, gardien, sauvegarde."""
+import json
+import sqlite3
+from datetime import date, datetime
+
+import pytest
+
+from valuebet import boosts, cloud, coffre, db, garde, push, resume, sauvegarde
+
+
+def test_each_device_gets_only_what_it_wants():
+    d = push.DEFAULT
+    assert push.wants(d, "boost", "winamax", 0.004, 3) and push.wants(d, "resume", None, None, 9)
+    p = push.clean_prefs({"books": ["winamax", "pirate"], "min": 0.01, "from": 9, "to": 23, "daily": False, "drops": False})
+    assert p["books"] == ["winamax"]
+    assert push.wants(p, "pari", "winamax", 0.012, 20) and not push.wants(p, "pari", "betclic", 0.012, 20) and not push.wants(p, "pari", "winamax", 0.005, 20)
+    assert not push.wants(p, "pari", "winamax", 0.02, 23) and not push.wants(p, "resume", None, None, 9) and not push.wants(p, "baisse", "winamax", None, 20)
+    assert push.wants(p, "panne", None, None, 4)                                    # une panne passe toujours
+    n = {**d, "from": 18, "to": 2}
+    assert push.wants(n, "pari", "betclic", 0.01, 1) and not push.wants(n, "pari", "betclic", 0.01, 12)
+    assert push.clean_prefs("x") is None and push.clean_prefs({"min": "abc"}) is None and push.clean_prefs({"min": 9, "from": 99})["min"] == 0.025
+
+
+def test_refused_by_choice_is_not_sent_again(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "p.db"))
+    push.prepare(con), push.prepare(con)
+    monkeypatch.setenv("NTFY_URL", "x")
+    calls = []
+    import pywebpush
+    monkeypatch.setattr(pywebpush, "webpush", lambda sub, data, **k: calls.append(sub["endpoint"]))
+    for e, p in (("a", None), ("b", {"books": ["betclic"]})):
+        con.execute("INSERT INTO c_subs(endpoint, sub, prefs) VALUES(?,?,?)", (e, json.dumps({"endpoint": e}), json.dumps(push.clean_prefs(p)) if p else None))
+    assert push.send(con, "t", "b", kind="pari", book="winamax", stake=0.01) == 2 and calls == ["a"]
+
+
+def test_settings_and_test_request_are_collected(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "c.db"))
+    push.prepare(con)
+    sub = {"endpoint": "https://web.push.apple.com/x", "keys": {"p256dh": "p" * 50, "auth": "a" * 20}}
+    msg = lambda i, **k: json.dumps({"event": "message", "id": i, "message": json.dumps({"sub": sub, "device": "iPhone", **k})})
+    sent = []
+    monkeypatch.setattr(push, "send", lambda con, t, b, **k: sent.append((b[:4], k.get("only"))))
+    page = [msg("1")]
+    monkeypatch.setattr(push.requests, "get", lambda *a, **k: type("R", (), {"text": "\n".join(page), "raise_for_status": lambda s: None})())
+    assert push.collect(con, "CLE") == 1
+    page[:] = [msg("2", prefs={"books": ["winamax"], "min": 0.01}), msg("3", action="test")]
+    assert push.collect(con, "CLE") == 0 and sent[-1] == ("Test", sub["endpoint"])
+    p = json.loads(db.rows(con, "SELECT prefs FROM c_subs")[0]["prefs"])
+    assert p["books"] == ["winamax"] and p["min"] == 0.01                            # un message sans réglages ne les efface pas
+
+
+def test_morning_summary_once_a_day(tmp_path):
+    con = db.connect(str(tmp_path / "r.db"))
+    con.executescript(cloud.SCHEMA), boosts.prepare(con)
+    sent = []
+    note = lambda t, b, **k: sent.append(b) or True
+    L = {"soccer_epl": "Premier League"}
+    assert not resume.send_once(con, datetime(2026, 12, 9, 8, 30), L, note) and sent == []          # rien à dire : silence
+    con.execute("DELETE FROM kv WHERE key='resume_jour'") if "key" in [r[1] for r in con.execute("PRAGMA table_info(kv)")] else con.execute("DELETE FROM kv")
+    cols = [r[1] for r in con.execute("PRAGMA table_info(c_events)")]
+    for i, s in enumerate(("2026-12-09T19:00:00", "2026-12-09T20:00:00", "2026-12-10T20:00:00")):
+        row = {"id": f"e{i}", "league": "soccer_epl", "home": "A", "away": "B", "start": s}
+        con.execute(f"INSERT INTO c_events({','.join(row)}) VALUES({','.join('?' * len(row))})", tuple(row.values())) if set(row) <= set(cols) else pytest.fail(str(cols))
+    assert not resume.send_once(con, datetime(2026, 12, 9, 7, 30), L, note)                          # 8 h 30 à Paris : trop tôt
+    assert resume.send_once(con, datetime(2026, 12, 9, 8, 30), L, note) and "2 matchs (Premier League 2), à partir de 20 h 00" in sent[0]
+    assert not resume.send_once(con, datetime(2026, 12, 9, 9, 30), L, note) and len(sent) == 1
+
+
+def test_guard_decisions():
+    assert garde.decide(16, True) == [] and garde.decide(49, False) == []
+    assert garde.decide(60, False) == ["relancer", "prévenir"] and garde.decide(60, True) == ["prévenir"]
+    assert garde.decide(100, True) == ["arrêter", "relancer", "prévenir"] and garde.decide(180, True) == ["arrêter", "relancer"]
+
+
+def test_backup_is_checked_and_rotated(tmp_path, monkeypatch):
+    monkeypatch.setenv("PULSESCORE_KEY", "k1"), monkeypatch.setenv("ODDS_API_KEY", "k2")
+    def make(rows):
+        f = tmp_path / "s.db"
+        f.unlink(missing_ok=True)
+        con = sqlite3.connect(f)
+        con.execute("CREATE TABLE c_track (x)"), con.executemany("INSERT INTO c_track VALUES(?)", [(i,) for i in range(rows)]), con.commit(), con.close()
+        (tmp_path / "state.enc").write_bytes(coffre.seal_state(f.read_bytes()))
+        return tmp_path / "state.enc"
+    for d in range(1, 7):
+        names = sauvegarde.store(make(5), tmp_path / "copies", date(2026, 12, d))
+    assert names == [f"valuebet-2026-12-0{d}.enc" for d in (3, 4, 5, 6)] and sauvegarde.check(tmp_path / "copies" / names[0]) == {"c_track": 5}
+    with pytest.raises(coffre.Illisible):
+        sauvegarde.store(make(0), tmp_path / "copies", date(2026, 12, 8))             # base vide : jamais rangée
+    (tmp_path / "state.enc").write_bytes(b"VBS1" + b"0" * 400)
+    with pytest.raises(coffre.Illisible):
+        sauvegarde.store(tmp_path / "state.enc", tmp_path / "copies", date(2026, 12, 9))
+    assert len(list((tmp_path / "copies").iterdir())) == 4

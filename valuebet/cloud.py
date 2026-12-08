@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, proches, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .sources import boost_pages, direct
@@ -485,7 +485,8 @@ def notify_boosts(con, play: list[dict]) -> int:
                 f"Cote boostée {book} : {_fr(r['odds'])} (ne pas jouer sous {_fr(1.02 / r['prob_low'])})",
                 f"Mise : {_fr(r['stake_pct'] * 100, 1)} % de ta bankroll" + (f", {r['max_stake']} € au plus" if r["max_stake"] else ""),
                 f"Chance de gagner {_fr(r['prob'] * 100, 0)} % · avantage {_fr(r['value'] * 100, 1)} %"]
-        if notify(f"À jouer sur {book} : cote boostée, {_fr(r['stake_pct'] * 100, 1)} % de ta bankroll", "\n".join(body), con=con, tag=f"boost|{r['id']}"):
+        if notify(f"À jouer sur {book} : cote boostée, {_fr(r['stake_pct'] * 100, 1)} % de ta bankroll", "\n".join(body), con=con, tag=f"boost|{r['id']}",
+                  kind="boost", book=r["book"], stake=r["stake_pct"]):
             con.execute("UPDATE c_boosts SET notified=1, sent_at=?, sent_odds=? WHERE id=?", (utcnow().isoformat(), r["odds"], r["id"]))
             n += 1
     con.commit()
@@ -504,7 +505,7 @@ def notify_drops(con, now: datetime) -> int:
         body = f"{r['title']} : {r['text']}\n" + (f"La cote {book} est passée de {_fr(r['sent_odds'])} à {_fr(r['odds'])} : elle ne vaut plus la mise." if not r["gone_at"]
                                                  else f"{book} a retiré cette cote boostée ({_fr(r['sent_odds'])}).")
         con.execute("UPDATE c_boosts SET dropped=1 WHERE id=?", (r["id"],))
-        n += bool(notify(f"Trop tard : boost {book} {'retiré' if r['gone_at'] else 'baissé'}", body + "\nSi tu l'as déjà joué, ton pari garde sa cote.", con=con, tag=f"boost|{r['id']}"))
+        n += bool(notify(f"Trop tard : boost {book} {'retiré' if r['gone_at'] else 'baissé'}", body + "\nSi tu l'as déjà joué, ton pari garde sa cote.", con=con, tag=f"boost|{r['id']}", kind="baisse", book=r["book"]))
     con.commit()
     return n
 
@@ -671,11 +672,12 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
     return res
 
 
-def notify(title: str, body: str, priority: str = "high", con=None, tag: str | None = None) -> bool:
+def notify(title: str, body: str, priority: str = "high", con=None, tag: str | None = None, kind: str = "info",
+           book: str | None = None, stake: float | None = None) -> bool:
     """Notification de l'application ValueBet sur les appareils abonnés ; ntfy en secours s'il n'y en a aucun."""
     if con is not None and push.count(con):
         site = os.environ.get("SITE_URL")
-        if push.send(con, title, body, url=(site + "#play") if site else None, tag=tag):
+        if push.send(con, title, body, url=(site + "#play") if site else None, tag=tag, kind=kind, book=book, stake=stake):
             return True
     url = os.environ.get("NTFY_URL")
     if not url:
@@ -723,7 +725,7 @@ def record_picks(con, play: list) -> int:
             lines.append("Ailleurs : " + " · ".join(f"{board_engine.NAMES.get(k, k)} {_fr(v)}" for k, v in
                                                     sorted(b.others.items(), key=lambda kv: -kv[1])))
         if notify(f"À jouer sur {book} : {_fr(b.stake_pct * 100, 1)} % de ta bankroll", "\n".join(lines), con=con,
-                  tag=f"{b.event}|{b.label}|{b.book}"[:60]):
+                  tag=f"{b.event}|{b.label}|{b.book}"[:60], kind="pari", book=b.book, stake=b.stake_pct):
             con.execute("UPDATE c_picks SET notified=1 WHERE event=? AND label=? AND book=?", (b.event, b.label, b.book))
             sent += 1
     con.commit()
@@ -882,7 +884,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     con.executescript(stats_track.SCHEMA)
     boosts.prepare(con)
     con.executescript(joueurs.SCHEMA)
-    con.executescript(push.SCHEMA)
+    push.prepare(con)
     con.executescript(om_tracker.SCHEMA)
     ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
     now = utcnow()
@@ -1099,6 +1101,10 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["proches"] = None
     status["étapes"]["pronostics suivis (nouveaux)"] = learning.record(con, res["stats"] + res["errors"], res["play"], utcnow())
     status["étapes"]["notifications"] = record_picks(con, res["play"])
+    try:
+        status["étapes"]["résumé du matin"] = resume.send_once(con, utcnow(), {k: v.get("name", k) for k, v in LEAGUES.items()}, notify)
+    except Exception:
+        log.exception("Résumé du matin en échec")
     status["prochains matchs (min)"] = {LEAGUES.get(k, {}).get("name", k): round(v) for k, v in sorted(mins.items(), key=lambda kv: kv[1])}
     status["dernières cotes"] = db.rows(con, "SELECT MAX(fetched_at) t FROM c_quotes")[0]["t"]
     status["durée (s)"] = round(time.time() - t0, 1)

@@ -17,6 +17,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -28,6 +29,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_subs (endpoint TEXT PRIMARY KEY, sub TEXT, device TEXT, added_at TEXT,
   last_ok TEXT, fails INTEGER DEFAULT 0);
 """
+# réglages d'un appareil, choisis dans l'application (bouton cloche). Rien de choisi : tout est envoyé.
+DEFAULT = {"books": ["betclic", "winamax", "unibet-fr"], "min": 0.0, "from": 0, "to": 24, "daily": True, "drops": True}
 PUSH_HOSTS = ("web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com", "notify.windows.com",
               "push.services.mozilla.com", "android.googleapis.com")
 MAX_SUBS = 30
@@ -76,6 +79,36 @@ def _valid(sub: dict) -> bool:
         return False
 
 
+def prepare(con) -> None:
+    con.executescript(SCHEMA)
+    if "prefs" not in {r[1] for r in con.execute("PRAGMA table_info(c_subs)")}:
+        con.execute("ALTER TABLE c_subs ADD COLUMN prefs TEXT")
+
+
+def clean_prefs(p) -> dict | None:
+    """Réglages reçus d'un appareil, ramenés à des valeurs permises. None s'ils sont absents ou illisibles."""
+    if not isinstance(p, dict):
+        return None
+    try:
+        books = [b for b in DEFAULT["books"] if b in (p.get("books") or [])]
+        a, b = int(p.get("from", 0)), int(p.get("to", 24))
+        return {"books": books, "min": min(0.025, max(0.0, float(p.get("min", 0)))), "from": a if 0 <= a <= 23 else 0, "to": b if 1 <= b <= 24 else 24,
+                "daily": bool(p.get("daily", True)), "drops": bool(p.get("drops", True))}
+    except (TypeError, ValueError):
+        return None
+
+
+def wants(prefs: dict, kind: str, book: str | None, stake: float | None, hour: int) -> bool:
+    """L'appareil veut-il cette notification ? `kind` : pari, boost, baisse, resume. Les autres (panne, test) passent toujours."""
+    if kind not in ("pari", "boost", "baisse", "resume"):
+        return True
+    if kind == "resume":
+        return prefs["daily"]
+    a, b = prefs["from"], prefs["to"]
+    awake = a <= hour < b if a < b else hour >= a or hour < b        # « de 9 h à 1 h » passe minuit
+    return awake and (book is None or book in prefs["books"]) and (stake is None or stake >= prefs["min"]) and (kind != "baisse" or prefs["drops"])
+
+
 def collect(con, public_key: str) -> int:
     """Relève les nouveaux abonnements déposés par l'application. Renvoie le nombre d'appareils ajoutés."""
     canal = topic(public_key)
@@ -86,7 +119,7 @@ def collect(con, public_key: str) -> int:
     except Exception as e:
         log.warning("Abonnements : relais injoignable (%s)", type(e).__name__)
         return 0
-    added, last = [], None
+    added, tests, last = [], set(), None
     for line in r.text.splitlines():
         try:
             m = json.loads(line)
@@ -105,15 +138,19 @@ def collect(con, public_key: str) -> int:
             continue
         if not isinstance(sub, dict) or not _valid(sub):
             continue
+        prefs = clean_prefs(payload.get("prefs"))
+        if payload.get("action") == "test":
+            tests.add(sub["endpoint"])
         n = db.rows(con, "SELECT COUNT(*) n FROM c_subs")[0]["n"]
         exists = db.rows(con, "SELECT 1 FROM c_subs WHERE endpoint=?", (sub["endpoint"],))
         if exists:
-            con.execute("UPDATE c_subs SET sub=?, device=? WHERE endpoint=?", (json.dumps(sub), device, sub["endpoint"]))
+            con.execute("UPDATE c_subs SET sub=?, device=?, prefs=COALESCE(?, prefs) WHERE endpoint=?",
+                        (json.dumps(sub), device, json.dumps(prefs) if prefs else None, sub["endpoint"]))
             continue
         if n >= MAX_SUBS:
             continue
-        con.execute("INSERT INTO c_subs(endpoint, sub, device, added_at) VALUES(?,?,?,?)",
-                    (sub["endpoint"], json.dumps(sub), device, datetime.now(timezone.utc).isoformat()))
+        con.execute("INSERT INTO c_subs(endpoint, sub, device, added_at, prefs) VALUES(?,?,?,?,?)",
+                    (sub["endpoint"], json.dumps(sub), device, datetime.now(timezone.utc).isoformat(), json.dumps(prefs) if prefs else None))
         added.append(sub)
     if last:
         db.kv_set(con, "push_since", last)
@@ -122,6 +159,8 @@ def collect(con, public_key: str) -> int:
     for sub in added:
         send(con, "ValueBet", "Notifications activées sur cet appareil. Tu seras prévenu dès qu'un pari mérite au moins 1 % de ta bankroll.",
              only=sub["endpoint"], tag="bienvenue")
+    for e in tests - {s["endpoint"] for s in added}:
+        send(con, "ValueBet", "Test réussi : cet appareil reçoit bien les notifications.", only=e, tag="test")
     return len(added)
 
 
@@ -129,8 +168,10 @@ def count(con) -> int:
     return db.rows(con, "SELECT COUNT(*) n FROM c_subs")[0]["n"]
 
 
-def send(con, title: str, body: str, url: str | None = None, tag: str | None = None, only: str | None = None) -> int:
-    """Envoie une notification à tous les appareils abonnés. Renvoie le nombre d'envois réussis."""
+def send(con, title: str, body: str, url: str | None = None, tag: str | None = None, only: str | None = None,
+         kind: str = "info", book: str | None = None, stake: float | None = None) -> int:
+    """Envoie une notification aux appareils abonnés qui la veulent. Renvoie le nombre d'appareils traités : servis, ou qui ont
+    choisi de ne pas la recevoir (elle ne doit alors pas être renvoyée au passage suivant)."""
     from pywebpush import WebPushException, webpush
     from py_vapid import Vapid
     priv, _ = keys()
@@ -139,8 +180,11 @@ def send(con, title: str, body: str, url: str | None = None, tag: str | None = N
     vapid = Vapid(private_key=priv)
     subs = db.rows(con, "SELECT * FROM c_subs" + (" WHERE endpoint=?" if only else ""), (only,) if only else ())
     data = json.dumps({"title": title, "body": body, "url": url or os.environ.get("SITE_URL", "./"), "tag": tag})
-    ok = 0
+    ok, hour = 0, datetime.now(ZoneInfo("Europe/Paris")).hour
     for s in subs:
+        if not wants({**DEFAULT, **(json.loads(s["prefs"]) if "prefs" in s.keys() and s["prefs"] else {})}, kind, book, stake, hour):
+            ok += 1
+            continue
         try:
             webpush(json.loads(s["sub"]), data, vapid_private_key=vapid, ttl=6 * 3600,
                     vapid_claims={"sub": "mailto:valuebet@users.noreply.github.com"}, headers={"Urgency": "high"},
