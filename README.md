@@ -100,6 +100,9 @@ prédictions et mesure sa propre qualité dans le temps.
   entier, et seulement quand les deux clubs viennent des 11 championnats où le modèle est ajusté (un club norvégien
   ou azerbaïdjan a une note qui repose sur peu de matchs européens). Les fichiers d'historique manquants sont
   retéléchargés à chaque passage (le cache GitHub n'est sauvé qu'en fin de tâche réussie).
+- **Onglet Cotes retiré du site (8 décembre 2026)** : il montrait surtout des paris dont l'avantage disparaît avec la marge
+  d'erreur ; ceux qui en gardent assez sont déjà dans « À jouer ». Le calcul est conservé (« À jouer » et l'apprentissage
+  s'en servent).
 - **Onglet Cotes classé sur 8 principes** (`board_engine.interest_raw`), indice 0-100 (100 = meilleur du jour) :
   1. probabilité réelle : Pinnacle direct ou reconstitué, modèle, marché, mélangés en log-cotes ;
   2. valeur attendue p × cote − 1, et sa version prudente ;

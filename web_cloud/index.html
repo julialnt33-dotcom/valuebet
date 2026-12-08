@@ -129,15 +129,7 @@ td.num{font:600 17px var(--cond);white-space:nowrap}
 .panel ol{margin:8px 0 0;padding-left:20px;font-size:14.5px}
 .btn{border:0;border-radius:10px;padding:11px 16px;font:600 15px var(--body);background:var(--pitch);color:#fff;cursor:pointer;margin-top:12px}
 .btn.ghost{background:none;color:var(--mute);border:1.5px solid var(--line)}
-/* Indice d'intérêt et 8 principes */
-.idx{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--mute);margin-top:6px}
-.idx span{flex:none;width:86px;height:6px;border-radius:6px;background:var(--turf-bg);overflow:hidden}
-.idx i{display:block;height:100%;background:var(--turf)}
-ul.pr{list-style:none;margin:4px 0 10px;padding:0;display:grid;gap:5px}
-ul.pr li{position:relative;padding-left:18px;color:var(--mute)}
-ul.pr li::before{content:"";position:absolute;left:0;top:.45em;width:9px;height:9px;border-radius:2px;background:var(--line)}
-ul.pr li.ok::before{background:var(--turf)}ul.pr li.warn::before{background:var(--yellow)}ul.pr li.bad::before{background:var(--red)}
-ul.pr b{color:var(--ink);font-weight:600}
+/* Fiche des équipes */
 .sheet{display:grid;gap:10px;margin:6px 0 10px}
 @media (min-width:620px){.sheet{grid-template-columns:1fr 1fr}}
 .sheet>div{background:var(--chalk);border-radius:10px;padding:10px 12px;font-size:13.5px;color:var(--mute)}
@@ -185,7 +177,6 @@ footer summary{cursor:pointer}
     <nav aria-label="Volets">
       <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
       <button data-v="statpicks">Stats<span class="n" id="n-statpicks">–</span></button>
-      <button data-v="stats">Cotes<span class="n" id="n-stats">–</span></button>
       <button data-v="errors">Erreurs<span class="n" id="n-errors">–</span></button>
       <button data-v="boost">Boosts<span class="n" id="n-boost">–</span></button>
       <button data-v="om">Nos cotes</button>
@@ -203,8 +194,8 @@ const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replac
 const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
 const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-const VIEWS=["play","statpicks","stats","boost","errors","om","learn"];
-let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{return localStorage.getItem("v")||"play"}catch(e){return "play"}})();
+const VIEWS=["play","statpicks","errors","boost","om","learn"];
+let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{const v=localStorage.getItem("v");return VIEWS.includes(v)?v:"play"}catch(e){return "play"}})();      // onglet supprimé : retour à « À jouer »
 let showPanel=false;
 let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
 
@@ -229,28 +220,6 @@ const LG = {"soccer_france_ligue_one":"Ligue 1","soccer_france_ligue_two":"Ligue
 const SRC={"Pinnacle":"comparé à Pinnacle","Pinnacle dérivé":"comparé au prix reconstitué de Pinnacle","modèle":"comparé au modèle de buts","marché":"comparé aux autres bookmakers seuls","boost":"cotes boostées"};
 const GRP={"résultat":"Résultat du match","buts":"Buts","joueurs":"Buteurs et joueurs","scores & combinés":"Scores et paris combinés","autres":"Autres paris"};
 const catName = k => { const [s,g]=String(k||"").split(" · "); return `${GRP[g]||g||"?"}, ${SRC[s]||s||""}`; };
-const LIQ = {"grand · principal":["ok","grand championnat, marché principal : le prix de référence est très sûr"],
-  "grand · secondaire":["info","grand championnat, marché secondaire : prix de référence un peu moins sûr"],
-  "grand · joueur":["warn","marché joueur : prix de référence moins sûr, mises souvent limitées"],
-  "secondaire · principal":["info","championnat moins suivi, marché principal"],
-  "secondaire · secondaire":["warn","championnat moins suivi et marché secondaire : prix plus fragiles"],
-  "secondaire · joueur":["warn","championnat moins suivi et marché joueur : prix fragiles"]};
-function principles(b){
-  const pl = b.value_low!=null ? (b.value_low+1)/b.odds : null, S = b.sources||{};
-  const src = Object.entries(S).filter(([k,v])=>v!=null).map(([k,v])=>`${k} ${pct(v,1)}`).join(", ");
-  const T = (DATA.teams||{})[b.event], R = DATA.learning?.["fiabilité"]?.championnats?.[b.league];
-  const ps = S["Pinnacle"], liq = LIQ[b.liquidity]||["info", b.liquidity||"–"];
-  const it = [
-    ["info","Probabilité réelle",`${pct(b.prob,1)}, ${pct(pl,1)} en tenant compte de la marge d'erreur. ${src?"Sources : "+src+".":""}`],
-    [b.value_low>0?"ok":b.value>0?"warn":"bad","Valeur attendue",`${pct(b.prob,1)} × ${num(b.odds)} − 1 = ${spct(b.value)} ; ${spct(b.value_low)} avec la chance prudente.`],
-    [b.margin==null?"info":b.margin<0.06?"ok":b.margin<0.1?"warn":"bad","Marge du bookmaker", b.margin==null?"non calculable : toutes les issues ne sont pas cotées.":`${esc(b.book_name)} garde ${pct(b.margin,1)} sur ce marché${b.margin<0.06?", c'est peu":b.margin<0.1?", dans la moyenne":", c'est beaucoup"}.`],
-    [b.market_edge>0.02?"ok":"info","Différence entre bookmakers", Object.keys(b.others||{}).length ? `${spct(b.market_edge)} par rapport aux autres bookmakers. Ailleurs : ${elsewhere(b.others)}.` : `${esc(b.book_name)} est le seul bookmaker suivi à proposer ce pari.`],
-    ["info","Statistiques", T ? `forme ${esc(T.home?.forme5||"?")} pour ${esc(b.match.split(" – ")[0])}, ${esc(T.away?.forme5||"?")} pour ${esc(b.match.split(" – ")[1]||"")} ; fiche détaillée ci-dessous. Blessures et suspensions : comprises dans le prix de Pinnacle.` : "pas de fiche pour ce match (équipes absentes de l'historique)."],
-    [b.pin_move==null?"info":b.pin_move>=0.01?"ok":b.pin_move<=-0.01?"bad":"info","Mouvement des cotes", b.pin_move==null ? `pas encore mesuré chez Pinnacle${b.open_odds?(b.open_odds===b.odds?` ; ${esc(b.book_name)} n'a pas bougé depuis la première cote vue`:` ; ${esc(b.book_name)} : ${num(b.open_odds)} → ${num(b.odds)}`):""}.` : `Pinnacle ${pct(b.pin_open,1)} → ${pct(ps,1)} depuis la première cote vue${b.pin_move>=0.01?", le marché va dans le sens du pari":b.pin_move<=-0.01?", le marché va contre le pari":", stable"}.${b.open_odds?` ${esc(b.book_name)} : ${num(b.open_odds)} → ${num(b.odds)}.`:""}`],
-    [liq[0],"Liquidité et type de marché", liq[1]+"."],
-    [(b.trust||1)>=1.02?"ok":(b.trust||1)<=0.98?"bad":"info","Fiabilité du modèle",`confiance apprise ×${num(b.trust||1)} sur « ${esc(catName(b.cat))} ».${R&&R["vérifiés"]?` ${LG[b.league]||esc(b.league)} : ${R["vérifiés"]} pronostics vérifiés, rendement ${spct(R.roi)}${R.clv!=null?`, valeur avant-match ${spct(R.clv)}`:""}.`:""}`]];
-  return `<ul class="pr">${it.map(([s,t,x])=>`<li class="${s}"><b>${t}</b> : ${x}</li>`).join("")}</ul>`;
-}
 function teamSheet(eid, home, away){
   const T=(DATA.teams||{})[eid]; if(!T) return "";
   const side=(p,n)=> !p ? `<div><b>${esc(n)}</b><br>pas d'historique</div>` : `<div><b>${esc(n)}</b><span class="form" title="5 derniers matchs, le plus récent à droite">${[...(p.forme5||"")].map(r=>`<i class="${r}">${r}</i>`).join("")}</span><br>
@@ -258,14 +227,6 @@ function teamSheet(eid, home, away){
     ${p.lieu==="domicile"?"À domicile":"À l'extérieur"} : ${p.points_lieu!=null?num(p.points_lieu,2)+" point par match":"–"} (${p.matchs_lieu} des 10 derniers). Repos avant le match : ${p.repos_jours} jours.<br>
     <span class="when">${(p.derniers||[]).map(esc).join(" ; ")}</span>${p.ancien?`<br><span class="when" style="color:var(--red)">Historique pas à jour : derniers matchs connus seulement.</span>`:""}</div>`;
   return `<div class="sheet">${side(T.home,home)}${side(T.away,away)}</div>${T.elo?`<div class="when">Note Elo (ClubElo) : ${esc(T.elo[0])} ${T.elo[1]}, ${esc(T.elo[2])} ${T.elo[3]}.</div>`:""}${(T.h2h||[]).length?`<div class="when">Confrontations : ${T.h2h.map(esc).join(" ; ")}.</div>`:""}`;
-}
-function rowStats(b){
-  const [h,a]=String(b.match).split(" – ");
-  return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div>
-      ${(b.interest||0)>=0.5?`<div class="idx" title="Indice d'intérêt : le pari le plus intéressant du jour vaut 100"><span><i style="width:${Math.max(3,b.interest)}%"></i></span>Intérêt ${Math.round(b.interest)}/100</div>`:`<div class="idx">Intérêt nul : l'avantage disparaît avec la marge d'erreur</div>`}</div>
-    <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
-    <div class="tags"><span class="t ${b.value>0?"up":"down"}">Avantage ${spct(b.value)}</span><span class="t">Chance ${pct(b.prob)}</span><span class="t">Cote juste ${num(b.fair_odds)}</span>${b.pin_move!=null&&Math.abs(b.pin_move)>=0.01?`<span class="t ${b.pin_move>0?"up":"down"}">Marché ${b.pin_move>0?"dans le sens du pari":"contre le pari"}</span>`:""}${b.margin!=null?`<span class="t">Marge ${pct(b.margin,1)}</span>`:""}</div>
-    <div class="why">${principles(b)}${teamSheet(b.event,h,a)}${(b.why||[]).map(w=>`<div>${esc(w)}</div>`).join("")}<div>Cote relevée ${ago(b.fetched_at)}</div></div></div>`;
 }
 let pickLeague=(()=>{try{return localStorage.getItem("pickView")==="lg"?"lg":"all"}catch(e){return "all"}})();
 const FR_BET = {"Home Score Both Halves":"Domicile marque dans les 2 mi-temps","Away Score Both Halves":"Extérieur marque dans les 2 mi-temps","Goal In Both Halves":"But dans les 2 mi-temps"};
@@ -310,7 +271,6 @@ function rowErr(b){
 const HOW_STATS = "Chaque cote est comparée à la chance calculée d'après les statistiques des équipes (buts, tirs, forme), sans comparer les bookmakers entre eux. Plus la cote est haute, plus l'avantage exigé est grand (jamais au-delà de 15). Le rang vient de ce que le pari rapporterait à long terme à ta bankroll, en supposant que les stats se trompent un peu. Un match peut avoir jusqu'à 5 paris, mais un seul par idée : entre un handicap +1,5 et +2 sur la même équipe, seul le plus intéressant est gardé. Les paris d'un même match gagnent ou perdent souvent ensemble.";
 const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
-  stats:"Les cotes les plus intéressantes du jour, qui ne sont pas les plus hautes. Chaque pari reçoit un <b>indice d'intérêt</b> (100 pour le meilleur du jour) : ce qu'il fait gagner à long terme à ta bankroll, réduit quand la chance estimée est incertaine, quand le modèle s'est trompé sur ce type de pari ou ce championnat, quand le marché est peu sûr ou quand Pinnacle bouge contre le pari. Une grosse cote n'y gagne rien par elle-même. Touche un pari pour voir les 8 critères et la fiche des équipes.",
   boost:"Une cote boostée est plus haute que d'habitude, mais pas forcément intéressante : le bookmaker choisit souvent des paris qu'il sait improbables. Choisis le match, compose le pari tel qu'il est affiché chez le bookmaker (une ou plusieurs conditions), tape la cote boostée : ValueBet calcule la vraie chance et te dit si elle vaut le coup.",
   errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées. Chaque erreur est vérifiée par Pinnacle et par nos propres cotes (onglet « Nos cotes ») : celles qu'ils contredisent nettement sont écartées.",
   statpicks:"Les <b>30 paris les plus intéressants</b> d'après les statistiques des équipes, du nº 1 (le plus intéressant) au nº 30. Un même match peut en avoir plusieurs. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. L'étiquette rouge signale que Pinnacle, plus précis que nos stats, n'est pas d'accord : sois prudent.",
@@ -335,7 +295,7 @@ function render(){
         ? `<div class="empty"><h2>Rien à jouer pour l'instant</h2><p>Aucune cote ne donne un avantage assez net et sûr pour mériter ${num(((DATA.min_stake)||0.01)*100,0)} % de ta bankroll. La surveillance continue : tu recevras une notification dès qu'il y en a une.${DATA.small?` ${DATA.small} pari${DATA.small>1?"s":""} plus petit${DATA.small>1?"s":""} ${DATA.small>1?"ont été écartés":"a été écarté"}.`:""}</p></div>`
         : `<div class="empty"><h2>Liste vide</h2><p>Elle se remplit au prochain relevé des cotes.</p></div>`;
     } else if(view==="play") h += list.map(slip).join("");
-    else h += `<div class="list">${list.map(view==="stats"?rowStats:rowErr).join("")}</div>`;
+    else h += `<div class="list">${list.map(rowErr).join("")}</div>`;
     if(view==="play") h += historyBlock();
   }
   h += `<footer>Touchez un pari pour voir le détail du calcul. ${esc(DATA.attribution||"")}<br>
@@ -620,7 +580,7 @@ async function load(){
     const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
     const c = DATA.status?.["dernières cotes"];
     $("#upd").innerHTML = `Mis à jour ${ago(DATA.generated_at)}<br><span title="Dernier relevé des cotes">Cotes ${c?ago(c):"–"}</span>`;
-    for(const k of ["stats","errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
+    for(const k of ["errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
     const nb=$("#n-boost"); if(nb) nb.textContent=(DATA.boost||[]).length;
     $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
   }catch(e){ $("#upd").textContent = "Hors connexion"; }
