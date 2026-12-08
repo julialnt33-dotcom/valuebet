@@ -34,7 +34,9 @@ STALE_H = 8
 # moins sur le résultat ; les paris sans historique de cotes restent plus prudents).
 SIGMA = {"buts": 0.15, "résultat": 0.18, "handicaps et écarts": 0.20, "scores et combinés": 0.25,
          "déroulé du match": 0.22, "tirs": 0.25}
-MAX_PER_MATCH = 2
+TOP = 30                   # nombre de paris classés dans l'onglet
+MAX_PER_MATCH = 5          # plusieurs paris par match, sans laisser un seul match remplir la liste
+MAX_WILD_PER_MATCH = 2
 ELO_EXTRA = 0.05           # modèle Elo (coupes d'Europe) moins précis qu'OddsMaker : marge d'erreur élargie
 # le modèle Elo n'a été validé que sur le résultat du match : buts, scores et mi-temps restent à OddsMaker seul
 ELO_FAMILIES = ("résultat", "handicaps et écarts")
@@ -67,8 +69,13 @@ def _growth(p: float, odds: float) -> float:
     return p * math.log1p(f * (odds - 1)) + (1 - p) * math.log1p(-f)
 
 
-def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_ref=None, limit: int = 25) -> list[dict]:
-    """Meilleures cotes du jour selon OddsMaker. `sharp_ref(sel)` donne, si possible, la probabilité Pinnacle
+def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_ref=None, limit: int = TOP) -> list[dict]:
+    """Les `limit` meilleures cotes du jour selon OddsMaker, du plus au moins intéressant (`rank` : 1 = le meilleur),
+    puis les écarts énormes (`wild`), sans rang.
+
+    Un match peut avoir plusieurs paris, mais un seul par idée : « handicap +1,5 », « +2 » et « +3 » pour la même équipe
+    sont le même pari plus ou moins prudent, on garde la variante la plus intéressante. Une liste de moins de 30 paris
+    n'est jamais complétée par des paris sans avantage solide. `sharp_ref(sel)` donne, si possible, la probabilité Pinnacle
     (directe ou reconstituée) d'un pari, affichée pour information."""
     best = {}
     for q in quotes:
@@ -109,7 +116,7 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             continue
         ref = sharp_ref(sel) if sharp_ref else None
         cands.append({
-            "wild": value > MAX_EDGE, "market": q.market, "period": q.period, "line": q.line, "outcome": q.outcome,
+            "same": (q.event, round(float(p), 6)), "wild": bool(value > MAX_EDGE), "market": q.market, "period": q.period, "line": q.line, "outcome": q.outcome,
             "event": q.event, "match": f"{e['home']} – {e['away']}", "league": e["league"],
             "start": e["start"].isoformat(), "label": q.label, "book": q.book, "book_name": TARGETS[q.book],
             "odds": q.odds, "prob": round(p_adj, 4), "prob_low": round(p_low, 4), "fair_odds": round(1 / p_adj, 2),
@@ -117,21 +124,48 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             "model": "Elo ClubElo" if is_elo else "OddsMaker",
             "elo": list(mp.elo) if is_elo else None,
             "pinnacle": round(ref, 4) if ref else None,
-            "market_agrees": (q.odds * ref > 1.0) if ref else None,
+            "market_agrees": bool(q.odds * ref > 1.0) if ref else None,      # bool : un booléen numpy deviendrait du texte
             "score": _growth(p_low, q.odds),
             "stale": now - datetime.fromisoformat(q.fetched_at) > timedelta(hours=STALE_H),
         })
 
     cands.sort(key=lambda c: -c["score"])
-    out, per_match = [], defaultdict(int)
-    for wild, n_max in ((False, limit), (True, 15)):      # écarts > 35 % : liste à part, suivie pour vérification
-        n = 0
-        for c in cands:
-            if c["wild"] != wild or per_match[(wild, c["event"])] >= MAX_PER_MATCH:
-                continue
-            per_match[(wild, c["event"])] += 1
+    cands = _unique(cands)
+    solid, wild = [c for c in cands if not c["wild"]], [c for c in cands if c["wild"]]
+    out = _choose(solid, limit, MAX_PER_MATCH)
+    for i, c in enumerate(out, 1):
+        c["rank"] = i
+    return out + _choose(wild, 15, MAX_WILD_PER_MATCH)      # écarts > 35 % : liste à part, suivie pour vérification
+
+
+def _idea(c: dict) -> tuple:
+    """Même idée de pari : même match, même période, même sens, quelle que soit la ligne ou la forme du handicap."""
+    m = "HANDICAP" if c["market"] in ("ASIAN_HANDICAP", "EUROPEAN_HANDICAP") else c["market"]
+    free = c["outcome"] if c["outcome"] in ("HOME", "DRAW", "AWAY", "OVER", "UNDER", "YES", "NO") else ""
+    return c["event"], m, c["period"], free
+
+
+def _unique(cands: list[dict]) -> list[dict]:
+    """Deux paris d'un même match auxquels le modèle donne exactement la même chance sont un seul pari sous deux noms
+    (« n'encaisse pas » = « adversaire moins de 0,5 but », « nul » = « écart de buts : nul ») : on garde le mieux classé."""
+    out, seen = [], set()
+    for c in cands:
+        k = c.pop("same")
+        if k not in seen:
+            seen.add(k)
             out.append(c)
-            n += 1
-            if n >= n_max:
-                break
+    return out
+
+
+def _choose(cands: list[dict], limit: int, per_match: int) -> list[dict]:
+    """Premiers de la liste triée, un par idée et `per_match` au plus par match."""
+    out, n, seen = [], defaultdict(int), set()
+    for c in cands:
+        if n[c["event"]] >= per_match or _idea(c) in seen:
+            continue
+        seen.add(_idea(c))
+        n[c["event"]] += 1
+        out.append(c)
+        if len(out) >= limit:
+            break
     return out
