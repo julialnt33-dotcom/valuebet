@@ -85,7 +85,7 @@ def test_token_never_in_url_or_report(tmp_path, monkeypatch):
         raise requests.ConnectionError("SECRET123")
     monkeypatch.setenv("DIRECT_UNIBET", "0")
     monkeypatch.setattr(direct.requests, "post", post)
-    _, rep = cloud.fetch_direct(con, {LG: 100}, "SECRET123")
+    _, rep = cloud.fetch_direct(con, {LG: 100}, " SECRET123\n")
     assert "SECRET123" not in seen["url"] + str(seen["params"]) + str(rep)
     assert seen["headers"]["Authorization"] == "Bearer SECRET123"
 
