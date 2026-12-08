@@ -19,7 +19,7 @@ if t:
             except Exception: pass
             return r
     try:
-        got = direct.winamax(t, list(direct.WINAMAX_WORDS), session=S)
+        got = direct.winamax(t, ['soccer_uefa_champs_league'], session=S)
     except Exception as e:
         print("R échec", type(e).__name__, str(e)[:40] if isinstance(e, direct.Refused) else ""); got = {}
     print("R lignes", len(raw), "| compétitions", sorted({(str(x.get("competition")), str(x.get("country"))) for x in raw})[:25])
@@ -27,7 +27,7 @@ if t:
     for lg, evs in got.items():
         ok = [(e, idx.resolve(e, lg, create=False)) for e in evs]
         print("R", lg, len(evs), "matchs,", sum(i is not None for _, i in ok), "rattachés ; non rattachés", [(e["home"], e["away"]) for e, i in ok if i is None][:5])
-        for e, i in ok[:4]:
+        for e, i in ok[:20]:
             if i:
                 st = {r["outcome"]: r["odds"] for r in db.rows(con, "SELECT outcome, odds FROM c_quotes WHERE event=? AND book='winamax' AND market='MATCH_RESULT' AND period='FULL_TIME'", (i,))}
                 print("R   ", e["home"], "-", e["away"], e["odds"], "| en base", [st.get(k) for k in ("HOME", "DRAW", "AWAY")])

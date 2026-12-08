@@ -133,7 +133,7 @@ def winamax(token: str, leagues: list[str], session=requests) -> dict[str, list[
                      params={"timeout": 150, "memory": 256},
                      headers={"Authorization": f"Bearer {token.strip()}"},      # clé parfois collée avec un retour à la ligne
                      json={"country": "FR", "sports": ["football"], "markets": ["1x2"], "includeLive": False,
-                           "competitions": [WINAMAX_WORDS[lg] for lg in leagues if lg in WINAMAX_WORDS], "maxItems": 300})
+                           "competitions": [WINAMAX_WORDS[lg] for lg in leagues if lg in WINAMAX_WORDS], "maxItems": 600})
     _check(r)
     rows = r.json()
     return parse_winamax(rows if isinstance(rows, list) else [])
