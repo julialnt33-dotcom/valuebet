@@ -163,6 +163,13 @@ details.more>summary{cursor:pointer;font-weight:600;color:var(--mute);padding:8p
 .verdict.ok{border-left-color:var(--turf)}.verdict.mid{border-left-color:var(--yellow)}.verdict.bad{border-left-color:var(--red)}
 .verdict h3{font:700 28px/1 var(--cond);margin:0 0 6px}
 .verdict .kpis{margin:12px 0 8px;box-shadow:none}
+.bo{cursor:pointer}
+.bhead{display:grid;grid-template-columns:1fr auto;gap:12px;margin-bottom:12px}
+.bhead .odd b{font-size:38px}
+.bo .say{margin:0 0 8px;max-width:58ch}
+.bo.ok h3{color:var(--turf)}.bo.bad h3{color:var(--red)}
+.bstk{display:flex;align-items:baseline;gap:10px;margin:0 0 8px}
+.bstk>b{font:700 40px/1 var(--cond);color:var(--pitch)}
 footer{color:var(--mute);font-size:12.5px;margin-top:34px;line-height:1.5}
 footer summary{cursor:pointer}
 @media (prefers-reduced-motion:no-preference){.slip,.row{transition:background-color .15s}}
@@ -177,8 +184,7 @@ footer summary{cursor:pointer}
     <nav aria-label="Volets">
       <button data-v="play">À jouer<span class="n" id="n-play">–</span></button>
       <button data-v="statpicks">Stats<span class="n" id="n-statpicks">–</span></button>
-      <button data-v="errors">Erreurs<span class="n" id="n-errors">–</span></button>
-      <button data-v="boost">Boosts<span class="n" id="n-boost">–</span></button>
+      <button data-v="boost">Cotes boostées<span class="n" id="n-boost">–</span></button>
       <button data-v="om">Nos cotes</button>
       <button data-v="learn">Progrès</button>
     </nav>
@@ -194,7 +200,7 @@ const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replac
 const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
 const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-const VIEWS=["play","statpicks","errors","boost","om","learn"];
+const VIEWS=["play","statpicks","boost","om","learn"];
 let DATA=null, view=VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (()=>{try{const v=localStorage.getItem("v");return VIEWS.includes(v)?v:"play"}catch(e){return "play"}})();      // onglet supprimé : retour à « À jouer »
 let showPanel=false;
 let bankroll=(()=>{try{return +localStorage.getItem("bankroll")||0}catch(e){return 0}})();
@@ -262,17 +268,10 @@ function statBilan(){
   return `<h2 class="sec">Bilan de l'onglet</h2><p class="note">Chaque pari affiché ici est suivi jusqu'au résultat, à mise égale (1 unité par pari). « Prévus » : le nombre de paris gagnés que les stats annonçaient.</p>
   <table><tr><th>Paris</th><th>Suivis</th><th>Gagnés</th><th>Prévus</th><th>Bénéfice</th></tr>${rows}</table>`;
 }
-function rowErr(b){
-  return `<div class="row" tabindex="0"><div><div class="when">${esc(b.match)}, ${when(b.start)}</div><div class="bet">${esc(b.label)}</div></div>
-    <div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div>
-    <div class="tags">${boostTag(b)}<span class="t ${b.market_edge>0?"up":"down"}">${spct(b.market_edge)} au-dessus du marché</span>${b.om_edge==null?"":`<span class="t ${b.om_edge>0?"up":"down"}">${b.om_edge>0?"Confirmée":"Non confirmée"} par nos cotes (${spct(b.om_edge)})</span>`}<span class="t">Ailleurs : ${elsewhere(b.others)}</span></div>${why(b)}</div>`;
-}
-
 const HOW_STATS = "Chaque cote est comparée à la chance calculée d'après les statistiques des équipes (buts, tirs, forme), sans comparer les bookmakers entre eux. Plus la cote est haute, plus l'avantage exigé est grand (jamais au-delà de 15). Le rang vient de ce que le pari rapporterait à long terme à ta bankroll, en supposant que les stats se trompent un peu. Un match peut avoir jusqu'à 5 paris, mais un seul par idée : entre un handicap +1,5 et +2 sur la même équipe, seul le plus intéressant est gardé. Les paris d'un même match gagnent ou perdent souvent ensemble.";
 const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
-  boost:"Une cote boostée est plus haute que d'habitude, mais pas forcément intéressante : le bookmaker choisit souvent des paris qu'il sait improbables. Choisis le match, compose le pari tel qu'il est affiché chez le bookmaker (une ou plusieurs conditions), tape la cote boostée : ValueBet calcule la vraie chance et te dit si elle vaut le coup.",
-  errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées. Chaque erreur est vérifiée par Pinnacle et par nos propres cotes (onglet « Nos cotes ») : celles qu'ils contredisent nettement sont écartées.",
+  boost:"Toutes les cotes boostées de football lues chez <b>Unibet et Winamax</b>, jugées une par une. ValueBet calcule la vraie chance du pari, la compare à la cote et te dit s'il faut la jouer, et avec quelle part de ta bankroll. Un boost reste souvent moins bon que sa vraie valeur.",
   statpicks:"Les <b>30 paris les plus intéressants</b> d'après les statistiques des équipes, du nº 1 (le plus intéressant) au nº 30. Un même match peut en avoir plusieurs. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. L'étiquette rouge signale que Pinnacle, plus précis que nos stats, n'est pas d'accord : sois prudent.",
   om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
   learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
@@ -294,8 +293,7 @@ function render(){
       h += view==="play"
         ? `<div class="empty"><h2>Rien à jouer pour l'instant</h2><p>Aucune cote ne donne un avantage assez net et sûr pour mériter ${num(((DATA.min_stake)||0.01)*100,0)} % de ta bankroll. La surveillance continue : tu recevras une notification dès qu'il y en a une.${DATA.small?` ${DATA.small} pari${DATA.small>1?"s":""} plus petit${DATA.small>1?"s":""} ${DATA.small>1?"ont été écartés":"a été écarté"}.`:""}</p></div>`
         : `<div class="empty"><h2>Liste vide</h2><p>Elle se remplit au prochain relevé des cotes.</p></div>`;
-    } else if(view==="play") h += list.map(slip).join("");
-    else h += `<div class="list">${list.map(rowErr).join("")}</div>`;
+    } else h += list.map(slip).join("");
     if(view==="play") h += historyBlock();
   }
   h += `<footer>Touchez un pari pour voir le détail du calcul. ${esc(DATA.attribution||"")}<br>
@@ -304,7 +302,7 @@ function render(){
   $("#main").innerHTML = h;
   bindPanel(); if(view==="boost") bindBoost();
   document.querySelectorAll(".seg button").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
-  document.querySelectorAll(".slip,.row").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); t(); } }; });
+  document.querySelectorAll(".slip,.row,.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ bankroll=+b.value||0; try{localStorage.setItem("bankroll",bankroll)}catch(e){}; render(); };
 }
 
@@ -465,8 +463,45 @@ function boostResult(){
   const parts = BST.conds.length>1 ? `<p class="note">Chaque condition seule : ${BST.conds.map(c=>{const q=boostProb(ev,[c]); return `${esc(CT[c.t])} ${q.err?"–":pct(q.p)}`;}).join(" ; ")}. Les conditions liées (un buteur et la victoire de son équipe, par exemple) sont calculées ensemble, pas multipliées.</p>` : "";
   return `<div class="verdict ${cls}"><h3>${title}</h3><p style="margin:0">${txt}</p>${h}${stake}${parts}</div>`;
 }
+const VERD = {"jouer":["ok","À jouer"],"vérifier":["mid","À vérifier"],"juste":["mid","Trop juste"],"éviter":["bad","À éviter"]};
+let toolOpen=false;
+function boostStake(b){
+  const want=b.stake_pct*bankroll, eur=b.max?Math.min(want,b.max):want;
+  return `<div class="bstk"><b>${num(b.stake_pct*100,1)} %</b><span>de ta bankroll${bankroll?`, soit <b>${num(eur)} €</b>${b.max&&want>b.max?" (mise maximale du boost)":""}`:b.max?`, ${b.max} € au plus`:""}</span></div>`;
+}
+function boostCard(b){
+  const [cls,title]=VERD[b.verdict]||["",""], best=Object.entries(b.others||{}).sort((x,y)=>y[1]-x[1])[0], beat=best&&best[1]>=b.odds;
+  const say = b.verdict==="jouer" ? `Elle paie plus que le risque, même en comptant une marge d'erreur.`
+    : b.verdict==="vérifier" ? `L'avantage paraît trop beau (${spct(b.value)}) : relis bien le pari chez le bookmaker avant d'y croire. Pas de mise conseillée.`
+    : b.verdict==="juste" ? `Elle est à peu près à sa vraie valeur, mais l'avantage n'est pas assez sûr pour miser.`
+    : `Même boostée, elle paie moins que le risque. Elle deviendrait intéressante à partir de <b>${num(1.02/b.prob_low)}</b>.`;
+  return `<article class="verdict bo ${cls}" tabindex="0"><div class="bhead"><div><div class="when">${LG[b.league]||""}${b.n_matchs>1?`, ${b.n_matchs} matchs`:""}<br>${esc(b.title.replace(/^CB /,""))}, ${when(b.start)}</div><div class="bet">${esc(b.text)}</div></div>
+      <div class="odd"><b>${num(b.odds)}</b>${b.old?`<span class="when">au lieu de ${num(b.old)}</span>`:""}${bk(b.book_name)}</div></div>
+    <h3>${title}</h3>${b.verdict==="jouer"?boostStake(b):""}<p class="say">${say}</p>
+    ${beat?`<p class="say"><b>${esc(best[0])} propose ${best[1]>b.odds?"mieux":"autant"} sans boost : ${num(best[1])}.</b></p>`:""}
+    <div class="tags"><span class="t ${b.value>0?"up":"down"}">Avantage ${spct(b.value)}</span><span class="t">Vraie chance ${pct(b.prob)}</span><span class="t">Cote juste ${num(1/b.prob)}</span>${b.max?`<span class="t">Mise max ${b.max} €</span>`:""}</div>
+    <div class="why"><div>Chance calculée avec ${b.source==="Pinnacle"?"les prix de Pinnacle, sans sa marge":esc(b.source)} : ${pct(b.ref,1)}. Chance prudente, marge d'erreur comprise : ${pct(b.prob_low,1)}, soit ${spct(b.value_low)} d'avantage.</div>
+      ${b.stats!=null?`<div>Selon nos statistiques (${esc(b.stats_model||b.source)}) : ${pct(b.stats,1)}.</div>`:`<div>Nos statistiques seules ne couvrent pas ce pari.</div>`}
+      ${Object.keys(b.others||{}).length?`<div>Même pari sans boost ailleurs : ${elsewhere(b.others)}.</div>`:""}<div>Boost vu ${ago(b.seen_at)}. Vérifie la cote et les conditions chez le bookmaker.</div>${b.event?teamSheet(b.event,...((DATA.boost||[]).filter(e=>e.event===b.event).map(e=>[e.home,e.away])[0]||[])):""}</div></article>`;
+}
 function boostBlock(){
-  const L=DATA.boost||[]; let h=`<p class="lead">${LEAD.boost}</p>`;
+  const A=DATA.boosts||[], L=A.filter(b=>b.verdict!=="non analysé"), N=A.filter(b=>b.verdict==="non analysé"), J=L.filter(b=>b.verdict==="jouer"), O=L.filter(b=>b.verdict!=="jouer");
+  let h=`<p class="lead">${LEAD.boost}</p><label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>`;
+  if(!L.length) h += `<div class="empty"><h2>Aucun boost à juger</h2><p>Les bookmakers publient leurs cotes boostées surtout en fin de matinée, les jours de match. La liste est relue toutes les 30 minutes.</p></div>`;
+  else if(!J.length) h += `<div class="empty"><h2>Aucun boost à jouer</h2><p>${L.length>1?`Les ${L.length} cotes boostées du moment ont été jugées, et aucune ne vaut`:"La cote boostée du moment a été jugée, et elle ne vaut pas"} la mise. Tu recevras une notification dès qu'une cote boostée mérite au moins ${num((DATA.min_stake||0.01)*100,0)} % de ta bankroll.</p></div>`;
+  h += J.map(boostCard).join("");
+  if(O.length) h += `<h2 class="sec">${J.length?"Les autres":"Pourquoi elles ne valent pas le coup"}</h2>` + O.map(boostCard).join("");
+  if(N.length) h += `<details class="more"><summary>Pas analysées (${N.length})</summary><p class="note">ValueBet ne devine jamais : il juge seulement les paris qu'il comprend en entier, sur les compétitions qu'il suit.</p><div class="list">${N.map(b=>`<div class="row" style="cursor:default"><div><div class="when">${esc(b.title)}</div><div class="bet">${esc(b.text)}</div></div><div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div><div class="tags"><span class="t">${esc(b.why||"")}</span></div></div>`).join("")}</div></details>`;
+  h += `<details class="more" id="manual"${toolOpen?" open":""}><summary>Tester une cote boostée toi-même (Betclic ou autre)</summary><p class="note">Betclic ne laisse pas lire ses boosts automatiquement. Choisis le match, compose le pari tel qu'il est affiché (une ou plusieurs conditions) et tape la cote boostée.</p>${boostTool()}</details>`;
+  h += boostBilan();
+  return h + `<p class="note">Boosts Winamax recensés par <a href="https://www.coteur.com/cotes-boostees" target="_blank" rel="noopener">Coteur.com</a>.</p>`;
+}
+function boostBilan(){
+  const B=DATA.boosts_bilan||{}, rows=Object.entries(B).filter(([k,b])=>b.suivis).map(([k,b])=>`<tr><td>${VERD[k]?VERD[k][1]:esc(k)}</td><td class="num">${b.suivis}</td><td class="num">${b.réglés?`${b.gagnés} / ${b.réglés}`:"–"}</td><td class="num">${b.réglés?num(b.prévus,1):"–"}</td><td class="num" style="color:${(b.bénéfice_unités||0)>=0?"var(--turf)":"var(--red)"}">${b.réglés?(b.bénéfice_unités>0?"+":"")+num(b.bénéfice_unités):"–"}</td></tr>`).join("");
+  return rows ? `<h2 class="sec">Bilan des verdicts</h2><p class="note">Chaque boost jugé est suivi jusqu'au résultat, à mise égale (1 unité). Les paris sur des buteurs ne peuvent pas être vérifiés avec le score seul. « Prévus » : le nombre de paris gagnés que ValueBet annonçait.</p><table><tr><th>Verdict</th><th>Suivis</th><th>Gagnés</th><th>Prévus</th><th>Bénéfice</th></tr>${rows}</table>` : "";
+}
+function boostTool(){
+  const L=DATA.boost||[]; let h="";
   if(!L.length) return h+`<div class="empty"><h2>Aucun match à évaluer</h2><p>L'outil couvre les matchs des 4 prochains jours dès que leurs cotes sont relevées.</p></div>`;
   const ev=bstEvent();
   h += `<div class="tool" id="boost"><div class="hd"><label class="f" for="bst-ev">Match</label><select id="bst-ev" class="wide">${L.map(e=>opt(e.event,`${e.match} (${LG[e.league]||e.league}, ${when(e.start)})`,BST.event)).join("")}</select>
@@ -478,6 +513,7 @@ function boostBlock(){
   return h + `<p class="note">La chance d'un buteur vient des cotes des bookmakers, marge retirée ; sa part des buts de son équipe en est déduite, ce qui permet de combiner « il marque » et « son équipe gagne » sans les multiplier comme s'ils étaient indépendants. Vérifie que la composition du pari correspond exactement à celle du bookmaker.</p>`;
 }
 function bindBoost(){
+  const mn=$("#manual"); if(mn) mn.ontoggle=()=>{ toolOpen=mn.open; };
   const ev=bstEvent(); if(!ev) return;
   const s=$("#bst-ev"); if(s) s.onchange=()=>{ BST.event=s.value; const e=bstEvent(); BST.conds=BST.conds.map(c=>c.t==="pl"?{t:"pl",...condDefault("pl",e)}:c); render(); };
   document.querySelectorAll("#boost .cond").forEach(row=>{ const i=+row.dataset.i;
@@ -580,8 +616,8 @@ async function load(){
     const r = await fetch("data.json?t="+Date.now(), {cache:"no-store"}); DATA = await r.json();
     const c = DATA.status?.["dernières cotes"];
     $("#upd").innerHTML = `Mis à jour ${ago(DATA.generated_at)}<br><span title="Dernier relevé des cotes">Cotes ${c?ago(c):"–"}</span>`;
-    for(const k of ["errors","play"]) $("#n-"+k).textContent = (DATA[k]||[]).length;
-    const nb=$("#n-boost"); if(nb) nb.textContent=(DATA.boost||[]).length;
+    $("#n-play").textContent = (DATA.play||[]).length;
+    $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
     $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
   }catch(e){ $("#upd").textContent = "Hors connexion"; }
   if(!(view==="boost" && document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost"))) render();
