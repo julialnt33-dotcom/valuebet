@@ -84,6 +84,48 @@ prédictions et mesure sa propre qualité dans le temps.
 - Correction du biais « outsider » (`oddsmaker/stretch.py`) : un modèle de forces régularisé rapproche les équipes de la moyenne et surestime les outsiders. L'écart de buts attendus entre les deux équipes est étiré d'un facteur (1 + s), total de buts inchangé. s est appris chaque semaine sur les seuls résultats réels (modèle réentraîné chaque mois sur le passé seul, 14 derniers mois), choisi sur les 65 % premiers matchs et gardé seulement s'il améliore la log loss 1N2 des 35 % suivants. Appliqué à l'onglet Stats.
 - Garde-fous ajoutés après le premier passage réel : avantage au-delà de +35 % écarté (ex. Nantes–Annecy « 2 » à 5,60 vu à +96 % : angle mort des stats, pas erreur du bookmaker) ; paris sur les tirs écartés de l'onglet (lignes des bookmakers non vérifiées).
 
+**Ligue des champions, 8 principes, fiches équipes et cotes boostées (8 décembre 2026)**
+- **Ligue des champions (`valuebet/elo.py`)** : les clubs viennent de championnats différents, donc OddsMaker ne
+  peut pas les comparer. Modèle Elo : notes du jour lues sur le site ClubElo (l'API est bloquée depuis GitHub),
+  buts attendus λ = exp(c + h/2 + k·Δ/2) et μ = exp(c − h/2 − k·Δ/2) avec Δ = écart Elo / 100, mi-temps à 45 %
+  des buts, correction des petits scores. Ajusté chaque semaine sur 11 championnats (notes datées tous les 14 jours,
+  15 derniers mois) ; l'ajustement n'est remplacé que si les données sont complètes. Contrôle sur 800 matchs gardés
+  de côté : log loss 1N2 1,015 (fréquences seules 1,072 ; marché 0,988). Utilisé par les onglets Stats et Nos cotes
+  avec une marge d'erreur plus large (+0,05 au logit) ; matchs réglés avec les scores de The Odds API.
+- **Onglet Cotes classé sur 8 principes** (`board_engine.interest_raw`), indice 0-100 (100 = meilleur du jour) :
+  1. probabilité réelle : Pinnacle direct ou reconstitué, modèle, marché, mélangés en log-cotes ;
+  2. valeur attendue p × cote − 1, et sa version prudente ;
+  3. marge du bookmaker sur le pari (somme des 1/cote des issues − 1) ;
+  4. écart avec les autres bookmakers ;
+  5. statistiques des équipes (`valuebet/team_stats.py`) : forme sur 5 et 10 matchs, buts marqués et encaissés,
+     « occasions » tirées des tirs (0,29 but par tir cadré, 0,03 par tir non cadré) à la place des xG, bilan à
+     domicile ou à l'extérieur, jours de repos, confrontations directes, note Elo. Affichées ; elles entrent dans
+     le calcul par les modèles (buts, tirs, forme récente). Repos et confrontations directes ne sont pas pondérés
+     tant qu'aucun test ne montre qu'ils améliorent les pronostics. Blessures, suspensions, motivation : pas de
+     source gratuite, le prix de Pinnacle en tient compte ;
+  6. mouvement des cotes : première cote vue de chaque bookmaker et première probabilité Pinnacle (table
+     `c_open`) ; Pinnacle qui monte de 1 point ou plus vers le pari ajoute de la confiance, l'inverse en retire ;
+  7. liquidité : grand championnat ou non, marché principal, secondaire ou joueur ;
+  8. fiabilité du modèle : confiance apprise par type de pari, et par championnat (valeur avant-match moyenne,
+     ±20 % au plus).
+  Indice = croissance de bankroll à Kelly/4 calculée sur la chance prudente × confiance × mouvement × liquidité ×
+  championnat. Une grosse cote n'y gagne rien par elle-même : si l'avantage disparaît avec la marge d'erreur,
+  l'indice est nul. Le détail de chaque pari affiche les 8 critères et la fiche des deux équipes.
+- **Fiabilité (`learning.reliability`)** : Brier (et celui de la cote prise), log loss, rendement à mise égale, CLV,
+  par championnat et par type de pari, plus une table de calibration. Onglet Progrès.
+- **Onglet Boosts (`valuebet/boost_tool.py` et l'application)** : aucune source gratuite ne liste les cotes
+  boostées, donc on les tape. Pour chaque match des 4 prochains jours, `data.json` publie la grille des scores
+  (match, 1re et 2e mi-temps, 0 à 7 buts ; Pinnacle reconstitué en priorité, sinon OddsMaker ou Elo) et la chance
+  de marquer des buteurs cotés (cote médiane des bookmakers français × 0,82, marge retirée). L'application compose
+  le pari (résultat, double chance, les deux marquent, buts du match, d'une équipe ou de la 1re mi-temps, écart,
+  score exact, gagne sans encaisser, mi-temps, mi-temps/fin de match, gagne les deux mi-temps, buteur, doublé,
+  plusieurs buteurs) et calcule la vraie chance d'un seul tenant : un buteur et la victoire de son équipe ne sont
+  pas multipliés comme s'ils étaient indépendants (part du joueur dans les buts de son équipe). Verdict :
+  intéressante si l'avantage reste d'au moins 2 % avec la chance prudente, avec une mise Kelly/4 plafonnée à 2,5 %.
+- Statistiques des joueurs : aucune source gratuite pour la saison en cours. Les chances des buteurs viennent des
+  cotes ; une source payante (API-Football Pro, environ 20 € par mois) permettrait d'ajouter minutes jouées,
+  compositions et blessures.
+
 **Réglages GitHub**
 - Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
 - Mise en service le 4 décembre 2026 : premier passage réussi (≈ 20 000 cotes sur 4 bookmakers, 6 paris à jouer). Le service local du Mac est passé en `AUTO_SCHEDULER=0` (plus de relevés ni de notifications en double) ; son site reste consultable sur http://localhost:8000.
@@ -122,7 +164,8 @@ chaque pari à partir des seules statistiques des équipes, sans regarder aucun 
   mi-temps, marque dans les deux mi-temps, pair/impair, et le **nombre de tirs et de tirs cadrés** (loi binomiale
   négative). L'ancien modèle ne couvrait que les paris du temps réglementaire, hors mi-temps et handicaps.
 - Compétitions : celles qui ont un historique football-data (Ligue 1, Ligue 2, Premier League, Liga, Serie A…).
-  Ligue des champions : pas de modèle (aucun historique gratuit qui relie les championnats).
+  Ligue des champions : pas de modèle OddsMaker (aucun historique gratuit qui relie les championnats) ; le modèle
+  Elo prend le relais depuis le 8 décembre 2026 (voir plus haut).
 
 **Auto-contrôle (`oddsmaker/tracker.py`)**
 1. À chaque passage, pour chaque match à venir, la probabilité d'OddsMaker et celle du marché (Pinnacle sans marge,
@@ -391,7 +434,7 @@ sont historisées : `python -m valuebet.cli rollback <compétition>` revient à 
 | Next.js / React | Page HTML unique servie par FastAPI | Zéro étape de build pour le MVP. L'API JSON est prête pour un front Next.js. |
 | PostgreSQL, Redis, Celery | SQLite + planificateur intégré | Suffisant à ce volume ; migration simple ensuite. |
 | Random Forest, XGBoost, réseaux de neurones | Dixon-Coles + marché | Sans xG ni données joueurs, ces modèles n'apportent rien de mesurable. À ajouter quand les données existent, et à garder seulement s'ils améliorent la log loss en backtest. |
-| Ligue des Champions | Couverte par le marché seul | Pas d'historique gratuit inter-championnats pour le modèle. |
+| Ligue des Champions | Marché + modèle Elo (ClubElo) | Pas d'historique gratuit inter-championnats pour le modèle de buts ; les notes Elo relient les championnats. |
 
 ## 6. Feuille de route
 1. Brancher API-Football ou Sportmonks (payant) : xG/xGA, compositions officielles, blessures, stats joueurs.
