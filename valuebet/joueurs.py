@@ -162,10 +162,11 @@ class Squads:
             goals = sum(p["xg"] for p in L) if fpl else sum(p["g"] for p in L)
             if games < 3 or goals <= 0:
                 continue
-            rate, w = goals / games, 4.0 if fpl else 7.0
+            rate, w = goals / games, 4.0 if fpl else 10.0 if L[0]["comp"] == "CL" else 7.0
             for p in L:
                 pg, pa = PRIOR[p["pos"]]
                 g = 0.75 * p["xg"] + 0.25 * p["g"] if fpl else p["g"]
+                p["a"] = p["a"] or 0                     # vide chez football-data.org : aucune passe
                 a = p["xa"] if fpl else p["a"]
                 p["sg"] = (g + w * pg * rate) / (p["n90"] + w) / rate
                 p["sa"] = None if a is None else (a + w * pa * rate) / (p["n90"] + w) / rate
@@ -354,7 +355,7 @@ def settle(con, now: datetime, session=requests) -> int:
                 at = db.kv_get(con, f"joueurs_at:{c}")
                 # le nombre de matchs joués compte déjà le match du soir dès l'annonce des équipes : lu au moins 3 h avant, ou ignoré
                 early = bool(at) and start - datetime.fromisoformat(at) >= timedelta(hours=3)
-                base[str(r["id"])] = [(p["played"] if p else 0) if early else old[0], p["g"] if p else 0, p["a"] if p else 0]
+                base[str(r["id"])] = [(p["played"] if p else 0) if early else old[0], p["g"] if p else 0, (p["a"] or 0) if p else 0]
             continue
         if now - start < timedelta(hours=14 if r["league"] != "soccer_epl" else 5):
             continue
@@ -374,7 +375,7 @@ def settle(con, now: datetime, session=requests) -> int:
                     if p and p["played"] and n0 and p["played"] <= n0 and p["g"] <= g0:
                         done = True                     # n'a pas joué
                     else:
-                        g, a = (p["g"] - g0, None if p["a"] is None else p["a"] - (a0 or 0)) if p else (0, 0)
+                        g, a = (p["g"] - g0, (p["a"] or 0) - (a0 or 0)) if p else (0, 0)
                         res, done = won(r["market"], g, a), True
         except Exception as e:
             log.warning("Résultat joueurs : %s", type(e).__name__)
