@@ -243,7 +243,7 @@ function teamSheet(eid, home, away){
   const T=(DATA.teams||{})[eid]; if(!T) return "";
   const side=(p,n)=> !p ? `<div><b>${esc(n)}</b><br>pas d'historique</div>` : `<div><b>${esc(n)}</b><span class="form" title="5 derniers matchs, le plus récent à droite">${[...(p.forme5||"")].map(r=>`<i class="${r}">${r}</i>`).join("")}</span><br>
     ${num(p.points10,2)} point par match sur les 10 derniers ; ${num(p.buts_pour10,1)} but marqué et ${num(p.buts_contre10,1)} encaissé par match${p.occasions_pour10!=null?` ; occasions ${num(p.occasions_pour10,1)} pour, ${num(p.occasions_contre10,1)} contre`:""}.<br>
-    ${p.lieu==="domicile"?"À domicile":"À l'extérieur"} : ${p.points_lieu!=null?num(p.points_lieu,2)+" point par match":"–"} (${p.matchs_lieu} des 10 derniers). Repos : ${p.repos_jours} jours.<br>
+    ${p.lieu==="domicile"?"À domicile":"À l'extérieur"} : ${p.points_lieu!=null?num(p.points_lieu,2)+" point par match":"–"} (${p.matchs_lieu} des 10 derniers). Repos avant le match : ${p.repos_jours} jours.<br>
     <span class="when">${(p.derniers||[]).map(esc).join(" ; ")}</span>${p.ancien?`<br><span class="when" style="color:var(--red)">Historique pas à jour : derniers matchs connus seulement.</span>`:""}</div>`;
   return `<div class="sheet">${side(T.home,home)}${side(T.away,away)}</div>${T.elo?`<div class="when">Note Elo (ClubElo) : ${esc(T.elo[0])} ${T.elo[1]}, ${esc(T.elo[2])} ${T.elo[3]}.</div>`:""}${(T.h2h||[]).length?`<div class="when">Confrontations : ${T.h2h.map(esc).join(" ; ")}.</div>`:""}`;
 }

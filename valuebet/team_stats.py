@@ -13,7 +13,7 @@ sert de référence, en tient compte.
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -46,7 +46,9 @@ class TeamStats:
             self._cache[bookmaker_name] = match_team(bookmaker_name, self.teams)
         return self._cache[bookmaker_name]
 
-    def profile(self, bookmaker_name: str, side: str) -> dict | None:
+    def profile(self, bookmaker_name: str, side: str, at: datetime | None = None) -> dict | None:
+        """Fiche d'une équipe ; `at` = coup d'envoi du match (jours de repos comptés jusque-là)."""
+        at = at or self.now
         t = self.name(bookmaker_name)
         if not t:
             return None
@@ -63,7 +65,7 @@ class TeamStats:
                          "res": "V" if gf > ga else "N" if gf == ga else "D", "opp": r["away"] if home else r["home"]})
         pts = lambda rr: sum({"V": 3, "N": 1, "D": 0}[x["res"]] for x in rr) / max(1, len(rr))
         venue = [x for x in rows if x["home"] == (side == "home")]
-        last = max([rows[-1]["date"].to_pydatetime()] + [d for d in self.extra.get(bookmaker_name, []) if d < self.now])
+        last = max([rows[-1]["date"].to_pydatetime()] + [d for d in self.extra.get(bookmaker_name, []) if d < at - timedelta(hours=3)])
         xs = [x for x in rows if x["xgf"] is not None]
         return {
             "équipe": t, "forme5": "".join(x["res"] for x in rows[-5:]), "points5": round(pts(rows[-5:]), 2),
@@ -73,7 +75,7 @@ class TeamStats:
             "occasions_contre10": round(sum(x["xga"] for x in xs) / len(xs), 2) if xs else None,
             "lieu": "domicile" if side == "home" else "extérieur", "matchs_lieu": len(venue),
             "points_lieu": round(pts(venue), 2) if venue else None,
-            "repos_jours": (self.now - last).days,
+            "repos_jours": (at - last).days,
             "ancien": (self.now - rows[-1]["date"].to_pydatetime()).days > 45,   # historique pas à jour
             "derniers": [f"{'dom.' if x['home'] else 'ext.'} {x['opp']} {x['gf']}-{x['ga']}" for x in rows[-5:]][::-1],
         }
@@ -113,7 +115,8 @@ def profiles(con, events: dict, event_ids: set, now: datetime) -> dict:
         e = events.get(eid)
         if not e:
             continue
-        item = {"home": ts.profile(e["home"], "home"), "away": ts.profile(e["away"], "away"), "h2h": ts.h2h(e["home"], e["away"])}
+        item = {"home": ts.profile(e["home"], "home", e["start"]), "away": ts.profile(e["away"], "away", e["start"]),
+                "h2h": ts.h2h(e["home"], e["away"])}
         if rt:
             h, a = elo.find(e["home"], rt), elo.find(e["away"], rt)
             if h and a:
