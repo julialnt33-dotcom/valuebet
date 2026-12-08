@@ -91,7 +91,13 @@ def find(name: str, ratings: dict, country: str | None = None) -> str | None:
         common = len(toks & set(nk.split()))
         return (common, SequenceMatcher(None, n, nk).ratio(), -(ratings[k].get("level") or 9))
     best = max(hits, key=score)
-    return best if score(best)[0] >= 1 or len(hits) == 1 else None
+    # le mot le plus distinctif du nom (le plus long : « bratislava », pas « slovan ») doit se retrouver, sinon il
+    # faut une forte ressemblance d'ensemble
+    key = max(toks, key=len) if toks else ""
+    nb = normalize(ALIASES.get(normalize(best), best))
+    if key and key not in nb.split() and SequenceMatcher(None, n, nb).ratio() < 0.75:
+        return None
+    return best
     return None
 
 
@@ -136,14 +142,16 @@ def history(frames: dict, snapshots: dict[date, dict]) -> list[tuple]:
             if not h or not a or h not in snap or a not in snap:
                 continue
             pin = None
-            try:
-                o = [float(r[c]) for c in ("PSCH", "PSCD", "PSCA")]
-                s = sum(1 / x for x in o)
-                pin = tuple((1 / x) / s for x in o)
-            except (KeyError, TypeError, ValueError, ZeroDivisionError):
-                pass
-            if pin and any(math.isnan(x) for x in pin):
-                pin = None
+            for cols in (("PSCH", "PSCD", "PSCA"), ("PSH", "PSD", "PSA"), ("AvgCH", "AvgCD", "AvgCA"), ("AvgH", "AvgD", "AvgA")):
+                try:
+                    o = [float(r[c]) for c in cols]
+                    if any(math.isnan(x) or x <= 1 for x in o):
+                        continue
+                    s = sum(1 / x for x in o)
+                    pin = tuple((1 / x) / s for x in o)
+                    break
+                except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                    continue
             rows.append((d, snap[h]["elo"], snap[a]["elo"], int(r["hg"]), int(r["ag"]), pin))
     rows.sort(key=lambda x: x[0])
     return rows
@@ -186,7 +194,7 @@ def fit(rows: list[tuple]) -> dict:
     p.update({"n": len(rows), "n_contrôle": len(check),
               "log_loss_1n2": {"Elo": round(ll_elo, 4), "fréquences seules": round(ll_base, 4),
                                "Elo (mêmes matchs que Pinnacle)": round(ll_elo_same, 4) if ll_elo_same else None,
-                               "Pinnacle clôture": round(ll_pin, 4) if pins else None}})
+                               "marché (Pinnacle, sinon moyenne des bookmakers)": round(ll_pin, 4) if pins else None}})
     return p
 
 
