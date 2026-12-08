@@ -193,6 +193,45 @@ class Matches:
         return known[0]
 
 
+GROUP = r"(?:(?:le|la|les|ce|cette|ces) )?(?:trio|duo|quatuor|liste|\d joueurs|joueurs)(?: suivante?s?)? ?:? ?"
+SCORERS = [(re.compile(rx), k) for rx, k in (
+    (r"^au moins (?P<k>\d) (?:joueurs?|buteurs?) marquent? (?:dans|parmi) " + GROUP + r"(?P<names>.+)$", None),
+    (r"^au moins (?P<k>\d) (?:des|parmi les) joueurs suivants marquent? ?:? ?(?P<names>.+)$", None),
+    (r"^(?P<names>.+?) marquent(?: chacun)?(?: (?:au moins )?1 but)?(?: (?:dans|lors de) (?:le match|leurs? matchs?(?: respectifs?)?))?$", "tous"),
+    (r"^(?P<names>.+?) marque(?: (?:au moins )?1 but)?$", "un"))]
+
+
+def _player(name: str, ids: list[str], players) -> tuple[str, str] | None:
+    """(match, joueur) d'un buteur coté, par son nom complet, « K. Mbappé » ou son nom seul. None au moindre doute."""
+    w, full, part = name.split(), set(), set()
+    for e in ids:
+        for p in players(e):
+            n = norm(p["name"]).split()
+            if n == w:
+                full.add((e, p["k"]))
+            elif w and n[-1] == w[-1] and len(w[-1]) >= 4 and (len(w) == 1 or (len(w) == 2 and len(w[0]) == 1 and n[0][0] == w[0])):
+                part.add((e, p["k"]))
+    hit = full or part
+    return next(iter(hit)) if len(hit) == 1 else None
+
+
+def parse_scorers(text: str, ids: list[str], players) -> list[dict] | None:
+    """Plusieurs buteurs, d'un même match ou non : « au moins 2 joueurs marquent dans le trio A/B/C », « A et B marquent »…"""
+    text = re.sub(r"[\s(,-]*rembourse.*$", "", text).strip()
+    for rx, kind in SCORERS:
+        m = rx.match(text)
+        if not m:
+            continue
+        names = [x.strip() for x in re.split(r" ?/ ?|, ?(?:et |ou )?| ou " if kind == "un" else r" ?/ ?|, ?(?:et |ou )?| et ", m["names"]) if x.strip()]
+        found = [_player(x, ids, players) for x in names]
+        k = {"tous": len(names), "un": 1}.get(kind) or int(m["k"])
+        if len(names) < 2 or None in found or len(set(found)) != len(found) or not 1 <= k <= len(names):
+            continue
+        events = list(dict.fromkeys(e for e, _ in found))       # le calcul est porté par le premier match, les autres servent aux dates
+        return [{"event": e, "conds": [{"t": "kpl", "k": k, "p": [list(f) for f in found]}] if not i else []} for i, e in enumerate(events)]
+    return None
+
+
 def parse(b: dict, matches: Matches, players) -> tuple[list[dict] | None, str]:
     """([{event, conds}], "") ou (None, raison). `players(event)` : buteurs cotés [{k, name, p}]."""
     text, pair = norm(b["text"]), split_title(b["title"])
@@ -220,6 +259,9 @@ def parse(b: dict, matches: Matches, players) -> tuple[list[dict] | None, str]:
         e = matches.ev[eid]
         tags = [(norm(pair[0]), "@h"), (norm(pair[1]), "@a"), (norm(e["home"]), "@h"), (norm(e["away"]), "@a")]
         P = players(eid)
+        group = parse_scorers(text, [eid], players)
+        if group:
+            return group, ""
         last = {}
         for i, p in enumerate(P):
             n = norm(p["name"])
@@ -233,6 +275,11 @@ def parse(b: dict, matches: Matches, players) -> tuple[list[dict] | None, str]:
             if "p" in x:
                 x["p"] = [P[i]["k"] for i in x["p"]] if isinstance(x["p"], list) else P[x["p"]]["k"]
         return [{"event": eid, "conds": c}], ""
+    day = [i for i, e in matches.ev.items() if (not matches.prefer or i in matches.prefer)
+           and (not b.get("start") or abs((e["start"] - datetime.fromisoformat(b["start"])).total_seconds()) <= 12 * 3600)]
+    group = parse_scorers(text, day, players)
+    if group:
+        return group, ""
     # plusieurs équipes de matchs différents : « A, B et C gagnent »
     m = re.match(r"^(.+?) (gagnent|marquent)(?: chacune?s?)?\b(.*)$", re.sub(r"\s*\(.*?\)", "", text))
     if not m:
@@ -348,6 +395,14 @@ def _at_least(goals, s: float, n: int):
 
 def leg_prob(conds: list[dict], g: dict, quote) -> float | None:
     """Chance qu'un match remplisse toutes ses conditions. `quote(marché, joueur)` : chance tirée des cotes, sans marge."""
+    if any(c["t"] == "kpl" for c in conds):  # au moins k buteurs parmi n, supposés indépendants
+        c, dist = conds[0], [1.0]
+        for e, k in c["p"]:
+            q = quote("ANYTIME_GOALSCORER", k, e)
+            if q is None or len(conds) > 1:
+                return None
+            dist = [x * (1 - q) + y * q for x, y in zip(dist + [0.0], [0.0] + dist)]
+        return sum(dist[c["k"]:])
     plain = [c for c in conds if c["t"] not in ("pl", "pq", "por", "mine")]
     pls = [c for c in conds if c["t"] in ("pl", "pq", "por", "mine")]
     if any(c["t"] in ("pq", "por") for c in pls):
@@ -420,7 +475,7 @@ def price(legs: list[dict], imps: dict, mps: dict, quotes: dict) -> dict | None:
         if p is None or p <= 0:
             return None
         src, ps, w = ref[0], None, 0.0
-        player = any(c["t"] in ("pl", "pq", "por", "mine") for c in conds)
+        player = any(c["t"] in ("pl", "pq", "por", "mine", "kpl") for c in conds)
         if src != "Pinnacle":
             ps = p
         elif mg and mg[0] in W_STATS and not player and (mg[0] != "Elo" or getattr(mps[eid], "elo_ok", True)):
@@ -437,7 +492,7 @@ def price(legs: list[dict], imps: dict, mps: dict, quotes: dict) -> dict | None:
         p_all *= mix
         srcs.add(src)
         sigma = max(sigma, SIGMA.get(src, 0.25) + gap + (0.05 if needs_halves(conds) else 0)
-                    + 0.12 * sum(c["t"] in ("pl", "pq", "por") for c in conds) + 0.04 * max(0, len(conds) - 2))
+                    + 0.12 * sum(len(c["p"]) if c["t"] == "kpl" else c["t"] in ("pl", "pq", "por") for c in conds) + 0.04 * max(0, len(conds) - 2))
     sigma += 0.05 * (len(legs) - 1)
     return {"p": p_all, "low": _sig(_logit(p_all) - sigma), "ref": math.prod(z_ref), "stats": stats,
             "source": " et ".join(sorted(srcs)), "stats_model": " et ".join(sorted(kinds)) or None}
@@ -594,7 +649,7 @@ def outcome(legs: list[dict], scores: dict) -> float | None:
         a, b = (sc[2], sc[3]) if half else (0, 0)
         arr = [np.array([x]) for x in (a, b, sc[0] - a, sc[1] - b)]
         for c in leg["conds"]:
-            if c["t"] in ("pl", "pq", "por", "mine") or (needs_halves([c]) and not half):
+            if c["t"] in ("pl", "pq", "por", "mine", "kpl") or (needs_halves([c]) and not half):
                 res.append(None)
                 continue
             v = float(test(c, *arr)[0])

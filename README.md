@@ -132,7 +132,7 @@ prédictions et mesure sa propre qualité dans le temps.
     toutes les 30 min en journée. Betclic refuse les robots : ses boosts se testent avec l'outil manuel, en bas de l'onglet.
     Interrupteurs : variables GitHub `BOOST_UNIBET` et `BOOST_COTEUR` à `0`.
   - Le texte du boost est traduit en conditions exactes (résultat, écart, scores, mi-temps, buts, premier but, buteurs, plusieurs
-    matchs). S'il n'est pas compris en entier, le boost est affiché « pas analysé », jamais deviné.
+    matchs, au moins k buteurs parmi n, d'un ou plusieurs matchs). S'il n'est pas compris en entier, le boost est affiché « pas analysé », jamais deviné.
   - Vraie chance : scores reconstitués à partir de Pinnacle, conditions liées calculées ensemble. Nos statistiques donnent un
     deuxième avis (poids 0,25 pour OddsMaker ; 0,10 pour Elo, sur le résultat seulement, sinon pour information).
   - Garde-fou : la chance ne dépasse jamais 1 / cote d'avant boost. Un avantage de plus de 35 % est « à vérifier », sans mise.
