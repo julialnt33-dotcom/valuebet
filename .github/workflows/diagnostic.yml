@@ -3,25 +3,19 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  sondes:
+  elo:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Pages ClubElo
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements-cloud.txt
+      - name: État en ligne
         run: |
-          mkdir -p out
-          for p in "" "ENG" "Liverpool" ; do
-            curl -sL -m 120 -A "Mozilla/5.0" -o "out/clubelo_${p:-home}.html" -w "$p %{http_code} %{size_download}\n" "http://clubelo.com/$p" || true
-          done
-          python3 - <<'PY'
-          import re, glob
-          for f in sorted(glob.glob("out/*.html")):
-              t = open(f, encoding="utf-8", errors="replace").read()
-              print("=====", f, len(t))
-              i = t.find("Liverpool")
-              print("contexte Liverpool :", re.sub(r"\s+", " ", t[max(0, i-700):i+500]))
-              links = re.findall(r'href="(/[^"#?]{2,40})"', t)
-              print("liens :", sorted(set(links))[:80])
-              print("tables :", t.count("<table"), "| tr :", t.count("<tr"), "| scripts json :", len(re.findall(r"JSON|json|data-", t)))
-              nums = re.findall(r">([A-Z][A-Za-zÀ-ÿ .'-]{2,30})<[^>]*>\s*<[^>]*>\s*(\d{4})<", t)
-              print("paires nom/nombre :", nums[:20])
-          PY
+          git fetch --depth=1 origin live
+          mkdir live && git --work-tree=live checkout FETCH_HEAD -- state.db && git reset -q
+      - name: Diagnostic Elo
+        run: python scripts/diag_elo.py

@@ -290,3 +290,45 @@ def test_stats_track_settles_and_summarises():
     assert s["normaux"]["tous"]["gagnés"] == 1 and s["normaux"]["tous"]["bénéfice_unités"] == 1.2
     assert s["au-delà de 35 %"]["tous"]["bénéfice_unités"] == -1
     assert s["normaux"]["Pinnacle d'accord"]["réglés"] == 1
+
+
+def test_elo_fit_recovers_parameters():
+    import random
+    from datetime import date, timedelta
+    from valuebet import elo
+    rnd = random.Random(1)
+    true = {"c": 0.28, "h": 0.30, "k": 0.40, "rho": 0.0}
+    rows = []
+    d0 = date(2025, 1, 1)
+    for i in range(4000):
+        eh, ea = rnd.gauss(1700, 120), rnd.gauss(1700, 120)
+        lam, mu = elo.rates(true, eh, ea)
+        g = lambda l: sum(1 for _ in iter(lambda: rnd.random() < 0, True)) if False else _pois(rnd, l)
+        rows.append((d0 + timedelta(days=i // 10), eh, ea, g(lam), g(mu), None))
+    p = elo.fit(rows)
+    assert abs(p["k"] - 0.40) < 0.05 and abs(p["h"] - 0.30) < 0.06 and abs(p["c"] - 0.28) < 0.05
+    assert p["log_loss_1n2"]["Elo"] < p["log_loss_1n2"]["fréquences seules"]
+    mp = elo.match_probs_from(p, 1900, 1600)
+    assert mp.prob("MATCH_RESULT", "FULL_TIME", "", "HOME") > 0.6
+
+
+def _pois(rnd, lam):
+    import math
+    L, k, p = math.exp(-lam), 0, 1.0
+    while True:
+        p *= rnd.random()
+        if p < L:
+            return k
+        k += 1
+
+
+def test_elo_find_names():
+    from valuebet import elo
+    rt = {"Internazionale": {"elo": 1950, "country": "ITA", "level": 1}, "Inter Turku": {"elo": 1300, "country": "FIN", "level": 1},
+          "Man City": {"elo": 1980, "country": "ENG", "level": 1}, "Man United": {"elo": 1800, "country": "ENG", "level": 1},
+          "Atlético": {"elo": 1910, "country": "ESP", "level": 1}, "PSG": {"elo": 2000, "country": "FRA", "level": 1},
+          "Sporting": {"elo": 1850, "country": "POR", "level": 1}}
+    assert elo.find("Inter Milan", rt) == "Internazionale"
+    assert elo.find("Manchester City", rt) == "Man City" and elo.find("Manchester United", rt) == "Man United"
+    assert elo.find("Atlético Madrid", rt) == "Atlético" and elo.find("Paris Saint Germain", rt) == "PSG"
+    assert elo.find("Sporting Lisbon", rt) == "Sporting"
