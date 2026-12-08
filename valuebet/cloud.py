@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .sources import boost_pages, direct
@@ -840,9 +840,10 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "statpicks": res.get("statpicks", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "teams": res.get("teams", {}),
+            "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
             "summary": summary(con), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
-            "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk",
+            "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
                           "version": db.kv_get(con, "om_version"), "réglage": om.config(con).to_dict(),
                           "historique": (db.kv_get(con, "om_cfg_hist") or [])[-6:],
@@ -863,6 +864,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     con.executescript(learning.SCHEMA)
     con.executescript(stats_track.SCHEMA)
     boosts.prepare(con)
+    con.executescript(joueurs.SCHEMA)
     con.executescript(push.SCHEMA)
     con.executescript(om_tracker.SCHEMA)
     ps_key, oa_key = os.environ.get("PULSESCORE_KEY", ""), os.environ.get("ODDS_API_KEY", "")
@@ -1055,6 +1057,11 @@ def run(out: Path, live: dict | None = None) -> dict:
     except Exception:
         log.exception("Cotes boostées en échec")
         res["boosts"] = []
+    try:            # buteurs et décisifs : statistiques des joueurs face aux cotes
+        res["joueurs"], status["joueurs"] = joueurs.run(con, om_quotes, om_events, om_imps, all_mps, utcnow())
+    except Exception:
+        log.exception("Classement des joueurs en échec")
+        res["joueurs"] = []
     try:
         shown = {b.event for b in res["stats"][:30] + res["errors"][:30] + res["play"]} | \
                 {c["event"] for c in res.get("statpicks", [])} | {x["event"] for x in res["boost"]} | {x["event"] for x in res["boosts"] if x["event"]}
