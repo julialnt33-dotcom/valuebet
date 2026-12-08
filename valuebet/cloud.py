@@ -301,7 +301,9 @@ def due(con, mins: dict[str, float], source: str) -> list[str]:
 
 
 # ------------------------------------------------------------------ relevés directs (Unibet, Winamax)
-DIRECT_MOVE = 0.04                # une cote qui bouge de 4 % déclenche un relevé The Odds API des 4 bookmakers
+# une issue dont la probabilité affichée (1/cote) bouge de 1,5 point déclenche un relevé The Odds API des 4 bookmakers
+# (1,69 → 1,76 compte ; 13 → 12 est un simple cran de cote)
+DIRECT_MOVE = 0.015
 DIRECT_HORIZON_H = 24             # seuls les matchs des prochaines 24 h peuvent consommer un crédit
 DIRECT_SHARP_H = 1                # une cote directe n'est comparée qu'à un prix Pinnacle de moins d'1 h
 DIRECT_PAUSE_H = 6                # après un refus du site, aucune nouvelle tentative pendant 6 h
@@ -410,7 +412,7 @@ def direct_moves(con, idx: EventIndex, got: dict) -> tuple[list[Quote], dict[str
                     base = (st["HOME"], st["DRAW"], st["AWAY"])
             elif old["base_at"] >= synced:
                 base, base_at = (old["b1"], old["bx"], old["b2"]), old["base_at"]
-            if max(abs(math.log(a / b)) for a, b in zip(o, base)) >= DIRECT_MOVE:
+            if max(abs(1 / a - 1 / b) for a, b in zip(o, base)) >= DIRECT_MOVE:
                 moved[eid] = lg
             con.execute("INSERT OR REPLACE INTO c_direct VALUES(?,?,?,?,?,?,?,?,?,?,?)", (eid, book, lg, *o, at, *base, base_at))
             for k, lab, price in zip(("HOME", "DRAW", "AWAY"), ("1 (domicile)", "Nul", "2 (extérieur)"), o):

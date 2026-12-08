@@ -131,8 +131,27 @@ prédictions et mesure sa propre qualité dans le temps.
   cotes ; une source payante (API-Football Pro, environ 20 € par mois) permettrait d'ajouter minutes jouées,
   compositions et blessures.
 
+**Relevés directs du 1N2 : Unibet et Winamax (8 décembre 2026, `valuebet/sources/direct.py`)**
+- But : voir les cotes bouger entre deux relevés complets, sans consommer les quotas PulseScore et The Odds API.
+- **Unibet** : pages publiques des 6 compétitions, lues depuis GitHub (autorisées par son `robots.txt`). Toutes les 15 min
+  à moins de 6 h d'un match, 30 min à moins de 24 h, 2 h au-delà. Essai réel du 8 décembre : 105 matchs lus.
+- **Winamax** : Actor Apify `oddsfrance/winamax-odds-scraper`, actif dès que le secret GitHub `APIFY_TOKEN` existe.
+  24 lancements par jour au plus (`WINAMAX_RUNS_DAY`). Sans ce secret, Winamax reste relevé comme avant.
+- **Betclic** : refuse les robots (erreur 403 depuis GitHub). Aucun contournement : il reste relevé par PulseScore et
+  The Odds API, et profite des relevés déclenchés par Unibet et Winamax.
+- **Mouvement** : si la probabilité affichée d'une issue bouge de 1,5 point depuis le dernier relevé commun, sur un match
+  des prochaines 24 h, un crédit The Odds API relit aussitôt le 1N2 des 4 bookmakers (dans le budget du jour, après la
+  réserve d'avant-match).
+- **Garde-fou** : une cote directe n'est comparée qu'à un prix Pinnacle de moins d'1 h. Si elle a bougé sans que Pinnacle
+  ait été relu, elle ne sert qu'à détecter le mouvement : pas de faux avantage ni de fausse notification.
+- **Refus du site** (401, 402, 403, 429, captcha) : pause de 6 h, les relevés habituels continuent.
+- Pour couper une source : variable GitHub `DIRECT_UNIBET` ou `DIRECT_WINAMAX` à `0`.
+- Conditions d'Unibet : elles interdisent les robots qui parient ou sélectionnent des paris automatiquement (article 7.1)
+  et l'exploitation des éléments du site (article 18). L'outil ne joue jamais à ta place, mais le risque pour le compte
+  n'est pas nul.
+
 **Réglages GitHub**
-- Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`. (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
+- Secrets : `PULSESCORE_KEY`, `ODDS_API_KEY`, `NTFY_URL`, et `APIFY_TOKEN` (facultatif, Winamax). (`APIFOOTBALL_KEY` est aussi enregistré, pour plus tard : stats joueurs et règlement).
 - Mise en service le 4 décembre 2026 : premier passage réussi (≈ 20 000 cotes sur 4 bookmakers, 6 paris à jouer). Le service local du Mac est passé en `AUTO_SCHEDULER=0` (plus de relevés ni de notifications en double) ; son site reste consultable sur http://localhost:8000.
 - Site : https://julialnt33-dotcom.github.io/valuebet/
 - Variable facultative : `BANKROLL`, pour afficher la mise en € dans les notifications.

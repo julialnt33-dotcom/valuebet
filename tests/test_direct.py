@@ -145,3 +145,9 @@ def test_unknown_match_is_ignored(live):
     q, moved = cloud.direct_moves(con, idx, {("unibet-fr", LG): [
         {"home": "Inconnu", "away": "Personne", "startTime": "2030-01-01T20:00:00+00:00", "odds": (2.0, 3.4, 3.9)}]})
     assert q == [] and not moved and len(idx.events) == n
+
+
+def test_small_step_on_a_longshot_is_not_a_move(live):
+    con, idx, eid, put, read, stored = live
+    put("ps3838", (1.12, 9.0, 21.0), 30); put("unibet-fr", (1.11, 7.6, 11.5), 30)
+    assert not cloud.direct_moves(con, idx, read(1.11, 7.6, 13.0))[1]
