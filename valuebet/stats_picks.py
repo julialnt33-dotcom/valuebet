@@ -100,7 +100,7 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
         g = group(q.market, q.period)
         if g.split(" · ")[0] in EXCLUDED:
             continue
-        if is_elo and (g.split(" · ")[0] not in ELO_FAMILIES or "mi-temps" in g):
+        if is_elo and (g.split(" · ")[0] not in ELO_FAMILIES or "mi-temps" in g or not getattr(mp, "elo_ok", True)):
             continue
         sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (ELO_EXTRA if is_elo else 0.0)
         p_low = _sig(_logit(p_adj) - sigma)

@@ -416,3 +416,18 @@ def test_ensure_history_skips_when_present(tmp_path, monkeypatch):
     for s in settings.history_seasons[-3:]:
         (tmp_path / f"E0_{s}.csv").write_text("x")
     assert elo.ensure_history(["E0", "D1"]) == 1 and calls == ["D1"]
+
+
+def test_elo_only_validated_countries():
+    import sqlite3
+    from valuebet import elo, db
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)")
+    db.kv_set(con, "elo_ratings", {"day": "2026-12-08", "clubs": {"Villarreal": [1805, "ESP", 1], "Sabah": [1566, "AZE", 1],
+                                                                  "Lille": [1770, "FRA", 1]}})
+    from datetime import datetime
+    ev = {"a": {"home": "Villarreal", "away": "Sabah FK", "league": "soccer_uefa_champs_league", "start": datetime(2026, 12, 9)},
+          "b": {"home": "Villarreal", "away": "Lille", "league": "soccer_uefa_champs_league", "start": datetime(2026, 12, 9)}}
+    mps = elo.match_probs(con, ev)
+    assert mps["a"].elo_ok is False and mps["b"].elo_ok is True
