@@ -1,6 +1,6 @@
 """Listes publiques de cotes boostées.
 
-  - Unibet : section « Cotes boostées » de sa page football (texte, ancienne cote, mise maximale) ;
+  - Unibet : sa page « Cotes boostées » (texte, ancienne cote, mise maximale) ;
   - Winamax : page « Cotes boostées » de Coteur.com, qui les recense (page ouverte aux robots, source citée sur le site).
     Elle sert aussi de secours pour Unibet ;
   - Betclic : aucune source, son site refuse les robots. Ses boosts se testent à la main dans l'onglet.
@@ -80,7 +80,7 @@ def parse_coteur(page: str) -> list[dict]:
 
 
 def unibet(session=requests) -> list[dict]:
-    r = session.get("https://www.unibet.fr/paris-football", headers=UA, timeout=30)
+    r = session.get("https://www.unibet.fr/cotes-boostees", headers=UA, timeout=30)
     _check(r)
     if 'id="sport-main-jsonLd"' not in r.text and "captcha-delivery" in r.text:
         raise Refused("captcha")

@@ -24,15 +24,15 @@ WINAMAX = "https://www.winamax.fr/paris-sportifs/sports/100000"
 STEP_S, PAUSE_S, FRESH_S = 5, 6 * 3600, 240
 QUIET_S, RELOAD_S = 150, 2 * 3600            # page muette, ou ouverte depuis longtemps : on la recharge
 
-# une carte = l'heure ou le compte à rebours, puis le titre et le pari, puis l'ancienne cote et le bouton de la cote boostée
-CARDS = """() => [...document.querySelectorAll('[data-testid="boosted-odds-countdown"]')].map(t => {
-  let c = t; while (c && !c.querySelector('[data-testid^="odd-button-"]')) c = c.parentElement;
-  if (!c || c.querySelectorAll('[data-testid="boosted-odds-countdown"]').length !== 1) return null;
-  const b = c.querySelector('[data-testid^="odd-button-"]'), n = t.nextElementSibling, num = /^\\d+(?:[.,]\\d+)?$/;
-  const leaf = r => [...r.querySelectorAll('*')].filter(e => !e.children.length && num.test(e.textContent.trim()) && !e.closest('[data-testid$="-counter"]')).map(e => e.textContent.trim());
-  const inB = leaf(b), all = leaf(c).filter(x => /[.,]/.test(x));
-  return {id: b.dataset.testid.slice(11), title: n && n.children[0] ? n.children[0].textContent.trim() : '', text: n && n.children[1] ? n.children[1].textContent.trim() : '',
-          odds: inB.length ? inB[inB.length - 1] : '', old: all.length > 1 ? all[0] : ''}; })"""
+# Une carte, dans l'ordre : heure ou compte à rebours, titre, pari, ancienne cote, (nombre de parieurs), bouton de la cote boostée.
+# On part de chaque bouton et on remonte au plus petit bloc qui commence par une heure.
+CARDS = """() => { const out = [], B = [...document.querySelectorAll('[data-testid^="odd-button-"]')];
+  for (const b of B) { let c = b, L = [];
+    while (c = c.parentElement) { L = c.innerText.split('\\n').map(x => x.trim()).filter(Boolean); if (/\\d{1,2}:\\d{2}$/.test(L[0] || '')) break; if (c.querySelectorAll('[data-testid^="odd-button-"]').length > 1) { c = null; break; } }
+    if (!c || c.querySelectorAll('[data-testid^="odd-button-"]').length !== 1) { out.push(null); continue; }
+    const num = L.slice(3).filter(x => /^\\d+,\\d+$/.test(x));
+    out.push({id: b.dataset.testid.slice(11), title: L[1] || '', text: L[2] || '', odds: num.length ? num[num.length - 1] : '', old: num.length > 1 ? num[0] : ''}); }
+  return out; }"""
 
 
 def cards_to_boosts(cards: list, starts: dict) -> list[dict]:
@@ -124,6 +124,8 @@ class Winamax:
             self.open()
             cards = self.page.evaluate(CARDS)
         got = cards_to_boosts(cards, {str(c["id"]): self.starts.get(c["id"]) for c in cards if c})
+        if len(got) < 0.8 * len(cards):          # présentation changée : mieux vaut ne rien lire qu'une liste incomplète
+            return None
         return got or None
 
     def wait(self, s: float) -> None:
@@ -163,8 +165,10 @@ class Veille:
             rows = fn()
             if rows:
                 self.rows[book], self.at[book] = rows, time.time()
+                self.why.pop(book, None)
+            else:
+                self.why[book] = "page sans liste lisible"
             self.fails[book] = 0
-            self.why.pop(book, None)
         except Refused as e:
             self.next[book], self.why[book] = now + PAUSE_S, f"{e} : pause de 6 h"
             log.warning("Veille %s : %s", book, self.why[book])
