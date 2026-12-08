@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, proches, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .sources import boost_pages, direct
@@ -836,7 +836,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     recent = db.rows(con, "SELECT * FROM c_picks ORDER BY id DESC LIMIT 40")
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
-            "play": pack(res["play"], 15), "small": len(res.get("small", [])), "history": recent,
+            "play": pack(res["play"], 15), "small": len(res.get("small", [])), "proches": res.get("proches"), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "teams": res.get("teams", {}),
@@ -1071,6 +1071,11 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
+    try:
+        res["proches"] = proches.nearest(om_quotes, om_events, utcnow(), {(b.event, b.label) for b in res["play"]})
+    except Exception:
+        log.exception("Liste « Les plus proches » en échec")
+        res["proches"] = None
     status["étapes"]["pronostics suivis (nouveaux)"] = learning.record(con, res["stats"] + res["errors"], res["play"], utcnow())
     status["étapes"]["notifications"] = record_picks(con, res["play"])
     status["prochains matchs (min)"] = {LEAGUES.get(k, {}).get("name", k): round(v) for k, v in sorted(mins.items(), key=lambda kv: kv[1])}

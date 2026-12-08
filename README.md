@@ -195,6 +195,13 @@ prédictions et mesure sa propre qualité dans le temps.
 - Test `test_odds_api_parsing_and_pipeline` réparé : l'heure des cotes relevées suivait l'horloge réelle et non
   celle du passage.
 
+## « Les plus proches » dans l'onglet À jouer (8 décembre 2026)
+
+`valuebet/proches.py` : les 5 cotes les mieux payées face au prix juste de Pinnacle (meilleure des trois, relevées à moins de 30 min
+d'écart, un pari par match, cotes 1,15 à 15). Pour information : ni mise, ni notification, ni suivi. Les règles d'« À jouer » n'ont pas
+été assouplies, après contrôle le 8 décembre : sur 2 571 paris comparables, un seul payait plus que le prix juste (+0,3 %) ; et sur les
+282 paris terminés où l'outil voyait au moins 2 % d'avantage (hors joueurs), 36 gagnés pour 45 prévus, rendement −29 %.
+
 ## Joueurs : buteurs et décisifs (8 décembre 2026)
 
 Onglet Stats, bouton « Joueurs » (`valuebet/joueurs.py`). L'outil lisait les cotes des joueurs sans avoir leurs statistiques.

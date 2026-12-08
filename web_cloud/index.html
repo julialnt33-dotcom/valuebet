@@ -313,6 +313,15 @@ function statBlock(){
   h += `<details class="more"><summary>Comment ce classement est calculé</summary>${how}</details>`;
   return h + statBilan();
 }
+function nearBlock(){      // pour information : ni mise ni notification
+  const N=DATA.proches; if(!N||!(N.liste||[]).length) return "";
+  const few=N.positifs===0?"aucun ne paie plus":N.positifs===1?"un seul paie plus":`${num(N.positifs,0)} paient plus`;
+  return `<h2 class="sec">Les plus proches</h2><p class="note">Les cotes les mieux payées du moment, pour information : je ne te conseille pas de les jouer. Sur ${num(N.comparés,0)} paris comparés à Pinnacle, ${few} que le risque.</p>
+    <div class="list">${N.liste.map(c=>`<div class="row" tabindex="0"><div><div class="when">${LG[c.league]?LG[c.league]+"<br>":""}${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div>
+      <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
+      <div class="tags"><span class="t ${c.value>0?"up":"down"}">${c.value>0?"Avantage":"Perte attendue"} ${spct(c.value)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span></div>
+      <div class="why"><div>Chance d'après Pinnacle, sans sa marge : ${pct(c.prob)}. Pour 10 € misés, tu ${c.value>0?"gagnes":"perds"} en moyenne ${num(Math.abs(c.value)*10)} €.</div><div>Ailleurs : ${elsewhere(c.others)}.</div><div>Cote relevée ${ago(c.fetched_at)}. Pour passer dans « À jouer », il faut au moins 3 % d'avantage, et qu'il résiste à une erreur de calcul.</div></div></div>`).join("")}</div>`;
+}
 const PV = {rentable:["up","Rentable"], limite:["boost","Limite"], cher:["down","Trop cher"]};
 function rowPlayer(c){
   const [cls,v]=PV[c.verdict]||["",""], per=c.src==="fpl"
@@ -385,7 +394,7 @@ function render(){
         ? `<div class="empty"><h2>Rien à jouer pour l'instant</h2><p>Aucune cote ne donne un avantage assez net et sûr pour mériter ${num(((DATA.min_stake)||0.01)*100,0)} % de ta bankroll. La surveillance continue : tu recevras une notification dès qu'il y en a une.${DATA.small?` ${DATA.small} pari${DATA.small>1?"s":""} plus petit${DATA.small>1?"s":""} ${DATA.small>1?"ont été écartés":"a été écarté"}.`:""}</p></div>`
         : `<div class="empty"><h2>Liste vide</h2><p>Elle se remplit au prochain relevé des cotes.</p></div>`;
     } else h += list.map(slip).join("");
-    if(view==="play") h += historyBlock();
+    if(view==="play") h += nearBlock() + historyBlock();
   }
   h += `<footer>Touchez un pari pour voir le détail du calcul. ${esc(DATA.attribution||"")}<br>
     Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.
