@@ -1,6 +1,8 @@
 // ValueBet : application hors ligne + notifications
-const CACHE = "valuebet-v1797000000";
-const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./badge.png"];
+// Changer le numéro de CACHE dès qu'une affiche ou une police change : elles sont lues dans la copie locale.
+const CACHE = "valuebet-affiches-1";
+const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./badge.png",
+  "./shrikhand.woff2", "./bricolage.woff2", "./fond-play-m.webp", "./fond-statpicks-m.webp", "./fond-boost-m.webp", "./fond-learn-m.webp"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -13,10 +15,12 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then(r => {
+  const net = () => fetch(e.request).then(r => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
     return r;
-  }).catch(() => caches.match(e.request, {ignoreSearch: true})));
+  });
+  if (/\.(woff2|webp)$/.test(u.pathname)) e.respondWith(caches.match(e.request).then(r => r || net()));
+  else e.respondWith(net().catch(() => caches.match(e.request, {ignoreSearch: true})));
 });
 
 self.addEventListener("push", e => {

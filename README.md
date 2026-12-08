@@ -194,6 +194,20 @@ prédictions et mesure sa propre qualité dans le temps.
 - Test `test_odds_api_parsing_and_pipeline` réparé : l'heure des cotes relevées suivait l'horloge réelle et non
   celle du passage.
 
+## Apparence du site (8 décembre 2026)
+
+Chaque onglet est un endroit du stade, un soir de match, avec son affiche en fond et sa couleur :
+À jouer (point de penalty, vert), Stats (terrain vu du ciel, bleu), Cotes boostées (tribune et fumigènes, framboise),
+Progrès (couloir des joueurs, orange). Le jaune des projecteurs `#FFD24A` est commun aux quatre.
+
+- **Affiches** : dessinées par `python outils/affiches.py [onglet]` (aucune image achetée ni générée en ligne).
+  Le script écrit `web_cloud/fond-*.webp` (ordinateur), `fond-*-m.webp` (téléphone) et les icônes.
+  Le bas de chaque affiche finit exactement dans la couleur de page `--base` de l'onglet : changer l'une oblige à changer l'autre.
+- **Polices** : Shrikhand (titres) et Bricolage Grotesque (textes et cotes), hébergées dans `web_cloud/`,
+  licence libre SIL OFL (`outils/LICENCE-polices.txt`).
+- **Fichiers à plat** : `loop.py` ne publie que les fichiers placés directement dans `web_cloud/`, pas les sous-dossiers.
+- Après un changement d'affiche ou de police, augmenter `CACHE` dans `web_cloud/sw.js`.
+
 ## OddsMaker : nos propres cotes (4 décembre 2026)
 
 ValueBet ne dépend plus seulement de Pinnacle : **OddsMaker** (`valuebet/oddsmaker/`) fixe une cote juste pour
