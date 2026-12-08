@@ -1,0 +1,32 @@
+name: Sonde
+on:
+  push:
+    branches: [sonde-chantier]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements-cloud.txt}
+      - run: pip install -q -r requirements-cloud.txt pytest && python -m playwright install --with-deps chromium-headless-shell > /dev/null
+      - run: python -m pytest -q 2>&1 | tail -3
+      - run: mkdir -p live && git fetch -q --depth=1 origin live && git --work-tree=live checkout FETCH_HEAD -- . && git reset -q
+      - uses: actions/cache/restore@v5
+        with: {path: data/history, key: historique-x, restore-keys: historique-}
+      - name: Gardien
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: python -m valuebet.garde
+      - name: Clés
+        env: {PULSESCORE_KEY: "${{ secrets.PULSESCORE_KEY }}", ODDS_API_KEY: "${{ secrets.ODDS_API_KEY }}", PYTHONPATH: "."}
+        run: python sonde/essai.py cles
+      - name: Sites
+        env: {FOOTBALL_DATA_KEY: "${{ secrets.FOOTBALL_DATA_KEY }}", PYTHONPATH: "."}
+        run: python sonde/essai.py sites
+      - name: Passage complet sur la copie
+        env: {FOOTBALL_DATA_KEY: "${{ secrets.FOOTBALL_DATA_KEY }}", DIRECT_WINAMAX: "0", DEMO: "0", AUTO_SCHEDULER: "0", PYTHONPATH: "."}
+        run: python sonde/essai.py passage 2>&1 | tail -60
