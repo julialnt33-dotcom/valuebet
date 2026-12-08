@@ -395,7 +395,9 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
         log.exception("Cotes d'ouverture indisponibles")
     cfg["om"] = om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS)
     mps = matrices(con, idx, events)
-    res = board_engine.evaluate(quotes, events, mps, now, cfg)
+    # le modèle Elo (coupes d'Europe) sert aux onglets Stats, Nos cotes et Boosts, pas aux paris jugés sur Pinnacle :
+    # moins précis que le marché (log loss 1N2 1,00 contre 0,97) et non validé sur les buts et les scores
+    res = board_engine.evaluate(quotes, events, {k: v for k, v in mps.items() if not hasattr(v, "elo")}, now, cfg)
     res["_om"] = (events, {k: v for k, v in mps.items() if hasattr(v, "prob")}, quotes, cfg["implied"])
     res["_mps"] = mps
     return res
@@ -637,12 +639,12 @@ def run(out: Path) -> dict:
             log.exception("OddsMaker : entraînement en échec")
             status["étapes"]["OddsMaker"] = f"erreur : {e}"
     # Ligue des champions : notes Elo du jour (ClubElo) et réajustement hebdomadaire du modèle
-    if db.kv_get(con, "elo_day") != f"{now:%Y-%m-%d}":
+    if db.kv_get(con, "elo_jour") != f"{now:%Y-%m-%d}":
         try:
             rep = elo.daily(con, now)
             status["étapes"]["Elo (coupes d'Europe)"] = rep
             if isinstance(rep.get("notes"), int) or "notes" not in rep:   # notes du jour lues : rien à refaire
-                db.kv_set(con, "elo_day", f"{now:%Y-%m-%d}")
+                db.kv_set(con, "elo_jour", f"{now:%Y-%m-%d}")
         except Exception as e:
             log.exception("Elo : mise à jour en échec")
             status["étapes"]["Elo (coupes d'Europe)"] = f"erreur : {e}"

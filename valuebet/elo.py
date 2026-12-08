@@ -226,12 +226,19 @@ def daily(con, now: datetime, weekly_fit: bool = True) -> dict:
             rep["notes"] = len(clubs)
         except Exception as e:
             rep["notes"] = f"erreur : {e}"
+    from .config import settings
+    seasons = settings.history_seasons[-3:]
+    try:                    # saison en cours des 11 championnats : fiches équipes à jour et ajustement hebdomadaire
+        for code in FD_CODES:
+            football_data.download(code, seasons=seasons[-1:])
+    except Exception as e:
+        rep["historique"] = f"erreur : {e}"
     p = db.kv_get(con, "elo_params") or {}
     if weekly_fit and (not p.get("at") or datetime.fromisoformat(p["at"]) < now - timedelta(days=7)):
         try:
             frames = {}
             for code in FD_CODES:
-                football_data.download(code, seasons=["2425", "2526"])
+                football_data.download(code, seasons=seasons, force_current=False)
                 df = football_data.load(code)
                 if len(df):
                     frames[code] = df[df["date"] >= now - timedelta(days=500)]
