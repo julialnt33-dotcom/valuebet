@@ -431,3 +431,53 @@ def test_elo_only_validated_countries():
           "b": {"home": "Villarreal", "away": "Lille", "league": "soccer_uefa_champs_league", "start": datetime(2026, 12, 9)}}
     mps = elo.match_probs(con, ev)
     assert mps["a"].elo_ok is False and mps["b"].elo_ok is True
+
+
+def test_stat_picks_top30_ranked_without_duplicates():
+    from datetime import datetime, timedelta
+    from valuebet import stats_picks
+    from valuebet.boards import Quote
+    now = datetime(2026, 1, 1, 10)
+
+    class MP:
+        def prob(self, market, period, line, outcome, home="", away=""):
+            return {"1.5": 0.80, "2": 0.82}.get(line) or {"MATCH_RESULT": 0.56, "BOTH_TEAMS_TO_SCORE": 0.54}.get(market, 0.55)
+    ev = {f"e{i}": {"home": f"A{i}", "away": f"B{i}", "league": f"l{i % 3}", "start": now + timedelta(hours=5)} for i in range(12)}
+    qs = []
+    for i, e in enumerate(ev):
+        def add(market, line, outcome, odds, period="FULL_TIME"):
+            qs.append(Quote(e, "betclic", market, period, line, outcome, f"{market} {period} {line} {outcome}", odds + i / 1000, now.isoformat()))
+        add("ASIAN_HANDICAP", "1.5", "AWAY", 1.45)
+        add("EUROPEAN_HANDICAP", "2", "AWAY", 1.42)                 # même idée que le handicap +1,5
+        add("AWAY_CLEAN_SHEET", "", "YES", 2.10)
+        add("HOME_OVER_UNDER", "", "UNDER", 2.05)                   # même pari sous un autre nom : même chance
+        add("MATCH_RESULT", "", "HOME", 2.05)
+        add("BOTH_TEAMS_TO_SCORE", "", "YES", 2.15)
+    out = stats_picks.picks(qs, ev, {e: MP() for e in ev}, None, now)
+    assert len(out) == 30 and [c["rank"] for c in out] == list(range(1, 31))
+    assert all(a["score"] >= b["score"] for a, b in zip(out, out[1:]))
+    for e in ev:
+        mine = [c for c in out if c["event"] == e]
+        assert len(mine) <= stats_picks.MAX_PER_MATCH
+        assert sum("HANDICAP" in c["market"] for c in mine) <= 1
+        assert sum(c["market"] in ("AWAY_CLEAN_SHEET", "HOME_OVER_UNDER") for c in mine) <= 1
+    assert max(sum(c["event"] == e for c in out) for e in ev) >= 2
+
+
+def test_stat_picks_flags_are_real_booleans():
+    """Un booléen numpy était écrit « False » (texte) dans data.json, et le site affichait l'accord de Pinnacle à l'envers."""
+    import json
+    from datetime import datetime, timedelta
+    import numpy as np
+    from valuebet import stats_picks
+    from valuebet.boards import Quote
+    now = datetime(2026, 1, 1, 10)
+
+    class MP:
+        def prob(self, *a, **k):
+            return np.float64(0.55)
+    q = Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 2.2, now.isoformat())
+    out = stats_picks.picks([q], {"e": {"home": "A", "away": "B", "league": "l", "start": now + timedelta(hours=5)}},
+                            {"e": MP()}, None, now, lambda sel: np.float64(0.40))
+    got = json.loads(json.dumps(out, default=str))[0]
+    assert got["market_agrees"] is False and got["wild"] is False and got["rank"] == 1

@@ -112,6 +112,7 @@ table{width:100%;border-collapse:collapse;background:var(--paper);border-radius:
 th,td{text-align:left;padding:10px 12px;border-top:1px solid var(--line);vertical-align:top}
 th{border-top:0;font-weight:600;color:var(--mute);font-size:12.5px;background:#F8FAF8}
 td.num{font:600 17px var(--cond);white-space:nowrap}
+@media (max-width:480px){th,td{padding:9px 7px}th{font-size:11.5px}td{overflow-wrap:anywhere}}
 .res-gagné{color:var(--turf);font-weight:600}.res-perdu{color:var(--red);font-weight:600}
 .level{background:var(--pitch);color:#fff;border-radius:14px;padding:18px 18px 16px;margin-bottom:14px}
 .level h2{font:700 40px/1 var(--cond);margin:0 0 6px;text-transform:capitalize}
@@ -144,6 +145,17 @@ ul.pr b{color:var(--ink);font-weight:600}
 .form{display:inline-flex;gap:3px;margin-left:6px;vertical-align:2px}
 .form i{font:600 11px/18px var(--body);font-style:normal;width:18px;text-align:center;border-radius:4px;color:#fff;background:var(--mute)}
 .form i.V{background:var(--turf)}.form i.D{background:var(--red)}
+/* Onglet Stats : rang du pari, classement général ou par championnat */
+.seg{display:flex;gap:4px;background:var(--line);border-radius:12px;padding:4px;margin:0 0 14px}
+.seg button{flex:1;border:0;border-radius:9px;background:none;color:var(--mute);font:600 17px/1 var(--cond);padding:11px 8px;cursor:pointer}
+.seg button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 2px rgba(19,32,26,.14)}
+.row.rk{grid-template-columns:40px 1fr auto}
+.rank{font:700 34px/1 var(--cond);color:var(--mute);text-align:center;padding-top:2px}
+.rank.podium{color:var(--pitch)}
+.lg{display:flex;align-items:baseline;gap:8px;justify-content:space-between}
+.lg span{font:400 13px var(--body);color:var(--mute)}
+details.more{margin:14px 0 0}
+details.more>summary{cursor:pointer;font-weight:600;color:var(--mute);padding:8px 0}
 /* Outil cotes boostées */
 .tool{background:var(--paper);border-radius:14px;box-shadow:0 1px 0 var(--line);overflow:hidden}
 .tool .hd{padding:14px 16px}
@@ -255,9 +267,12 @@ function rowStats(b){
     <div class="tags"><span class="t ${b.value>0?"up":"down"}">Avantage ${spct(b.value)}</span><span class="t">Chance ${pct(b.prob)}</span><span class="t">Cote juste ${num(b.fair_odds)}</span>${b.pin_move!=null&&Math.abs(b.pin_move)>=0.01?`<span class="t ${b.pin_move>0?"up":"down"}">Marché ${b.pin_move>0?"dans le sens du pari":"contre le pari"}</span>`:""}${b.margin!=null?`<span class="t">Marge ${pct(b.margin,1)}</span>`:""}</div>
     <div class="why">${principles(b)}${teamSheet(b.event,h,a)}${(b.why||[]).map(w=>`<div>${esc(w)}</div>`).join("")}<div>Cote relevée ${ago(b.fetched_at)}</div></div></div>`;
 }
+let pickLeague=(()=>{try{return localStorage.getItem("pickView")==="lg"?"lg":"all"}catch(e){return "all"}})();
+const FR_BET = {"Home Score Both Halves":"Domicile marque dans les 2 mi-temps","Away Score Both Halves":"Extérieur marque dans les 2 mi-temps","Goal In Both Halves":"But dans les 2 mi-temps"};
+const frLabel = l => Object.entries(FR_BET).reduce((s,[k,v])=>s.replace(k,v), String(l??""));
 function rowPick(c){
   const agree = c.market_agrees==null ? "" : `<span class="t ${c.market_agrees?"up":"down"}">${c.market_agrees?"Pinnacle aussi y voit de la valeur":"Pinnacle n'y voit pas de valeur"} (cote juste ${num(1/c.pinnacle)})</span>`;
-  return `<div class="row" tabindex="0"><div><div class="when">${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(c.label)}</div></div>
+  return `<div class="row${c.rank?" rk":""}" tabindex="0">${c.rank?`<div class="rank${c.rank<=3?" podium":""}" aria-label="Numéro ${c.rank}">${c.rank}</div>`:""}<div><div class="when">${pickLeague==="lg"&&c.rank?"":(LG[c.league]?LG[c.league]+"<br>":"")}${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div>
     <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
     <div class="tags">${c.stale?`<span class="t boost">Cote relevée ${ago(c.fetched_at)} : vérifie-la avant de jouer</span>`:""}${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
     <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div>${c.model?`<div>Modèle : ${esc(c.model)}.</div>`:""}${teamSheet(c.event,...String(c.match).split(" – "))}</div></div>`;
@@ -265,13 +280,16 @@ function rowPick(c){
 function statBlock(){
   const F = DATA.statpicks_fix||{}, lc = F.log_loss_contrôle, ALL = DATA.statpicks||[];
   const L = ALL.filter(c=>!c.wild), W = ALL.filter(c=>c.wild);
-  let h = `<p class="lead">${LEAD.statpicks}</p>`;
-  if(F.retenue) h += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
-  else if(F.n) h += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
-  if(ALL.some(c=>c.model==="Elo ClubElo")) h += `<p class="note">Ligue des champions : les clubs viennent de championnats différents, la chance vient donc du modèle Elo (niveau de chaque club d'après ClubElo). Il n'est utilisé que sur le résultat et les handicaps, entre clubs des grands championnats européens, et son bilan est tenu à part ci-dessous.</p>`;
-  h += L.length ? `<div class="list">${L.map(rowPick).join("")}</div>`
+  let h = `<p class="lead">${LEAD.statpicks}</p>`, how = `<p class="note">${HOW_STATS}</p>`;
+  if(F.retenue) how += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
+  else if(F.n) how += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
+  if(ALL.some(c=>c.model==="Elo ClubElo")) how += `<p class="note">Ligue des champions : les clubs viennent de championnats différents, la chance vient donc du modèle Elo (niveau de chaque club d'après ClubElo). Il n'est utilisé que sur le résultat et les handicaps, entre clubs des grands championnats européens, et son bilan est tenu à part ci-dessous.</p>`;
+  if(L.length) h += `<div class="seg" role="group" aria-label="Ordre d'affichage"><button data-o="all" class="${pickLeague==="all"?"on":""}" aria-pressed="${pickLeague==="all"}">Classement général</button><button data-o="lg" class="${pickLeague==="lg"?"on":""}" aria-pressed="${pickLeague==="lg"}">Par championnat</button></div>`;
+  const groups = {}; L.forEach(c=>(groups[c.league] ||= []).push(c));      // L est trié : le championnat du meilleur pari vient en premier
+  h += L.length ? (pickLeague==="lg" ? Object.entries(groups).map(([k,g])=>`<h2 class="sec lg">${esc(LG[k]||k)}<span>${g.length} pari${g.length>1?"s":""}</span></h2><div class="list">${g.map(rowPick).join("")}</div>`).join("") : `<div class="list">${L.map(rowPick).join("")}</div>`)
     : `<div class="empty"><h2>Rien de solide pour l'instant</h2><p>Aucune cote ne dépasse assez nettement ce que disent les statistiques. La liste se met à jour à chaque relevé des cotes.</p></div>`;
-  if(W.length) h += `<h2 class="sec">Écarts énormes, à vérifier</h2><p class="note">Plus de 35 % d'avantage selon les stats. Le plus souvent, ce sont les stats qui ignorent quelque chose (blessures, effectif, niveau d'un promu). Ils sont suivis jusqu'au résultat, comme les autres : le bilan ci-dessous dira s'ils valent le coup.</p><div class="list">${W.map(rowPick).join("")}</div>`;
+  if(W.length) h += `<details class="more"><summary>Écarts énormes, à vérifier (${W.length}), hors classement</summary><p class="note">Plus de 35 % d'avantage selon les stats. Le plus souvent, ce sont les stats qui ignorent quelque chose (blessures, effectif, niveau d'un promu). Ils sont suivis jusqu'au résultat, comme les autres : le bilan ci-dessous dira s'ils valent le coup.</p><div class="list">${W.map(rowPick).join("")}</div></details>`;
+  h += `<details class="more"><summary>Comment ce classement est calculé</summary>${how}</details>`;
   return h + statBilan();
 }
 function statBilan(){
@@ -289,12 +307,13 @@ function rowErr(b){
     <div class="tags">${boostTag(b)}<span class="t ${b.market_edge>0?"up":"down"}">${spct(b.market_edge)} au-dessus du marché</span>${b.om_edge==null?"":`<span class="t ${b.om_edge>0?"up":"down"}">${b.om_edge>0?"Confirmée":"Non confirmée"} par nos cotes (${spct(b.om_edge)})</span>`}<span class="t">Ailleurs : ${elsewhere(b.others)}</span></div>${why(b)}</div>`;
 }
 
+const HOW_STATS = "Chaque cote est comparée à la chance calculée d'après les statistiques des équipes (buts, tirs, forme), sans comparer les bookmakers entre eux. Plus la cote est haute, plus l'avantage exigé est grand (jamais au-delà de 15). Le rang vient de ce que le pari rapporterait à long terme à ta bankroll, en supposant que les stats se trompent un peu. Un match peut avoir jusqu'à 5 paris, mais un seul par idée : entre un handicap +1,5 et +2 sur la même équipe, seul le plus intéressant est gardé. Les paris d'un même match gagnent ou perdent souvent ensemble.";
 const LEAD = {
   play:()=>`Les paris à placer maintenant et la part de ta bankroll à miser. Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent <b>au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} %</b> apparaissent ici, et chacun t'est notifié.`,
   stats:"Les cotes les plus intéressantes du jour, qui ne sont pas les plus hautes. Chaque pari reçoit un <b>indice d'intérêt</b> (100 pour le meilleur du jour) : ce qu'il fait gagner à long terme à ta bankroll, réduit quand la chance estimée est incertaine, quand le modèle s'est trompé sur ce type de pari ou ce championnat, quand le marché est peu sûr ou quand Pinnacle bouge contre le pari. Une grosse cote n'y gagne rien par elle-même. Touche un pari pour voir les 8 critères et la fiche des équipes.",
   boost:"Une cote boostée est plus haute que d'habitude, mais pas forcément intéressante : le bookmaker choisit souvent des paris qu'il sait improbables. Choisis le match, compose le pari tel qu'il est affiché chez le bookmaker (une ou plusieurs conditions), tape la cote boostée : ValueBet calcule la vraie chance et te dit si elle vaut le coup.",
   errors:"Erreurs des bookmakers : les cotes qu'un bookmaker affiche nettement plus haut que les autres. Celles très au-dessus du marché, et inhabituelles pour ce bookmaker, sont signalées comme boostées. Chaque erreur est vérifiée par Pinnacle et par nos propres cotes (onglet « Nos cotes ») : celles qu'ils contredisent nettement sont écartées.",
-  statpicks:"Les cotes les plus intéressantes du jour <b>d'après les statistiques des équipes seulement</b> (buts, tirs, forme), sans comparer les bookmakers entre eux. Les grosses cotes n'apparaissent que si elles valent vraiment le coup : plus la cote est haute, plus un écart peut venir d'une simple imprécision, donc plus l'avantage exigé est grand (jamais au-delà de 15). Un avantage de plus de 35 % est écarté : à ce niveau, ce sont les stats qui ignorent quelque chose (blessures, effectif). Le classement favorise un avantage solide sur une cote raisonnable.",
+  statpicks:"Les <b>30 paris les plus intéressants</b> d'après les statistiques des équipes, du nº 1 (le plus intéressant) au nº 30. Un même match peut en avoir plusieurs. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. L'étiquette rouge signale que Pinnacle, plus précis que nos stats, n'est pas d'accord : sois prudent.",
   om:"OddsMaker est notre propre bookmaker : il fixe une cote juste pour chaque pari à partir des statistiques des équipes (buts, tirs, mi-temps), sans regarder aucun bookmaker. ValueBet s'en sert à côté de Pinnacle, et seul sur les paris que Pinnacle ne cote pas. Chaque cote est figée avant le match puis vérifiée : le poids d'OddsMaker monte là où il voit juste et il est coupé là où il se trompe.",
   learn:"Le modèle juge chacun de ses pronostics : juste avant le match (sa cote battait-elle le marché ?) puis au résultat (a-t-il gagné aussi souvent que prévu ?). Il corrige ensuite ses chances et ses mises, type de pari par type de pari."
 };
@@ -324,6 +343,7 @@ function render(){
     <details><summary>État technique du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(DATA.status||{},null,1))}</pre></details></footer>`;
   $("#main").innerHTML = h;
   bindPanel(); if(view==="boost") bindBoost();
+  document.querySelectorAll(".seg button").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
   document.querySelectorAll(".slip,.row").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ bankroll=+b.value||0; try{localStorage.setItem("bankroll",bankroll)}catch(e){}; render(); };
 }
