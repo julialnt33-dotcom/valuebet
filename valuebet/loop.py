@@ -64,8 +64,33 @@ def push_live(site: Path, token: str, repo: str) -> bool:
         return False
 
 
+def watch(eye, out: Path, until: float, extra: list) -> None:
+    """Jusqu'au prochain passage : suit les cotes boostées en direct. La notification part aussitôt ; le site n'est republié
+    que si « À jouer » change, 5 fois par heure au plus (GitHub Pages demande de rester sous 10 publications par heure)."""
+    from . import cloud
+    todo = False
+    while (left := until - time.time()) > 0:
+        try:
+            eye.look()
+            if eye.changed():
+                t0, live = time.time(), eye.fresh()
+                todo |= cloud.quick_boosts(out, live)
+                eye.mark(live)
+                log.info("Cotes boostées relues en %.1f s", time.time() - t0)
+        except Exception:
+            log.exception("Veille des cotes boostées en échec, on continue")
+            time.sleep(min(30, max(0, until - time.time())))
+        extra[:] = [t for t in extra if t > time.time() - 3600]
+        if todo and len(extra) < 5:
+            publish(out)
+            extra.append(time.time())
+            todo = False
+        eye.win.wait(min(5, max(0.1, left)))
+
+
 def main() -> None:
-    from .cloud import run as one_pass
+    from . import cloud
+    from .veille import Veille
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="live")
@@ -82,12 +107,15 @@ def main() -> None:
                 f.write("stop=1\n")
         raise SystemExit(f"Base chiffrée illisible : {e}")
     end = time.time() + a.minutes * 60
-    n = 0
+    n, eye, extra = 0, Veille(), []
     while True:
         t0 = time.time()
         n += 1
         try:
-            status = one_pass(out)
+            eye.look()
+            live = eye.fresh()
+            status = cloud.run(out, live)
+            eye.mark(live)
             # les journaux GitHub d'un dépôt public sont publics : rien du contenu une fois le site verrouillé
             log.info("Passage %d : %s", n, f"{status.get('durée (s)')} s" if coffre.locked(out)
                      else json.dumps(status, ensure_ascii=False, default=str)[:600])
@@ -97,7 +125,8 @@ def main() -> None:
         nxt = t0 + a.every * 60
         if nxt + 4 * 60 > end:          # plus le temps pour un passage complet : la tâche suivante prend le relais
             break
-        time.sleep(max(0, nxt - time.time()))
+        watch(eye, out, nxt, extra)
+    eye.close()
     log.info("Fin de la tâche après %d passages", n)
 
 
