@@ -1,7 +1,7 @@
-name: Essai Winamax
+name: Sonde Winamax
 on:
   push:
-    branches: [essai-winamax]
+    branches: [sonde-winamax]
 permissions:
   contents: read
 jobs:
