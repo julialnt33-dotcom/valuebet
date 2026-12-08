@@ -140,3 +140,15 @@ def test_other_leagues_from_season_totals(tmp_path):
     put(start + timedelta(hours=13), row("Kylian Mbappé", 9, 1, 6), row("Jude Bellingham", 2, 2, 6), row("Vinicius Junior", 3, 2, 5))
     assert J.settle(con, start + timedelta(hours=15)) == 4
     assert {r["outcome"]: r["result"] for r in db.rows(con, "SELECT * FROM c_joueurs")} == {"p:k mbappe": 1, "p:j bellingham": 0, "p:v junior": None, "p:n nouveau": 0}
+
+
+def test_match_counter_read_too_late_is_ignored(tmp_path):
+    """football-data.org compte le match du soir dès l'annonce des équipes : un perdant ne doit pas passer pour un absent."""
+    con, start = _con(tmp_path), NOW + timedelta(hours=1)
+    row = lambda g: {"player": {"id": 1, "name": "Erling Haaland"}, "team": {"name": "Manchester City FC"}, "goals": g, "assists": None, "playedMatches": 6}
+    put = lambda at, g: (db.kv_set(con, "joueurs:CL", J.parse_fdo({"scorers": [row(g)]}, "CL")), db.kv_set(con, "joueurs_at:CL", at.isoformat()))
+    put(NOW, 5)
+    _bet(con, "p:e haaland", "ANYTIME_GOALSCORER", "soccer_uefa_champs_league", "0", start, "fdo", "Barcelona – Manchester City")
+    J.settle(con, NOW)
+    put(start + timedelta(hours=13), 5)
+    assert J.settle(con, start + timedelta(hours=15)) == 1 and db.rows(con, "SELECT result FROM c_joueurs")[0]["result"] == 0
