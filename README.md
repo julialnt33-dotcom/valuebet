@@ -132,12 +132,13 @@ prédictions et mesure sa propre qualité dans le temps.
     toutes les 30 min en journée. Betclic refuse les robots : ses boosts se testent avec l'outil manuel, en bas de l'onglet.
     Interrupteurs : variables GitHub `BOOST_UNIBET` et `BOOST_COTEUR` à `0`.
   - Le texte du boost est traduit en conditions exactes (résultat, écart, scores, mi-temps, buts, premier but, buteurs, plusieurs
-    matchs). S'il n'est pas compris en entier, le boost est affiché « pas analysé », jamais deviné.
+    matchs, au moins k buteurs parmi n, d'un ou plusieurs matchs). S'il n'est pas compris en entier, le boost est affiché « pas analysé », jamais deviné.
   - Vraie chance : scores reconstitués à partir de Pinnacle, conditions liées calculées ensemble. Nos statistiques donnent un
     deuxième avis (poids 0,25 pour OddsMaker ; 0,10 pour Elo, sur le résultat seulement, sinon pour information).
   - Garde-fou : la chance ne dépasse jamais 1 / cote d'avant boost. Un avantage de plus de 35 % est « à vérifier », sans mise.
   - Verdict « À jouer » si l'avantage prudent atteint 2 %. Mise : Kelly/4 sur la chance prudente, 2,5 % au plus, limitée à la mise
-    maximale du boost. Notification à partir de 1 % de bankroll, dans le plafond de 10 % par jour.
+    maximale du boost. Tout boost jugé « à jouer » va aussi dans l'onglet À jouer et est notifié, même sous 1 % de bankroll,
+    dans le plafond de 10 % par jour.
   - Chaque boost jugé est suivi jusqu'au résultat (bilan par verdict) quand le score suffit à le régler.
   - Contrôle du 8 décembre : cote juste calculée 3,77 / 3,15 / 1,78 pour des prix Pinnacle (marge comprise) de 3,64 / 2,98 / 1,72.
 - **Outil manuel, en bas de l'onglet Cotes boostées (`valuebet/boost_tool.py` et l'application)** : aucune source gratuite ne liste les cotes

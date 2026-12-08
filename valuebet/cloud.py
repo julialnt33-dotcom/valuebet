@@ -452,23 +452,34 @@ def fetch_boosts(con) -> tuple[list[dict], dict]:
     return out, rep
 
 
-def notify_boosts(con, now: datetime) -> int:
-    """Une notification par cote boostée à jouer (mise d'au moins 1 %), dans le plafond de 10 % par jour."""
+def playable_boosts(con, now: datetime) -> list[dict]:
+    """Cotes boostées qui vont dans « À jouer » et sont notifiées : toutes celles jugées à jouer, même pour une mise sous
+    1 % (demande de l'utilisateur), dans le plafond de 10 % de bankroll par jour. Les déjà notifiées y restent."""
     day0 = datetime.now(_paris()).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None).isoformat()
     used = sum(r["stake_pct"] or 0 for t in ("c_picks WHERE notified=1 AND created_at", "c_boosts WHERE notified=1 AND first_at")
                for r in db.rows(con, f"SELECT stake_pct FROM {t} >= ?", (day0,)))
+    good = [r for r in boosts.active(con, now) if r["verdict"] == "jouer" and r["start"]]
+    out = [r for r in good if r["notified"]]
+    for r in sorted((r for r in good if not r["notified"]), key=lambda r: -r["stake_pct"]):
+        if used + r["stake_pct"] <= 0.10:
+            used += r["stake_pct"]
+            out.append(r)
+    return out
+
+
+def notify_boosts(con, play: list[dict]) -> int:
+    """Une seule notification par cote boostée à jouer."""
     n = 0
-    for r in boosts.active(con, now):
-        if r["verdict"] != "jouer" or r["notified"] or r["stake_pct"] < PLAY_MIN_STAKE or used + r["stake_pct"] > 0.10 or not r["start"]:
+    for r in play:
+        if r["notified"]:
             continue
         start, book = datetime.fromisoformat(r["start"]).replace(tzinfo=timezone.utc).astimezone(_paris()), boosts.NAMES.get(r["book"], r["book"])
         body = [f"{r['title']} ({start:%d/%m %H:%M})", f"Pari : {r['text']}",
                 f"Cote boostée {book} : {_fr(r['odds'])} (ne pas jouer sous {_fr(1.02 / r['prob_low'])})",
                 f"Mise : {_fr(r['stake_pct'] * 100, 1)} % de ta bankroll" + (f", {r['max_stake']} € au plus" if r["max_stake"] else ""),
                 f"Chance de gagner {_fr(r['prob'] * 100, 0)} % · avantage {_fr(r['value'] * 100, 1)} %"]
-        if notify(f"Cote boostée à jouer sur {book}", "\n".join(body), con=con, tag=f"boost|{r['id']}"):
+        if notify(f"À jouer sur {book} : cote boostée, {_fr(r['stake_pct'] * 100, 1)} % de ta bankroll", "\n".join(body), con=con, tag=f"boost|{r['id']}"):
             con.execute("UPDATE c_boosts SET notified=1 WHERE id=?", (r["id"],))
-            used += r["stake_pct"]
             n += 1
     con.commit()
     return n
@@ -1001,8 +1012,8 @@ def run(out: Path) -> dict:
         found, status["cotes boostées"] = fetch_boosts(con)
         fixed = om_stretch.apply(con, om_events, float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0), om_mps)
         status["étapes"]["cotes boostées"] = boosts.update(con, found, om_events, om_quotes, {**all_mps, **fixed}, om_imps, utcnow())
-        status["étapes"]["notifications de boosts"] = notify_boosts(con, utcnow())
-        res["boosts"] = boosts.export(con, utcnow())
+        status["étapes"]["notifications de boosts"] = notify_boosts(con, play := playable_boosts(con, utcnow()))
+        res["boosts"] = boosts.export(con, utcnow(), {r["id"] for r in play})
     except Exception:
         log.exception("Cotes boostées en échec")
         res["boosts"] = []

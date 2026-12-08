@@ -51,7 +51,7 @@ def read(text, title="FC Barcelone - Man. City", start="2026-12-08T20:00:00"):
     ("Robert Lewandowski marque 2 buts ou plus", ["pl"]),
     ("Lamine Yamal marque et FC Barcelone gagne", ["pl", "res"]),
     ("Haaland marque et son équipe gagne", ["pl", "mine"]),
-    ("Lewandowski ou Yamal (ou leur remplaçant) marque", ["por"]),
+    ("Lewandowski ou Yamal (ou leur remplaçant) marque", ["kpl"]),
     ("Lamine Yamal marque ou fait une passe décisive", ["pq"]),
     ("Match nul et les deux équipes marquent", ["res", "btts"])])
 def test_text_is_translated(text, kinds):
@@ -139,7 +139,13 @@ def test_full_cycle_judged_notified_once_and_settled(tmp_path, monkeypatch):
     json.dumps(out)
     sent = []
     monkeypatch.setattr(cloud, "notify", lambda title, body, **k: sent.append((title, body)) or True)
-    assert cloud.notify_boosts(con, NOW) == 1 and cloud.notify_boosts(con, NOW) == 0
+    con.execute("UPDATE c_boosts SET stake_pct=0.004 WHERE verdict='jouer'")        # petite mise : notifiée aussi
+    play = cloud.playable_boosts(con, NOW)
+    assert cloud.notify_boosts(con, play) == 1 and cloud.notify_boosts(con, cloud.playable_boosts(con, NOW)) == 0
+    assert len(cloud.playable_boosts(con, NOW)) == 1                                  # reste dans « À jouer » après la notification
+    assert [x["play"] for x in boosts.export(con, NOW, {r["id"] for r in play})] == [True, False, False]
+    con.execute("UPDATE c_boosts SET notified=0, stake_pct=0.11 WHERE verdict='jouer'")
+    assert cloud.playable_boosts(con, NOW) == []                                      # plafond de 10 % par jour
     assert "Unibet" in sent[0][0] and "25 € au plus" in sent[0][1]
     after = datetime(2026, 12, 9, 0)
     assert boosts.active(con, after) == [] and boosts.pending(con, after) == {"e1"}
@@ -187,3 +193,56 @@ def test_refusal_pauses_and_unibet_is_not_listed_twice(tmp_path, monkeypatch):
     monkeypatch.setattr(boost_pages, "unibet", no)
     out, rep = cloud.fetch_boosts(con2)
     assert "pause" in rep["unibet"] and [x["book"] for x in out] == ["unibet-fr", "winamax"]      # Coteur prend le relais
+
+
+P2 = {"e1": PL + [{"k": "p:raphinha", "name": "Raphinha", "p": 0.4}],
+      "e2": [{"k": "p:o dembele", "name": "Ousmane Dembélé", "p": 0.4}, {"k": "p:e martinez", "name": "Emi Martinez", "p": 0.1},
+             {"k": "p:l martinez", "name": "Lautaro Martinez", "p": 0.4}]}
+
+
+def many(text, title="CB Champions League (08/12)"):
+    return boosts.parse({"title": title, "text": text, "start": "2026-12-08T20:00:00"}, boosts.Matches(EV, NOW, EV), lambda e: P2.get(e, []))[0]
+
+
+@pytest.mark.parametrize("text, k, n, matchs", [
+    ("Au moins 2 joueurs marquent dans le trio : Dembele/Yamal/Raphinha (Remboursé si non titulaire(s))", 2, 3, 2),
+    ("Dembélé, Haaland et Raphinha marquent", 3, 3, 2), ("O. Dembélé et E. Haaland marquent chacun au moins un but", 2, 2, 2),
+    ("Dembélé ou Haaland marque", 1, 2, 2)])
+def test_several_scorers(text, k, n, matchs):
+    legs = many(text)
+    c = legs[0]["conds"][0]
+    assert (c["t"], c["k"], len(c["p"]), len(legs)) == ("kpl", k, n, matchs) and all(x["conds"] == [] for x in legs[1:])
+
+
+def test_several_scorers_same_match_unknown_and_teams():
+    assert len(many("Lewandowski et Yamal marquent", "FC Barcelone - Man. City")) == 1
+    assert many("Dembélé et Pedri marquent") is None and many("Dembélé et Martinez marquent") is None       # inconnu, ou deux Martinez
+    assert many("Dembélé et Haaland marquent de la tête") is None
+    assert [x["conds"][0]["t"] for x in many("Paris SG et FC Barcelone marquent")] == ["team", "team"]
+
+
+def test_several_scorers_probability_and_settlement():
+    legs, imps = many("Au moins 2 joueurs marquent dans le trio : Dembele/Yamal/Raphinha"), {"e1": Imp(), "e2": Imp()}
+    a, b, c = 0.4, 0.35, 0.3
+    q = {("e2", "ANYTIME_GOALSCORER", "p:o dembele"): a, ("e1", "ANYTIME_GOALSCORER", "p:l yamal"): b, ("e1", "ANYTIME_GOALSCORER", "p:raphinha"): c}
+    pr = boosts.price(legs, imps, {}, q)
+    assert abs(pr["p"] - (a * b + a * c + b * c - 2 * a * b * c)) < 1e-9 and pr["low"] < pr["p"]
+    q.popitem()
+    assert boosts.price(legs, imps, {}, q) is None
+    assert boosts.outcome(legs, {"e1": (2, 1, 1, 0), "e2": (0, 3, 0, 1)}) is None
+
+
+def test_scorers_in_one_half():
+    for text, n in (("Raphinha et Dembélé marquent en 1ère mi-temps", 2), ("Dembélé et Raphinha buteurs en première mi-temps", 2),
+                    ("Au moins 2 joueurs marquent en 1ère mi-temps parmi le trio : Dembele/Yamal/Raphinha", 3), ("Raphinha marque en 1ère mi-temps", 1)):
+        c = many(text)[0]["conds"][0]
+        assert (c["t"], c["half"], len(c["p"])) == ("kpl", 1, n)
+    assert many("Dembélé et Raphinha marquent dans les deux mi-temps") is None
+    t, at = [], NOW.isoformat()
+    for per, o in (("FULL_TIME", 1.75), ("FIRST_HALF", 2.75), ("SECOND_HALF", 2.32)):
+        t.append(Quote("e1", "betclic", "ANYTIME_GOALSCORER", per, "", "p:raphinha", "Buteur : Raphinha", o, at))
+    q = boosts.player_quotes(t)
+    full, h1, h2 = (q[("e1", m, "p:raphinha")] for m in ("ANYTIME_GOALSCORER", "ANYTIME_GOALSCORER@1", "ANYTIME_GOALSCORER@2"))
+    assert abs(1 - (1 - h1) * (1 - h2) - full) < 1e-9 and 0.23 < h1 < h2 < full
+    from valuebet.boost_tool import scorers
+    assert scorers(t, "e1")[0]["p"] == round(full, 4)          # l'outil manuel lit bien la cote du match entier
