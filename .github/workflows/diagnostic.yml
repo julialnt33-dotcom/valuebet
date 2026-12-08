@@ -1,0 +1,64 @@
+name: diagnostic
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sondes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sondes (ClubElo, cotes boostées, marchés joueurs Pinnacle, scores LDC, historiques)
+        env:
+          PS: ${{ secrets.PULSESCORE_KEY }}
+          OA: ${{ secrets.ODDS_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.parse, collections, gzip, io
+          def get(url, headers=None):
+              req = urllib.request.Request(url, headers=headers or {"User-Agent": "valuebet"})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  b = r.read()
+                  if r.headers.get("Content-Encoding") == "gzip": b = gzip.decompress(b)
+                  return r.status, b
+          print("=== ClubElo")
+          for u in ("http://api.clubelo.com/2026-12-07", "http://api.clubelo.com/Fixtures", "http://api.clubelo.com/2024-10-01"):
+              try:
+                  st, b = get(u); lines = b.decode().splitlines(); print(u, st, len(lines), "lignes |", lines[0][:150], "|", lines[1][:150] if len(lines) > 1 else "")
+              except Exception as e: print(u, "ERREUR", e)
+          print("=== football-data autres championnats")
+          for c in ("N1", "P1", "B1", "T1", "G1", "SC0", "D1"):
+              try:
+                  st, b = get(f"https://www.football-data.co.uk/mmz4281/2526/{c}.csv"); print(c, st, len(b.decode('latin-1').splitlines()), "lignes")
+              except Exception as e: print(c, "ERREUR", e)
+          print("=== The Odds API scores LDC")
+          try:
+              st, b = get(f"https://api.the-odds-api.com/v4/sports/soccer_uefa_champs_league/scores?daysFrom=3&apiKey={os.environ['OA']}")
+              d = json.loads(b); done = [x for x in d if x.get("completed")]
+              print("matchs", len(d), "terminés", len(done), "|", json.dumps(done[0], ensure_ascii=False)[:300] if done else "")
+          except Exception as e: print("ERREUR", str(e).replace(os.environ['OA'], '***'))
+          print("=== PulseScore")
+          H = {"X-Secret": os.environ["PS"], "Accept-Encoding": "gzip"}
+          B = "https://api.pulsescore.net/api"
+          for book in ("betclic", "winamax", "unibet-fr"):
+              try:
+                  st, b = get(f"{B}/{book}/soccer/leagues", H); d = json.loads(b)
+                  items = d.get("leagues") if isinstance(d, dict) else d
+                  names = [x.get("name") if isinstance(x, dict) else x for x in (items or [])]
+                  hit = [n for n in names if n and any(k in n.lower() for k in ("boost", "super", "spécial", "special", "cote", "promo", "pari"))]
+                  print(book, "compétitions", len(names), "| boost?", hit[:15])
+              except Exception as e: print(book, "leagues ERREUR", str(e)[:150])
+          names = {"betclic": "Ligue des Champions", "winamax": "Ligue des Champions", "unibet-fr": "Ligue des Champions", "ps3838": "UEFA - Champions League"}
+          for book, n in names.items():
+              try:
+                  st, b = get(f"{B}/{book}/soccer/leagues/{urllib.parse.quote(n, safe='')}/events?page=1&limit=50", H)
+                  evs = json.loads(b).get("events") or []
+                  cm = collections.Counter(m.get("canonicalMarket") for e in evs for m in (e.get("markets") or []))
+                  other = collections.Counter((m.get("name") or m.get("marketName") or m.get("label") or "?") for e in evs for m in (e.get("markets") or []) if m.get("canonicalMarket") in (None, "OTHER"))
+                  print(f"--- {book}: {len(evs)} matchs ; marchés canoniques : {dict(cm.most_common(60))}")
+                  print("    OTHER (noms) :", other.most_common(40))
+                  boosty = [(m.get("name"), [(s.get("name") or s.get("label"), s.get("odds"), s.get("oldOdds") or s.get("originalOdds") or s.get("previousOdds")) for s in (m.get("selections") or [])][:3]) for e in evs for m in (e.get("markets") or []) if any(k in json.dumps(m, ensure_ascii=False).lower() for k in ("boost", "super cote", "supercote", "promo"))]
+                  print("    marchés boost :", boosty[:8])
+                  if evs:
+                      m0 = (evs[0].get("markets") or [{}])[0]
+                      print("    clés marché :", sorted(m0.keys()), "| clés sélection :", sorted(((m0.get("selections") or [{}])[0]).keys()), "| clés match :", sorted(evs[0].keys()))
+              except Exception as e: print(book, "events ERREUR", str(e)[:150])
+          PY
