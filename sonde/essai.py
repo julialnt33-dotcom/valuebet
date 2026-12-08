@@ -10,6 +10,7 @@ if step == "cles":
     print("rangement :", sauvegarde.store(Path("live/state.enc"), Path("copies"), __import__("datetime").date.today()))
     coffre.restore(Path("live"))
     con = sqlite3.connect("live/state.db"); con.execute("DELETE FROM c_subs"); con.commit(); con.close()      # aucun appareil dans la copie
+    sys.exit()
     con = db.connect(":memory:")
     ps = cloud.PS(con, os.environ["PULSESCORE_KEY"])
     for book, names in cloud.LEAGUE_NAMES["soccer_uefa_europa_league"].items():
@@ -27,7 +28,7 @@ elif step == "sites":
         print("Unibet Europa :", type(e).__name__, str(e)[:80])
     import requests
     for c in ("PL", "CL", "EL"):
-        r = requests.get(f"https://api.football-data.org/v4/competitions/{c}/scorers?limit=500", headers={"X-Auth-Token": os.environ["FOOTBALL_DATA_KEY"]}, timeout=40)
+        r = requests.get(f"https://api.football-data.org/v4/competitions/{c}/scorers?limit=500", headers={"X-Auth-Token": os.environ["FOOTBALL_DATA_KEY"].strip()}, timeout=40)
         print("football-data", c, r.status_code, len(r.json().get("scorers", [])) if r.ok else ""); time.sleep(7)
 else:
     from valuebet import cloud, boosts, veille
