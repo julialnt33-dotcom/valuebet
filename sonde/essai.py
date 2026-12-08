@@ -35,8 +35,9 @@ else:
     v = veille.Veille()
     live = {}
     for _ in range(12):
-        v.look(); time.sleep(5)
+        v.look(); v.win.wait(5)
     live = v.fresh()
+    print("veille état :", v.status())
     print("veille :", {k: len(x) for k, x in live.items()}, "avec ancienne cote :", {k: sum(bool(b.get("old")) for b in x) for k, x in live.items()})
     out = Path("live"); (out / "data.json").unlink(missing_ok=True)
     cloud.run(out, live)
