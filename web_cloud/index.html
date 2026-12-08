@@ -287,7 +287,7 @@ function teamSheet(eid, home, away){
     <span class="when">${(p.derniers||[]).map(esc).join(" ; ")}</span>${p.ancien?`<br><span class="when" style="color:var(--red)">Historique pas à jour : derniers matchs connus seulement.</span>`:""}</div>`;
   return `<div class="sheet">${side(T.home,home)}${side(T.away,away)}</div>${T.elo?`<div class="when">Note Elo (ClubElo) : ${esc(T.elo[0])} ${T.elo[1]}, ${esc(T.elo[2])} ${T.elo[3]}.</div>`:""}${(T.h2h||[]).length?`<div class="when">Confrontations : ${T.h2h.map(esc).join(" ; ")}.</div>`:""}`;
 }
-let pickLeague=(()=>{try{return localStorage.getItem("pickView")==="lg"?"lg":"all"}catch(e){return "all"}})();
+let pickLeague=(()=>{try{const v=localStorage.getItem("pickView");return ["lg","pl"].includes(v)?v:"all"}catch(e){return "all"}})();
 const FR_BET = {"Home Score Both Halves":"Domicile marque dans les 2 mi-temps","Away Score Both Halves":"Extérieur marque dans les 2 mi-temps","Goal In Both Halves":"But dans les 2 mi-temps"};
 const frLabel = l => Object.entries(FR_BET).reduce((s,[k,v])=>s.replace(k,v), String(l??""));
 function rowPick(c){
@@ -304,13 +304,36 @@ function statBlock(){
   if(F.retenue) how += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
   else if(F.n) how += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
   if(ALL.some(c=>c.model==="Elo ClubElo")) how += `<p class="note">Ligue des champions : les clubs viennent de championnats différents, la chance vient donc du modèle Elo (niveau de chaque club d'après ClubElo). Il n'est utilisé que sur le résultat et les handicaps, entre clubs des grands championnats européens, et son bilan est tenu à part ci-dessous.</p>`;
-  if(L.length) h += `<div class="seg" role="group" aria-label="Ordre d'affichage"><button data-o="all" class="${pickLeague==="all"?"on":""}" aria-pressed="${pickLeague==="all"}">Classement général</button><button data-o="lg" class="${pickLeague==="lg"?"on":""}" aria-pressed="${pickLeague==="lg"}">Par championnat</button></div>`;
+  h += `<div class="seg" role="group" aria-label="Que veux-tu voir ?">${[["all","Équipes"],["lg","Par championnat"],["pl","Joueurs"]].map(([k,n])=>`<button data-o="${k}" class="${pickLeague===k?"on":""}" aria-pressed="${pickLeague===k}">${n}</button>`).join("")}</div>`;
+  if(pickLeague==="pl") return h.replace(LEAD.statpicks(), LEAD.players()) + playerBlock();
   const groups = {}; L.forEach(c=>(groups[c.league] ||= []).push(c));      // L est trié : le championnat du meilleur pari vient en premier
   h += L.length ? (pickLeague==="lg" ? Object.entries(groups).map(([k,g])=>`<h2 class="sec lg">${esc(LG[k]||k)}<span>${g.length} pari${g.length>1?"s":""}</span></h2><div class="list">${g.map(rowPick).join("")}</div>`).join("") : `<div class="list">${L.map(rowPick).join("")}</div>`)
     : `<div class="empty"><h2>Rien de solide pour l'instant</h2><p>Aucune cote ne dépasse assez nettement ce que disent les statistiques. La liste se met à jour à chaque relevé des cotes.</p></div>`;
   if(W.length) h += `<details class="more"><summary>Écarts énormes, à vérifier (${W.length}), hors classement</summary><p class="note">Plus de 35 % d'avantage selon les stats. Le plus souvent, ce sont les stats qui ignorent quelque chose (blessures, effectif, niveau d'un promu). Ils sont suivis jusqu'au résultat, comme les autres : le bilan ci-dessous dira s'ils valent le coup.</p><div class="list">${W.map(rowPick).join("")}</div></details>`;
   h += `<details class="more"><summary>Comment ce classement est calculé</summary>${how}</details>`;
   return h + statBilan();
+}
+const PV = {rentable:["up","Rentable"], limite:["boost","Limite"], cher:["down","Trop cher"]};
+function rowPlayer(c){
+  const [cls,v]=PV[c.verdict]||["",""], per=c.src==="fpl"
+    ? `${c.g} but${c.g>1?"s":""} et ${c.a} passe${c.a>1?"s":""} en ${num(c.min,0)} minutes de Premier League. Occasions : ${num(c.xg||0,1)} but${(c.xg||0)>=2?"s":""} attendu${(c.xg||0)>=2?"s":""}, ${num(c.xa||0,1)} passe${(c.xa||0)>=2?"s":""} attendue${(c.xa||0)>=2?"s":""}.`
+    : `${c.g} but${c.g>1?"s":""}${c.a!=null?` et ${c.a} passe${c.a>1?"s":""}`:""} en ${c.games} matchs cette saison.`;
+  return `<div class="row rk" tabindex="0"><div class="rank${c.verdict==="rentable"&&c.rank<=3?" podium":""}" aria-label="Numéro ${c.rank}">${c.rank}</div><div><div class="when">${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(c.player)}<br>${esc(c.label)}</div></div>
+    <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
+    <div class="tags"><span class="t ${cls}">${v}, ${spct(c.value)}</span><span class="t">Chance ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair)}</span>${c.pen?`<span class="t">Tireur de penalty</span>`:""}${c.odd_one?`<span class="t boost">Bien plus haut qu'ailleurs : vérifie la règle du pari</span>`:""}</div>
+    <div class="why"><div>${per}</div><div>D'après ses stats : ${pct(c.p_stats)}. D'après les cotes sans marge : ${pct(c.p_cotes)}. ${esc(c.team)} est attendu à ${num(c.xg_team,1)} but${c.xg_team>=2?"s":""} dans ce match.</div>
+      ${(c.bets||[]).length>1?`<div>Ses autres paris : ${c.bets.filter(b=>b.label!==c.label).map(b=>`${esc(b.label.toLowerCase())} à ${num(b.odds)} chez ${esc(b.book_name)} (${spct(b.value)})`).join(" ; ")}.</div>`:""}
+      <div>Même pari ailleurs : ${elsewhere(c.others)}.</div>${c.news?`<div>Info du jour : ${esc(c.news)}</div>`:""}<div>Calcul fait pour un titulaire : attends la composition d'équipe avant de jouer.</div></div></div>`;
+}
+function playerBlock(){
+  const L=DATA.joueurs||[], good=L.filter(c=>c.verdict==="rentable").length, B=DATA.joueurs_bilan||{};
+  let h = !L.length ? `<div class="empty"><h2>Aucun joueur à classer</h2><p>Le classement apparaît quand les bookmakers ont publié leurs cotes de buteurs et que les stats des deux équipes sont connues.</p></div>`
+    : (good ? "" : `<div class="verdict ${L.some(c=>c.verdict==="limite")?"mid":"bad"}"><h3>Aucun pari sûr</h3><p style="margin:0">${L.some(c=>c.verdict==="limite")?"Quelques cotes ont un petit avantage, mais il disparaît si nos stats se trompent un peu. Les autres paient moins que le risque.":"Toutes ces cotes paient moins que le risque."} Elles sont classées de la mieux payée à la moins bien payée.</p></div>`) + `<div class="list">${L.map(rowPlayer).join("")}</div>`;
+  if(!DATA.joueurs_cle) h += `<p class="note">Pour l'instant, seuls les joueurs des clubs anglais ont des statistiques. Les autres championnats arriveront avec la clé football-data.org.</p>`;
+  h += `<details class="more"><summary>Comment ce classement est calculé</summary><p class="note">On part des buts que l'équipe devrait marquer dans ce match (Pinnacle, sinon nos modèles), puis de la part qui revient au joueur d'après sa saison : occasions, buts, passes, temps de jeu, penaltys. S'il a peu joué, on le rapproche de la moyenne de son poste. Ce résultat est mélangé aux cotes des bookmakers, leur marge retirée. Seuls les titulaires habituels, disponibles, sont classés.</p></details>`;
+  const row=(n,b)=>!b||!b.suivis?"":`<tr><td>${n}</td><td class="num">${b.suivis}</td><td class="num">${b.réglés?`${b.gagnés} / ${b.réglés}`:"–"}</td><td class="num">${b.réglés?num(b.prévus,1):"–"}</td><td class="num" style="color:${b.bénéfice_unités>=0?"var(--turf)":"var(--red)"}">${b.réglés?(b.bénéfice_unités>0?"+":"")+num(b.bénéfice_unités,2):"–"}</td></tr>`;
+  const rows=row("Avantage positif",B["rentables"])+row("Trop chers",B["trop chers"]);
+  return h + (rows?`<h2 class="sec">Bilan des joueurs</h2><p class="note">Chaque joueur classé est suivi jusqu'au résultat, à mise égale (1 unité par pari).</p><table><tr><th>Paris</th><th>Suivis</th><th>Gagnés</th><th>Prévus</th><th>Bénéfice</th></tr>${rows}</table>`:"");
 }
 function statBilan(){
   const B = DATA.statpicks_bilan; if(!B) return "";
@@ -325,6 +348,7 @@ const HOW_STATS = "Chaque cote est comparée à la chance calculée d'après les
 const LEAD = {
   play:()=>`<p class="lead">Les paris à placer maintenant, et la part de ta bankroll à miser.</p>`+hint("Comment les mises sont choisies",`Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} % apparaissent ici, ainsi que toutes les cotes boostées jugées bonnes, même pour une mise plus petite. Chacun t'est notifié.`),
   statpicks:()=>`<p class="lead">Les 30 paris les plus intéressants d'après les statistiques des équipes, du meilleur au moins bon. Étiquette rouge : Pinnacle, plus précis que nos stats, n'est pas d'accord.</p>`+hint("Comment lire ce classement","Un même match peut avoir plusieurs paris. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. « À jouer » reste la référence pour miser."),
+  players:()=>`<p class="lead">Buteurs et décisifs : la chance de chaque joueur d'après sa saison, comparée aux cotes de Betclic, Winamax et Unibet.</p>`,
   boost:()=>`<p class="lead">Chaque cote boostée d'Unibet et de Winamax, jugée pour toi : à jouer ou à éviter, et avec quelle mise.</p>`+hint("Comment elles sont jugées","Winamax est suivi en direct et Unibet toutes les 2 minutes. ValueBet calcule la vraie chance du pari et la compare à la cote. Un boost reste souvent moins bon que sa vraie valeur : le bookmaker ne fait pas de cadeau."),
   learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Chaque pari proposé est suivi jusqu'au résultat, puis l'outil corrige ses chances et ses mises.</p>`
 };
