@@ -18,4 +18,4 @@ jobs:
           git fetch --depth=1 origin live
           mkdir live && git --work-tree=live checkout FETCH_HEAD -- state.db && git reset -q
       - name: Diagnostic Elo
-        run: python scripts/diag_elo.py
+        run: python scripts/diag_elo_html.py
