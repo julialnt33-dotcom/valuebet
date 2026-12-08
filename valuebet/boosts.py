@@ -1,0 +1,628 @@
+"""Onglet « Cotes boostées » : chaque boost publié est traduit, chiffré et jugé.
+
+1. Lecture (`parse`) : le texte du bookmaker devient une liste de conditions exactes, match par match. Tout le texte doit
+   être compris ; sinon le boost est affiché comme non analysé, jamais deviné.
+2. Vraie chance (`price`) : somme des scores possibles (1re × 2e mi-temps) qui remplissent toutes les conditions. Les
+   conditions liées sont calculées ensemble (« gagne » et « plus de 2,5 buts »), jamais multipliées. Référence : scores
+   reconstitués à partir de Pinnacle ; nos statistiques (OddsMaker, ou Elo sur le résultat en coupe d'Europe) donnent
+   un deuxième avis et pèsent dans la chance retenue. Buteurs : cotes des bookmakers français, marge retirée.
+3. Verdict (`judge`) : à jouer seulement si la cote boostée garde au moins 2 % d'avantage avec une chance prudente.
+   Mise : Kelly/4 sur cette chance prudente, 2,5 % de la bankroll au plus.
+4. Suivi : chaque boost est enregistré puis vérifié après le match quand le score suffit à le régler.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import re
+import unicodedata
+from datetime import datetime, timedelta
+from statistics import median
+
+import numpy as np
+
+from . import db
+from .boost_tool import SCORER_KEEP, scorers
+from .teams import same_team
+
+log = logging.getLogger("valuebet.boosts")
+NAMES = {"betclic": "Betclic", "winamax": "Winamax", "unibet-fr": "Unibet"}
+HORIZON_D = 4
+CAP, KELLY, MIN_EDGE, MAX_EDGE, MIN_STAKE = 0.025, 0.25, 0.02, 0.35, 0.002
+SIGMA = {"Pinnacle": 0.10, "OddsMaker": 0.20, "Elo": 0.25, "modèle de buts": 0.25}     # comme l'outil manuel de l'onglet
+W_STATS = {"OddsMaker": 0.25, "Elo": 0.10}         # poids de nos statistiques face à Pinnacle (qui compte pour 1)
+RESULT = {"res", "nodraw", "dc", "mrg"}            # seules conditions où le modèle Elo a été validé
+LEAGUE_WORDS = {"ligue des champions": "soccer_uefa_champs_league", "champions league": "soccer_uefa_champs_league",
+                "ligue 1": "soccer_france_ligue_one", "ligue 2": "soccer_france_ligue_two", "premier league": "soccer_epl",
+                "liga": "soccer_spain_la_liga", "serie a": "soccer_italy_serie_a"}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS c_boosts (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, title TEXT, text TEXT, odds REAL,
+  old REAL, max_stake INTEGER, start TEXT, legs TEXT, why TEXT, prob REAL, prob_low REAL, value REAL, value_low REAL,
+  stake_pct REAL, verdict TEXT, details TEXT, first_at TEXT, seen_at TEXT, notified INTEGER DEFAULT 0, result REAL,
+  settled_at TEXT, UNIQUE(book, title, text));
+"""
+
+
+# ------------------------------------------------------------------ lecture du texte
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower().replace("’", "'")
+    s = re.sub(r"(?<=\d),(?=\d)", ".", s)
+    s = re.sub(r"\.(?!\d)", " ", s)
+    s = re.sub(r"mi[- ]?temps|\bmt\b", "mitemps", s)
+    s = re.sub(r"\b(premiere|1ere|1re)\b|\bpremier\b(?= mitemps)", "1ere", s)
+    s = re.sub(r"\b(seconde|deuxieme|2eme|2nde|2de)\b", "2eme", s)
+    s = re.sub(r"\bperiode\b", "mitemps", s)
+    for w, d in (("deux", "2"), ("trois", "3"), ("quatre", "4"), ("premier", "1er")):
+        s = re.sub(rf"\b{w}\b", d, s)
+    s = re.sub(r"\bun but\b", "1 but", s)
+    s = re.sub(r"\+ de\b", "plus de", s)
+    s = re.sub(r"\(ou (?:son|leur) remplacants?\)|\bou (?:son|leur) remplacants?\b", "", s)      # ignoré : chance un peu sous-estimée
+    return re.sub(r"\s+", " ", s).strip(" .")
+
+
+PER = r"(?: (?:en|lors de|a|dans|durant|pendant)(?: la)? (1ere|2eme) mitemps(?: du match)?)?"
+END = r"(?: (?:dans|lors de|lors du|sur) (?:le |ce )?match)?"
+SEP = re.compile(r"^(?:\s*,?\s*(?:et|avec|\+|&)\s+(?:que |il y a )?|\s*,\s*)")
+
+
+def _rules():
+    T, P = r"@([ha])", r"@p(\d+)"
+    per = {"1ere": 1, "2eme": 2, None: 0}
+    side = lambda x: "H" if x == "h" else "A"
+    return [(re.compile("^" + a), b) for a, b in (
+        (r"@[ha] ou @[ha] gagne(?: le match)?", lambda m: {"t": "nodraw"}),
+        (T + r" gagne(?: le match)?(?: sur le score(?: de)?)? (\d ?- ?\d(?:(?:,| ou|, ou) \d ?- ?\d)*)",
+         lambda m: {"t": "scores", "team": side(m[1]), "v": [sorted(map(int, re.findall(r"\d", x)), reverse=True)
+                                                             for x in re.findall(r"\d ?- ?\d", m[2])]}),
+        (T + r" gagne(?: le match)? (?:par|avec|de) (?:au moins (\d) buts? d'ecart|(\d) buts? d'ecart ou plus|(\d) buts? ou plus d'ecart|plus de (\d)\.5 buts? d'ecart)",
+         lambda m: {"t": "mrg", "team": side(m[1]), "by": int(m[2] or m[3] or m[4] or int(m[5]) + 1)}),
+        (T + r" gagne(?: le match)? (?:sans (?:prendre|encaisser)(?: de| le moindre| aucun)? buts?|a zero|en clean sheet)",
+         lambda m: {"t": "nil", "team": side(m[1])}),
+        (T + r" gagne (?:a la mitemps et (?:a la fin du match|en fin de match|le match)|la 1ere mitemps et le match|mitemps ?(?:et|/) ?fin de match)",
+         lambda m: {"t": "htft", "team": side(m[1])}),
+        (T + r" (?:gagne|mene) a la mitemps", lambda m: {"t": "wh", "team": side(m[1]), "half": 1}),
+        (T + r" gagne (?:au moins )?(?:une|l'une) des 2 mitemps|^" + T + r" gagne au moins une mitemps",
+         lambda m: {"t": "weh", "team": side(m[1] or m[2])}),
+        (T + r" gagne (?:les|chacune des) 2 mitemps", lambda m: {"t": "wbh", "team": side(m[1])}),
+        (T + r" gagne la (1ere|2eme) mitemps", lambda m: {"t": "wh", "team": side(m[1]), "half": per[m[2]]}),
+        (T + r" gagne(?: le match)?" + END, lambda m: {"t": "res", "v": "HOME" if m[1] == "h" else "AWAY"}),
+        (T + r" (?:ne perd pas|ou (?:match )?nul)", lambda m: {"t": "dc", "v": "HOME_DRAW" if m[1] == "h" else "DRAW_AWAY"}),
+        (r"(?:match nul|le match se termine sur un (?:match )?nul)", lambda m: {"t": "res", "v": "DRAW"}),
+        (T + r" marque dans (?:les|chacune des) 2 mitemps", lambda m: {"t": "sbh", "team": side(m[1])}),
+        (T + r" marque le 1er but(?: du match)?", lambda m: {"t": "first", "team": side(m[1])}),
+        (T + r" marque (?:au moins (\d) buts?|(\d) buts? ou (?:plus|\+)|plus de (\d)\.5 buts?|(1) but)" + PER,
+         lambda m: {"t": "team", "team": side(m[1]), "side": "OVER",
+                    "line": (int(m[4]) + 0.5) if m[4] else int(m[2] or m[3] or m[5]) - 0.5, "half": per[m[6]]}),
+        (T + r" marque" + PER + r"(?= et |,|$)", lambda m: {"t": "team", "team": side(m[1]), "side": "OVER", "line": 0.5, "half": per[m[2]]}),
+        (T + r" (?:n'encaisse pas(?: de but)?|garde sa cage inviolee)",
+         lambda m: {"t": "team", "team": "A" if m[1] == "h" else "H", "side": "UNDER", "line": 0.5, "half": 0}),
+        (r"(?:les 2 equipes marquent|chaque equipe marque) (?:au moins 1 but )?dans (?:les|chacune des) 2 mitemps", lambda m: {"t": "bbh"}),
+        (r"(?:les 2 equipes marquent|chaque equipe marque)(?: au moins 1 but)?" + PER, lambda m: {"t": "btts", "half": per[m[1]]}),
+        (r"(?:il y a )?(plus|moins) (?:de |d')?(\d\.5) buts?" + END + PER,
+         lambda m: {"t": "tot", "side": "OVER" if m[1] == "plus" else "UNDER", "line": float(m[2]), "half": per[m[3]]}),
+        (r"(?:il y a )?(?:au moins (\d) buts?|(\d) buts? ou (?:plus|\+))" + END + PER,
+         lambda m: {"t": "tot", "side": "OVER", "line": int(m[1] or m[2]) - 0.5, "half": per[m[3]]}),
+        (r"(?:il y a )?\+ ?(\d\.5) buts?" + END + PER, lambda m: {"t": "tot", "side": "OVER", "line": float(m[1]), "half": per[m[2]]}),
+        (P + r" marque le 1er but(?: du match)?|^" + P + r" (?:est )?1er buteur", lambda m: {"t": "pq", "p": int(m[1] or m[2]), "m": "FIRST_GOALSCORER"}),
+        (P + r" (?:marque ou (?:fait|delivre|donne) une passe decisive|est decisif|decisif|marque ou passe)(?: \(but ou passe(?: decisive)?\))?",
+         lambda m: {"t": "pq", "p": int(m[1]), "m": "PLAYER_TO_SCORE_OR_ASSIST"}),
+        (P + r" (?:fait|delivre|donne) (?:au moins )?une passe decisive", lambda m: {"t": "pq", "p": int(m[1]), "m": "PLAYER_TO_ASSIST"}),
+        (P + r" marque (?:au moins (\d) buts?|(\d) buts? ou (?:plus|\+)|(?:un )?(double)|(?:un )?(triple)|(1) but)" + END,
+         lambda m: {"t": "pl", "p": int(m[1]), "n": 2 if m[4] else 3 if m[5] else int(m[2] or m[3] or m[6])}),
+        (P + r" ou " + P + r" marque" + END + r"(?= et |,|$)", lambda m: {"t": "por", "p": [int(m[1]), int(m[2])]}),
+        (P + r" (?:marque|buteur)" + END + r"(?= et |,|$)", lambda m: {"t": "pl", "p": int(m[1]), "n": 1}),
+        (r"(?:son equipe|@mine) gagne(?: le match)?", lambda m: {"t": "mine"}),
+    )]
+
+
+RULES = _rules()
+
+
+def clauses(s: str) -> list[dict] | None:
+    """Découpe un texte déjà balisé (@h, @a, @p0…) en conditions. None si une partie n'est pas comprise."""
+    out, subject = [], None
+    s = s.strip()
+    while s:
+        hit = None
+        for cand in ([s] + ([f"{subject} {s}"] if subject and not s.startswith("@") else [])):
+            for rx, build in RULES:
+                m = rx.match(cand)
+                if m and (m.end() == len(cand) or SEP.match(cand[m.end():])) and (hit is None or m.end() > hit[0].end()):
+                    hit = (m, build, cand)
+            if hit:
+                break
+        if not hit:
+            return None
+        m, build, cand = hit
+        out.append(build(m))
+        sub = re.match(r"@(?:[ha]|p\d+)(?= )", cand)
+        subject = sub[0] if sub else subject
+        rest = cand[m.end():]
+        sep = SEP.match(rest)
+        s = rest[sep.end():].strip() if sep else ""
+        if sep and not s:
+            return None
+    return out or None
+
+
+def _tag(text: str, pairs: list[tuple[str, str]]) -> str:
+    """Remplace les noms (les plus longs d'abord) par leur balise."""
+    for name, tag in sorted(pairs, key=lambda x: -len(x[0])):
+        if len(name) >= 3:
+            text = re.sub(rf"(?<![a-z0-9@]){re.escape(name)}(?![a-z0-9])", tag, text)
+    return text
+
+
+def split_title(title: str) -> tuple[str, str] | None:
+    parts = re.split(r"\s+(?:-|–|vs\.?)\s+", title.strip())
+    return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
+
+
+class Matches:
+    """Matchs à venir des compétitions suivies, retrouvés par leurs équipes."""
+
+    def __init__(self, events: dict, now: datetime, prefer=()):
+        end = now + timedelta(days=HORIZON_D)
+        self.ev = {k: e for k, e in events.items() if now < e["start"] < end}
+        self.prefer = set(prefer)           # matchs dont on connaît les chances : choisis en premier s'il y a un doublon
+
+    def _pick(self, ids: list[str]) -> str | None:
+        ids = [i for i in ids if i in self.prefer] or ids
+        return min(ids, key=lambda i: self.ev[i]["start"]) if ids else None
+
+    def pair(self, home: str, away: str, start: str | None = None) -> str | None:
+        ids = [i for i, e in self.ev.items() if same_team(home, e["home"]) and same_team(away, e["away"])
+               and (not start or abs((e["start"] - datetime.fromisoformat(start)).total_seconds()) <= 3 * 3600)]
+        return self._pick(ids)
+
+    def team(self, name: str, league: str | None, start: str | None) -> tuple[str, str] | None:
+        """(match, "H"/"A") d'une équipe citée seule ; None si plusieurs matchs différents conviennent."""
+        hits = []
+        for i, e in self.ev.items():
+            if (league and e["league"] != league) or (start and abs((e["start"] - datetime.fromisoformat(start)).total_seconds()) > 12 * 3600):
+                continue
+            s = "H" if same_team(name, e["home"]) else "A" if same_team(name, e["away"]) else None
+            if s:
+                hits.append((i, s))
+        known = [h for h in hits if h[0] in self.prefer] or hits
+        if len({self.ev[i]["start"] for i, _ in known}) != 1 or len({s for _, s in known}) != 1 \
+                or len({norm(self.ev[i]["home" if s == "H" else "away"]) for i, s in known}) != 1:
+            return None
+        return known[0]
+
+
+def parse(b: dict, matches: Matches, players) -> tuple[list[dict] | None, str]:
+    """([{event, conds}], "") ou (None, raison). `players(event)` : buteurs cotés [{k, name, p}]."""
+    text, pair = norm(b["text"]), split_title(b["title"])
+    if re.search(r"\b(pts|points|rebonds|sets?|aces|essais?|paniers?|jeux|prol|tab)\b", text):
+        return None, "autre sport que le football"
+    # plusieurs matchs cités : « … lors des matchs suivants : A - B et C - D »
+    m = re.match(r"^(.*?)(?: lors| dans)? (?:des|de chacun des|chacun des) matchs suivants ?: ?(.+)$", text)
+    if m:
+        games = [g for g in re.split(r", | et (?=[^,]* - )", m[2]) if g.strip()]
+        legs = []
+        for g in games:
+            t = split_title(g)
+            eid = matches.pair(*t) if t else None
+            if eid is None:
+                return None, "match d'une compétition non suivie"
+            c = clauses(m[1].strip())
+            if c is None:
+                return None, "type de pari pas encore couvert"
+            legs.append({"event": eid, "conds": c})
+        return legs, ""
+    if pair:
+        eid = matches.pair(*pair, b.get("start"))
+        if eid is None:
+            return None, "match d'une compétition non suivie"
+        e = matches.ev[eid]
+        tags = [(norm(pair[0]), "@h"), (norm(pair[1]), "@a"), (norm(e["home"]), "@h"), (norm(e["away"]), "@a")]
+        P = players(eid)
+        last = {}
+        for i, p in enumerate(P):
+            n = norm(p["name"])
+            tags.append((n, f"@p{i}"))
+            last.setdefault(n.split()[-1], set()).add(i)
+        tags += [(n, f"@p{min(i)}") for n, i in last.items() if len(i) == 1 and len(n) >= 4]
+        c = clauses(_tag(text, tags))
+        if c is None:
+            return None, "type de pari pas encore couvert"
+        for x in c:                          # l'indice du joueur devient son identifiant, stable d'un relevé à l'autre
+            if "p" in x:
+                x["p"] = [P[i]["k"] for i in x["p"]] if isinstance(x["p"], list) else P[x["p"]]["k"]
+        return [{"event": eid, "conds": c}], ""
+    # plusieurs équipes de matchs différents : « A, B et C gagnent »
+    m = re.match(r"^(.+?) (gagnent|marquent)(?: chacune?s?)?\b(.*)$", re.sub(r"\s*\(.*?\)", "", text))
+    if not m:
+        return None, "type de pari pas encore couvert"
+    league = next((v for k, v in LEAGUE_WORDS.items() if k in norm(b["title"])), None)
+    names = [n for n in re.split(r", | et ", m[1]) if n.strip()]
+    rest = re.sub(r" (?:de|dans|lors de) leurs? (?:propres? )?matchs?(?: respectifs?)?", "", m[3])
+    legs = []
+    for n in names:
+        hit = matches.team(n, league, b.get("start"))
+        if hit is None:
+            return None, "match d'une compétition non suivie" if league is None else "équipe non reconnue"
+        c = clauses(f"@{hit[1].lower()} {m[2][:-2]}{rest}".strip())
+        if c is None:
+            return None, "type de pari pas encore couvert"
+        legs.append({"event": hit[0], "conds": c})
+    return (legs, "") if len(legs) >= 2 else (None, "type de pari pas encore couvert")
+
+
+# ------------------------------------------------------------------ vraie chance
+HALVES = {"htft", "wh", "weh", "wbh", "sbh", "bbh", "first"}
+
+
+def needs_halves(conds: list[dict]) -> bool:
+    return any(c["t"] in HALVES or c.get("half") for c in conds)
+
+
+def test(c: dict, a, b, c2, d) -> np.ndarray:
+    """Poids (0 à 1) de la condition pour chaque score : a-b en 1re mi-temps, c2-d en 2e."""
+    i, j, t = a + c2, b + d, c["t"]
+    per = {0: (i, j), 1: (a, b), 2: (c2, d)}[c.get("half") or 0]
+    home = c.get("team") == "H"
+    win = lambda x, y: (x > y) if home else (y > x)
+    if t == "res":
+        return {"HOME": i > j, "DRAW": i == j, "AWAY": i < j}[c["v"]]
+    if t == "nodraw":
+        return i != j
+    if t == "dc":
+        return (i >= j) if c["v"] == "HOME_DRAW" else (i <= j)
+    if t == "scores":
+        x, y = (i, j) if home else (j, i)
+        return np.logical_or.reduce([(x == p) & (y == q) for p, q in c["v"]])
+    if t == "mrg":
+        return ((i - j) if home else (j - i)) >= c["by"]
+    if t == "nil":
+        return win(i, j) & ((j if home else i) == 0)
+    if t == "htft":
+        return win(a, b) & win(i, j)
+    if t == "wh":
+        return win(*per)
+    if t == "weh":
+        return win(a, b) | win(c2, d)
+    if t == "wbh":
+        return win(a, b) & win(c2, d)
+    if t == "sbh":
+        return (a > 0) & (c2 > 0) if home else (b > 0) & (d > 0)
+    if t == "bbh":
+        return (a > 0) & (b > 0) & (c2 > 0) & (d > 0)
+    if t == "btts":
+        return (per[0] > 0) & (per[1] > 0)
+    if t == "tot":
+        g = per[0] + per[1]
+        return g > c["line"] if c["side"] == "OVER" else g < c["line"]
+    if t == "team":
+        g = per[0] if home else per[1]
+        return g > c["line"] if c["side"] == "OVER" else g < c["line"]
+    if t == "first":          # l'ordre des buts d'une même mi-temps est équiprobable
+        x1, x2 = (a, c2) if home else (b, d)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(a + b > 0, x1 / np.maximum(a + b, 1), np.where(c2 + d > 0, x2 / np.maximum(c2 + d, 1), 0.0))
+    raise KeyError(t)
+
+
+def _space(g: dict, halves: bool):
+    """(poids, a, b, c, d) de tous les scores possibles du match."""
+    ft, fh, sh = g.get("ft"), g.get("fh"), g.get("sh")
+    if halves:
+        if fh is None or sh is None:
+            return None
+        n1, n2 = fh.shape[0], sh.shape[0]
+        a, b, c, d = np.meshgrid(np.arange(n1), np.arange(n1), np.arange(n2), np.arange(n2), indexing="ij")
+        w = fh[:, :, None, None] * sh[None, None, :, :]
+    else:
+        n = ft.shape[0]
+        a, b = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+        c = d = np.zeros_like(a)
+        w = ft
+    return w / w.sum(), a, b, c, d
+
+
+def _share(goals: np.ndarray, w: np.ndarray, p: float) -> float:
+    """Part des buts de l'équipe marqués par le joueur, cohérente avec sa chance de marquer."""
+    f = lambda s: float((w * (1 - (1 - s) ** goals)).sum())
+    if f(1.0) <= p:
+        return 1.0
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if f(mid) < p else (lo, mid)
+    return (lo + hi) / 2
+
+
+def _at_least(goals, s: float, n: int):
+    """Chance que le joueur marque au moins n des `goals` buts de son équipe."""
+    g = goals.astype(float)
+    out = 1 - (1 - s) ** g
+    if n >= 2:
+        out = out - g * s * (1 - s) ** np.maximum(g - 1, 0)
+    if n >= 3:
+        out = out - g * (g - 1) / 2 * s ** 2 * (1 - s) ** np.maximum(g - 2, 0)
+    return np.clip(out, 0, 1)
+
+
+def leg_prob(conds: list[dict], g: dict, quote) -> float | None:
+    """Chance qu'un match remplisse toutes ses conditions. `quote(marché, joueur)` : chance tirée des cotes, sans marge."""
+    plain = [c for c in conds if c["t"] not in ("pl", "pq", "por", "mine")]
+    pls = [c for c in conds if c["t"] in ("pl", "pq", "por", "mine")]
+    if any(c["t"] in ("pq", "por") for c in pls):
+        if len(conds) > 1:
+            return None                      # premier buteur, passeur… combiné à autre chose : pas de calcul fiable
+        c = pls[0]
+        if c["t"] == "pq":
+            return quote(c["m"], c["p"])
+        ps = [quote("ANYTIME_GOALSCORER", k) for k in c["p"]]
+        return None if None in ps else 1 - math.prod(1 - p for p in ps)
+    sp = _space(g, needs_halves(plain))
+    if sp is None:
+        return None
+    w, a, b, c2, d = sp
+    ok = w.copy()
+    for c in plain:
+        ok = ok * test(c, a, b, c2, d)
+    if not pls:
+        return float(ok.sum())
+    scor = [c for c in pls if c["t"] == "pl"]
+    if len(scor) != 1 or any(c["t"] == "mine" for c in pls) and len(pls) > 2:
+        return None
+    p1 = quote("ANYTIME_GOALSCORER", scor[0]["p"])
+    if p1 is None:
+        return None
+    best = []
+    for home in (True, False):               # équipe du joueur inconnue des relevés : on garde le cas le moins favorable
+        goals = a + c2 if home else b + d
+        x = ok * _at_least(goals, _share(goals, w, p1), scor[0]["n"])
+        if any(c["t"] == "mine" for c in pls):
+            x = x * ((a + c2 > b + d) if home else (b + d > a + c2))
+        best.append(float(x.sum()))
+    p = min(best)
+    if scor[0]["n"] == 2 and len(conds) == 1:
+        q = quote("PLAYER_TO_SCORE_2_PLUS", scor[0]["p"])
+        p = _sig((_logit(p) + _logit(q)) / 2) if q is not None else p      # deux estimations imparfaites : on prend le milieu
+    return p
+
+
+def _logit(p: float) -> float:
+    p = min(max(p, 5e-4), 1 - 5e-4)
+    return math.log(p / (1 - p))
+
+
+def _sig(z: float) -> float:
+    return 1 / (1 + math.exp(-z))
+
+
+def model_grid(mp) -> tuple[str, dict] | None:
+    if mp is None:
+        return None
+    if hasattr(mp, "m1"):
+        return ("Elo" if hasattr(mp, "elo") else "OddsMaker"), {"ft": np.asarray(mp.ft), "fh": np.asarray(mp.m1), "sh": np.asarray(mp.m2)}
+    return ("modèle de buts", {"ft": np.asarray(mp)}) if isinstance(mp, np.ndarray) else None
+
+
+def price(legs: list[dict], imps: dict, mps: dict, quotes: dict) -> dict | None:
+    """Chance de référence, avis des statistiques, chance retenue et chance prudente de l'ensemble du boost."""
+    z_ref = []
+    stats, srcs, kinds, sigma, p_all = 1.0, set(), set(), 0.0, 1.0
+    for leg in legs:
+        conds, eid = leg["conds"], leg["event"]
+        quote = lambda m, k, e=eid: quotes.get((e, m, k))
+        imp, mg = imps.get(eid), model_grid(mps.get(eid))
+        ref = ("Pinnacle", {"ft": np.asarray(imp.ft), "fh": np.asarray(imp.fh), "sh": np.asarray(imp.sh)}) \
+            if imp is not None and getattr(imp, "ft", None) is not None else mg
+        if ref is None:
+            return None
+        p = leg_prob(conds, ref[1], quote)
+        if p is None or p <= 0:
+            return None
+        src, ps, w = ref[0], None, 0.0
+        player = any(c["t"] in ("pl", "pq", "por", "mine") for c in conds)
+        if src != "Pinnacle":
+            ps = p
+        elif mg and mg[0] in W_STATS and not player and (mg[0] != "Elo" or getattr(mps[eid], "elo_ok", True)):
+            ps = leg_prob(conds, mg[1], quote)          # deuxième avis : affiché, et pesé seulement là où il a été validé
+            w = W_STATS[mg[0]] if mg[0] != "Elo" or all(c["t"] in RESULT for c in conds) else 0.0
+            kinds.add(mg[0] if w else mg[0] + ", pour information")
+        if ps and (w or src != "Pinnacle"):
+            mix = _sig((_logit(p) + w * _logit(ps)) / (1 + w))
+            gap = min(0.15, 0.25 * abs(_logit(p) - _logit(ps)))
+        else:
+            mix, gap = p, 0.0
+        stats = None if stats is None or not ps else stats * ps
+        z_ref.append(p)
+        p_all *= mix
+        srcs.add(src)
+        sigma = max(sigma, SIGMA.get(src, 0.25) + gap + (0.05 if needs_halves(conds) else 0)
+                    + 0.12 * sum(c["t"] in ("pl", "pq", "por") for c in conds) + 0.04 * max(0, len(conds) - 2))
+    sigma += 0.05 * (len(legs) - 1)
+    return {"p": p_all, "low": _sig(_logit(p_all) - sigma), "ref": math.prod(z_ref), "stats": stats,
+            "source": " et ".join(sorted(srcs)), "stats_model": " et ".join(sorted(kinds)) or None}
+
+
+def same_bet(conds: list[dict]) -> tuple | None:
+    """(marché, période, ligne, issue) du même pari dans les tableaux normaux des bookmakers, s'il y existe."""
+    side = lambda c: "HOME" if c.get("team") == "H" else "AWAY"
+    per = lambda c: {0: "FULL_TIME", 1: "FIRST_HALF", 2: "SECOND_HALF"}[c.get("half") or 0]
+    num = lambda x: str(int(x)) if float(x).is_integer() else str(x)
+    if len(conds) == 1:
+        c = conds[0]
+        t = c["t"]
+        if t == "res":
+            return "MATCH_RESULT", "FULL_TIME", "", c["v"]
+        if t == "dc":
+            return "DOUBLE_CHANCE", "FULL_TIME", "", c["v"]
+        if t == "nodraw":
+            return "DOUBLE_CHANCE", "FULL_TIME", "", "HOME_AWAY"
+        if t == "btts":
+            return "BOTH_TEAMS_TO_SCORE", per(c), "", "YES"
+        if t == "tot":
+            return "OVER_UNDER", per(c), num(c["line"]), c["side"]
+        if t == "team":
+            return f"{side(c)}_OVER_UNDER", per(c), num(c["line"]), c["side"]
+        if t == "htft":
+            return "HALF_TIME_FULL_TIME", "FULL_TIME", "", f"hf:{side(c)}|{side(c)}"
+        if t == "first":
+            return "FIRST_TEAM_TO_SCORE", "FULL_TIME", "", side(c)
+        if t in ("nil", "sbh", "weh", "wbh"):
+            return side(c) + {"nil": "_WIN_TO_NIL", "sbh": "_SCORE_BOTH_HALVES", "weh": "_WIN_EITHER_HALF", "wbh": "_WIN_BOTH_HALVES"}[t], "FULL_TIME", "", "YES"
+        if t == "pq":
+            return c["m"], "FULL_TIME", "", c["p"]
+        if t == "pl" and c["n"] <= 3:
+            return {1: "ANYTIME_GOALSCORER", 2: "PLAYER_TO_SCORE_2_PLUS", 3: "PLAYER_HATTRICK"}[c["n"]], "FULL_TIME", "", c["p"]
+    if len(conds) == 2 and {c["t"] for c in conds} in ({"res", "btts"}, {"res", "tot"}):
+        r, o = sorted(conds, key=lambda c: c["t"] != "res")
+        if not o.get("half"):
+            return ("RESULT_BOTH_TEAMS_TO_SCORE", "FULL_TIME", "", f"rb:{r['v']}|YES") if o["t"] == "btts" else \
+                ("RESULT_OVER_UNDER", "FULL_TIME", "", f"rt:{r['v']}|{o['side']}|{num(o['line'])}")
+    return None
+
+
+def elsewhere(legs: list[dict], index: dict, book: str) -> dict:
+    """Cotes normales du même pari chez les autres bookmakers : un boost vaut parfois moins qu'un prix ordinaire."""
+    k = same_bet(legs[0]["conds"]) if len(legs) == 1 else None
+    return {NAMES[b]: o for b, o in index.get((legs[0]["event"],) + k, {}).items() if b != book and b in NAMES} if k else {}
+
+
+def judge(odds: float, old: float | None, pr: dict) -> dict:
+    p, low = pr["p"], pr["low"]
+    if old and p > 1 / old:          # la cote normale contient déjà la marge : une chance au-dessus de 1/cote est suspecte
+        low, p = min(low, _sig(_logit(1 / old) - (_logit(p) - _logit(low)))), 1 / old
+    v, vl = p * odds - 1, low * odds - 1
+    stake = round(min(CAP, max(0.0, vl / (odds - 1)) * KELLY), 4)
+    if v > MAX_EDGE:
+        verdict, stake = "vérifier", 0.0
+    elif vl >= MIN_EDGE and stake >= MIN_STAKE:
+        verdict = "jouer"
+    else:
+        verdict, stake = ("juste" if v >= 0 else "éviter"), 0.0
+    return {"prob": round(p, 4), "prob_low": round(low, 4), "value": round(v, 4), "value_low": round(vl, 4),
+            "stake_pct": stake, "verdict": verdict}
+
+
+def player_quotes(quotes: list) -> dict:
+    """{(match, marché, joueur): chance sans marge} à partir des cotes joueurs des bookmakers français."""
+    by = {}
+    for q in quotes:
+        if q.market in ("ANYTIME_GOALSCORER", "FIRST_GOALSCORER", "PLAYER_TO_SCORE_2_PLUS", "PLAYER_TO_SCORE_OR_ASSIST", "PLAYER_TO_ASSIST") \
+                and q.period == "FULL_TIME" and q.book != "ps3838" and q.odds > 1:
+            by.setdefault((q.event, q.market, q.outcome), {})[q.book] = q.odds
+    return {k: SCORER_KEEP * median(1 / o for o in v.values()) for k, v in by.items()}
+
+
+# ------------------------------------------------------------------ un passage
+def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: dict, now: datetime) -> dict:
+    """Enregistre les boosts lus, et (re)juge tous ceux encore affichés avec les chances du moment."""
+    for b in found:
+        con.execute("INSERT INTO c_boosts(book, title, text, odds, old, max_stake, start, first_at, seen_at) VALUES(?,?,?,?,?,?,?,?,?)"
+                    " ON CONFLICT(book, title, text) DO UPDATE SET odds=excluded.odds, old=COALESCE(excluded.old, old),"
+                    " max_stake=COALESCE(excluded.max_stake, max_stake), start=COALESCE(excluded.start, start), seen_at=excluded.seen_at",
+                    (b["book"], b["title"], b["text"], b["odds"], b["old"], b["max"], b["start"], now.isoformat(), now.isoformat()))
+    known = set(imps or {}) | set(mps or {})
+    index = {}
+    for q in quotes:
+        if (now - datetime.fromisoformat(q.fetched_at)) <= timedelta(hours=8):
+            index.setdefault((q.event, q.market, q.period, q.line if q.market.endswith("OVER_UNDER") and q.market[:6] != "RESULT" else "", q.outcome), {})[q.book] = q.odds
+    M, pq, cache = Matches(events, now, known), player_quotes(quotes), {}
+    players = lambda e: cache.setdefault(e, scorers(quotes, e))
+    n = {"lus": len(found), "analysés": 0, "à jouer": 0}
+    for r in active(con, now):
+        b = {"title": r["title"], "text": r["text"], "start": r["start"]}
+        legs, why = parse(b, M, players)
+        pr = price(legs, imps or {}, mps or {}, pq) if legs else None
+        if legs and pr is None:
+            why = "chances indisponibles pour ce match ou ce joueur"
+        if pr is None:
+            con.execute("UPDATE c_boosts SET legs=?, why=?, verdict='non analysé', prob=NULL, prob_low=NULL, value=NULL, value_low=NULL,"
+                        " stake_pct=0 WHERE id=?", (json.dumps(legs) if legs else None, why, r["id"]))
+            continue
+        k = same_bet(legs[0]["conds"]) if len(legs) == 1 else None
+        usual = index.get((legs[0]["event"],) + k, {}).get(r["book"]) if k else None       # cote normale du même bookmaker
+        old = r["old"] or (usual if usual and usual < r["odds"] else None)
+        j = judge(r["odds"], old, pr)
+        start = min(events[x["event"]]["start"] for x in legs).isoformat()
+        det = {"ref": round(pr["ref"], 4), "stats": round(pr["stats"], 4) if pr["stats"] else None, "source": pr["source"], "stats_model": pr["stats_model"],
+               "others": elsewhere(legs, index, r["book"]), "league": events[legs[0]["event"]]["league"]}
+        con.execute("UPDATE c_boosts SET legs=?, why='', old=?, start=?, prob=?, prob_low=?, value=?, value_low=?, stake_pct=?, verdict=?, details=?"
+                    " WHERE id=?", (json.dumps(legs), old, start, j["prob"], j["prob_low"], j["value"], j["value_low"], j["stake_pct"],
+                                    j["verdict"], json.dumps(det, ensure_ascii=False), r["id"]))
+        n["analysés"] += 1
+        n["à jouer"] += j["verdict"] == "jouer"
+    con.commit()
+    return n
+
+
+def active(con, now: datetime) -> list[dict]:
+    """Boosts vus il y a moins de 2 h (au-delà : retirés par le bookmaker) et dont le match n'a pas commencé."""
+    return db.rows(con, "SELECT * FROM c_boosts WHERE seen_at >= ? AND (start IS NULL OR start > ?) AND settled_at IS NULL",
+                   ((now - timedelta(hours=2)).isoformat(), now.isoformat()))
+
+
+def export(con, now: datetime) -> list[dict]:
+    order = {"jouer": 0, "vérifier": 1, "juste": 2, "éviter": 3, "non analysé": 4}
+    out = []
+    for r in active(con, now):
+        legs = json.loads(r["legs"] or "[]")
+        out.append({**{k: r[k] for k in ("book", "title", "text", "odds", "old", "start", "why", "prob", "prob_low", "value",
+                                         "value_low", "stake_pct", "verdict", "seen_at")},
+                    "max": r["max_stake"], "book_name": NAMES.get(r["book"], r["book"]), "n_matchs": len(legs),
+                    "event": legs[0]["event"] if len(legs) == 1 else None, **json.loads(r["details"] or "{}")})
+    return sorted(out, key=lambda x: (order.get(x["verdict"], 9), -(x["value_low"] if x["value_low"] is not None else -9), x["title"]))
+
+
+# ------------------------------------------------------------------ suivi jusqu'au résultat
+def pending(con, now: datetime) -> set[str]:
+    out = set()
+    for r in db.rows(con, "SELECT legs FROM c_boosts WHERE settled_at IS NULL AND verdict IS NOT NULL AND verdict <> 'non analysé' AND start < ?",
+                     ((now - timedelta(hours=3)).isoformat(),)):
+        out |= {x["event"] for x in json.loads(r["legs"] or "[]")}
+    return out
+
+
+def outcome(legs: list[dict], scores: dict) -> float | None:
+    """1 gagné, 0 perdu, None si le score ne suffit pas (buteur, premier but, mi-temps inconnue)."""
+    res = []
+    for leg in legs:
+        sc = scores.get(leg["event"])
+        if sc is None:
+            return None
+        half = sc[2] is not None and sc[3] is not None
+        a, b = (sc[2], sc[3]) if half else (0, 0)
+        arr = [np.array([x]) for x in (a, b, sc[0] - a, sc[1] - b)]
+        for c in leg["conds"]:
+            if c["t"] in ("pl", "pq", "por", "mine") or (needs_halves([c]) and not half):
+                res.append(None)
+                continue
+            v = float(test(c, *arr)[0])
+            res.append(v if v in (0.0, 1.0) else None)
+    if 0.0 in res:
+        return 0.0                           # une seule condition ratée suffit à perdre
+    return None if None in res else 1.0
+
+
+def settle(con, scores: dict, now: datetime) -> int:
+    n = 0
+    for r in db.rows(con, "SELECT * FROM c_boosts WHERE settled_at IS NULL AND start < ?", ((now - timedelta(hours=3)).isoformat(),)):
+        legs = json.loads(r["legs"] or "[]")
+        ready = legs and all(x["event"] in scores for x in legs)
+        if not ready and datetime.fromisoformat(r["start"]) > now - timedelta(days=10):
+            continue
+        con.execute("UPDATE c_boosts SET result=?, settled_at=? WHERE id=?", (outcome(legs, scores) if ready else None, now.isoformat(), r["id"]))
+        n += bool(ready)
+    con.execute("DELETE FROM c_boosts WHERE (verdict='non analysé' OR verdict IS NULL) AND seen_at < ?", ((now - timedelta(days=3)).isoformat(),))
+    con.commit()
+    return n
+
+
+def summary(con) -> dict:
+    out = {}
+    for v in ("jouer", "juste", "éviter", "vérifier"):
+        rr = db.rows(con, "SELECT * FROM c_boosts WHERE verdict=? AND start IS NOT NULL", (v,))
+        done = [r for r in rr if r["result"] is not None]
+        out[v] = {"suivis": len(rr), "réglés": len(done), "gagnés": sum(r["result"] == 1 for r in done),
+                  "prévus": round(sum(r["prob"] for r in done), 1),
+                  "bénéfice_unités": round(sum((r["odds"] - 1) if r["result"] == 1 else -1 for r in done), 2)}
+    return out
