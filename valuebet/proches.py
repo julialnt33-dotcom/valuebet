@@ -56,16 +56,26 @@ def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), 
     return {"liste": out, "comparés": len(pin), "positifs": sum(r["value"] > 0 for r in pin), "joueurs": len(rows) - len(pin)}
 
 
-def record(con, rows: list[dict]) -> None:
+def prepare(con) -> None:
     con.executescript(SCHEMA)
-    con.executemany("INSERT OR IGNORE INTO c_proches(event, label, start, market, period, line, outcome) VALUES(?,?,?,?,?,?,?)",
-                    [(r["event"], r["label"], r["start"], r["market"], r["period"], r["line"], r["outcome"]) for r in rows
+    have = {r[1] for r in con.execute("PRAGMA table_info(c_proches)")}
+    for col in ("match TEXT", "league TEXT", "book TEXT", "odds REAL", "prob REAL"):     # pour revoir la liste une fois les matchs joués
+        if col.split()[0] not in have:
+            con.execute(f"ALTER TABLE c_proches ADD COLUMN {col}")
+
+
+def record(con, rows: list[dict]) -> None:
+    prepare(con)
+    con.executemany("INSERT OR IGNORE INTO c_proches(event, label, start, market, period, line, outcome, match, league, book, odds, prob)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(r["event"], r["label"], r["start"], r["market"], r["period"], r["line"], r["outcome"], r.get("match"), r.get("league"),
+                      r.get("book_name"), r.get("odds"), r.get("prob")) for r in rows
                      if r.get("kind") != "joueur"])             # les paris joueurs sont réglés avec le classement Joueurs
     con.commit()
 
 
 def settle(con, scores: dict, now: datetime) -> int:
-    con.executescript(SCHEMA)
+    prepare(con)
     n = 0
     for r in db.rows(con, "SELECT * FROM c_proches WHERE result IS NULL AND start < ?", ((now - timedelta(hours=2)).isoformat(),)):
         sc = scores.get(r["event"])

@@ -872,6 +872,32 @@ def results(con, now: datetime, days: int = 21) -> dict:
     return {"paris": paris, "boosts": bo}
 
 
+def past_bets(con, now: datetime, days: int = 21, cap: int = 300) -> list[dict]:
+    """Paris proposés dont le match est joué et le résultat connu, onglet par onglet, du plus récent au plus ancien.
+    t : onglet (play = À jouer, top5 = les 5 cotes les mieux payées, stats, joueurs) ; r : 1 passé, 0 raté, 0,5 remboursé ; p : chance calculée."""
+    since, names = (now - timedelta(days=days)).isoformat(), boosts.NAMES
+    have = {r["name"] for r in db.rows(con, "SELECT name FROM sqlite_master WHERE type='table'")}
+    out = []
+    q = lambda t, sql: db.rows(con, sql + " ORDER BY start DESC LIMIT ?", (since, cap)) if t in have else []
+    won = {"gagné": 1, "perdu": 0, "remboursé": 0.5}
+    for r in q("c_picks", "SELECT * FROM c_picks WHERE result IN ('gagné','perdu','remboursé') AND start >= ?"):
+        out.append({"t": "play", "d": r["start"], "m": r["match"], "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
+                    "p": r["prob"], "r": won[r["result"]], "s": r["stake_pct"]})
+    for r in q("c_boosts", "SELECT * FROM c_boosts WHERE notified=1 AND result IS NOT NULL AND start >= ?"):
+        out.append({"t": "play", "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
+                    "p": r["prob"], "r": r["result"], "s": r["stake_pct"], "boost": 1})
+    for r in q("c_proches", "SELECT * FROM c_proches WHERE result IS NOT NULL AND odds IS NOT NULL AND start >= ?"):
+        out.append({"t": "top5", "d": r["start"], "m": r["match"], "l": r["label"], "b": r["book"], "o": r["odds"], "p": r["prob"], "r": r["result"]})
+    for r in q("c_statpicks", "SELECT * FROM c_statpicks WHERE result IS NOT NULL AND start >= ?"):
+        out.append({"t": "stats", "d": r["start"], "m": r["match"], "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
+                    "p": r["prob"], "r": r["result"], **({"wild": 1} if r["wild"] else {})})
+    for r in q("c_joueurs", "SELECT * FROM c_joueurs WHERE result IS NOT NULL AND value > 0 AND start >= ?"):     # ceux qui payaient plus que le risque
+        kind, _, who = (r["label"] or "").partition(" : ")
+        out.append({"t": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
+                    "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"]})
+    return sorted(out, key=lambda x: x["d"], reverse=True)
+
+
 def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, vapid_pub: str | None = None,
            om_pub: list | None = None) -> None:
     def pack(lst, n):
@@ -884,7 +910,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
-            "summary": summary(con), "resultats": results(con, utcnow()), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
+            "summary": summary(con), "resultats": results(con, utcnow()), "passes": past_bets(con, utcnow()), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
