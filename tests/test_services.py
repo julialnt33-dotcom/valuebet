@@ -191,3 +191,25 @@ def test_small_stake_tries(tmp_path, monkeypatch):
         con.execute("INSERT INTO c_picks(event, label, book, odds, kind, result) VALUES(?, 'x', 'w', 2, 'tenter', 'perdu')", (f"z{i}",))
     T3, st = cloud.tries(con, top, set(), now)
     assert T3 == [] and st["arrêt"] and cloud.summary(con)["paris"] == 0                     # arrêt automatique ; pas mêlés au bilan d'À jouer
+
+
+def test_health_report_runs_on_a_small_base(tmp_path):
+    from datetime import timedelta
+    from valuebet import cloud, db, sante, stats_track
+    con = db.connect(str(tmp_path / "s.db"))
+    con.executescript(cloud.SCHEMA)
+    con.executescript(stats_track.SCHEMA)
+    now = cloud.utcnow()
+    old = (now - timedelta(hours=30)).isoformat()
+    con.execute("INSERT INTO c_events VALUES ('e1', 'soccer_epl', 'A', 'B', ?, NULL)", ((now + timedelta(days=1)).isoformat(),))
+    con.execute("INSERT INTO c_quotes VALUES ('e1', 'betclic', 'h2h', 'ft', '', 'home', 'A', 2.0, ?)", (now.isoformat(),))
+    con.execute("INSERT INTO c_statpicks (event, label, book, match, league, start, odds, prob, value, wild, first_at) "
+                "VALUES ('e0', 'A gagne', 'betclic', 'A – B', 'soccer_epl', ?, 2.0, 0.5, 0.0, 0, ?)", (old, old))
+    db.kv_set(con, "c_last:ps:soccer_epl", (now - timedelta(minutes=20)).isoformat())
+    db.kv_set(con, "quota_remaining", 321)
+    con.commit()
+    text = "\n".join(sante.report(con, now))
+    assert "== Paris du jour" in text and "soccer_epl : 1 matchs" in text and "betclic 1" in text
+    assert "stats : réglés 0, non vérifiables 0, en attente {'plus de 24 h': 1}" in text
+    assert "c_statpicks, matchs de plus de 24 h sans résultat : {'soccer_epl': 1}" in text
+    assert "c_last:ps:soccer_epl : il y a 20 min" in text and "quota_remaining : 321" in text

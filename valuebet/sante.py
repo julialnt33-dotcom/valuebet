@@ -1,0 +1,174 @@
+"""Bilan de santé de ValueBet (workflow « Bilan de santé », lancé à la main).
+
+Lit la copie en ligne de la base sans rien publier ni notifier. N'affiche que des totaux, des âges et des noms de
+championnats : les journaux GitHub sont publics.
+"""
+from __future__ import annotations
+
+import os
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from valuebet import cloud, db
+
+LATE = (6, 24)          # heures après le coup d'envoi : au-delà de 6 h un résultat devrait être connu, au-delà de 24 h c'est un oubli
+
+
+def _dt(s) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return d.astimezone(timezone.utc).replace(tzinfo=None) if d.tzinfo else d
+
+
+def _age(now: datetime, s) -> str:
+    d = _dt(s)
+    if d is None:
+        return "?"
+    h = (now - d).total_seconds() / 3600
+    return f"{h * 60:.0f} min" if abs(h) < 1 else f"{h:.1f} h" if abs(h) < 48 else f"{h / 24:.1f} j"
+
+
+def _tables(con) -> set[str]:
+    return {r["name"] for r in db.rows(con, "SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def _stamp(v):
+    """Date d'une valeur enregistrée (texte ISO, ou dictionnaire avec une date)."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        for k in ("at", "stamp", "time", "date", "last", "until"):
+            if v.get(k):
+                return v[k]
+    return None
+
+
+def sources(con, now: datetime) -> list[str]:
+    out = []
+    for r in db.rows(con, "SELECT key, value FROM kv WHERE key LIKE 'c_last:%' OR key LIKE 'direct_pause:%' "
+                          "OR key IN ('latest_run', 'last_odds_refresh', 'quota_remaining', 'oddsapi_remaining') ORDER BY key"):
+        v = db.kv_get(con, r["key"])
+        if r["key"] in ("quota_remaining", "oddsapi_remaining"):
+            out.append(f"{r['key']} : {v if isinstance(v, (int, float)) else type(v).__name__}")
+        elif r["key"].startswith("direct_pause:"):
+            until = _dt(_stamp(v))
+            out.append(f"{r['key']} : {'en pause encore ' + _age(until, now.isoformat()) if until and until > now else 'inactive'}")
+        else:
+            out.append(f"{r['key']} : il y a {_age(now, _stamp(v))}")
+    return out
+
+
+def coverage(con, now: datetime) -> list[str]:
+    have = _tables(con)
+    if "c_events" not in have:
+        return ["pas de matchs enregistrés"]
+    ev = {r["id"]: r for r in db.rows(con, "SELECT id, league, start FROM c_events WHERE start >= ? AND start < ?",
+                                          (now.isoformat(), (now + timedelta(days=7)).isoformat()))}
+    per = Counter(r["league"] for r in ev.values())
+    books, fresh = defaultdict(set), {}
+    if "c_quotes" in have and ev:
+        for r in db.rows(con, "SELECT event, book, MAX(fetched_at) AS at FROM c_quotes GROUP BY event, book"):
+            e = ev.get(r["event"])
+            if e:
+                books[(e["league"], r["book"])].add(r["event"])
+                k = (e["league"], r["book"])
+                fresh[k] = max(fresh.get(k) or "", r["at"] or "")
+    out = []
+    for lg, n in sorted(per.items()):
+        bk = ", ".join(f"{b} {len(books[(l, b)])} (relevé il y a {_age(now, fresh[(l, b)])})"
+                       for (l, b) in sorted(books) if l == lg)
+        out.append(f"{lg} : {n} matchs sur 7 jours | {bk or 'aucune cote'}")
+    return out or ["aucun match dans les 7 jours"]
+
+
+def pending(con, now: datetime) -> list[str]:
+    """Ce que Progrès affiche « En attente » : par onglet et par ancienneté du match."""
+    bets = cloud.past_bets(con, now)
+    late = defaultdict(Counter)
+    for b in bets:
+        if b.get("r") is not None or b.get("nv"):
+            continue
+        h = ((now - (_dt(b["d"]) or now)).total_seconds()) / 3600
+        late[b["t"]]["moins de 6 h" if h < LATE[0] else "6 à 24 h" if h < LATE[1] else "plus de 24 h"] += 1
+    done = Counter(b["t"] for b in bets if b.get("r") is not None)
+    nv = Counter(b["t"] for b in bets if b.get("nv"))
+    out = [f"{t} : réglés {done[t]}, non vérifiables {nv[t]}, en attente {dict(late[t]) or 0}" for t in sorted({b['t'] for b in bets})]
+    have = _tables(con)
+    old = (now - timedelta(hours=LATE[1])).isoformat()
+    for table, cond in (("c_statpicks", "settled_at IS NULL"), ("c_joueurs", "settled_at IS NULL AND value > 0"),
+                        ("c_picks", "settled_at IS NULL AND result IS NULL")):
+        if table in have:
+            c = Counter(r["league"] for r in db.rows(con, f"SELECT league FROM {table} WHERE {cond} AND start < ? AND start >= ?",
+                                                      (old, (now - timedelta(days=30)).isoformat())))
+            if c:
+                out.append(f"{table}, matchs de plus de 24 h sans résultat : {dict(c)}")
+    return out or ["aucun pari passé"]
+
+
+def today(con, now: datetime) -> list[str]:
+    """Ce que donneraient Stats, « À jouer » et « À tenter » maintenant, sans notifier."""
+    from valuebet import board_engine, implied, joueurs, learning, membres, stats_picks
+    from valuebet.oddsmaker import service as om, stretch as om_stretch, tracker as om_tracker
+    cloud.notify = lambda *a, **k: False
+    if "c_subs" in _tables(con):
+        con.execute("DELETE FROM c_subs")
+        con.commit()
+    idx = cloud.load_index(con)
+    membres.purge(con, idx, now)
+    res = cloud.compute(con, idx, learning.Learner(db.kv_get(con, "c_learning")))
+    om_events, om_mps, om_quotes, om_imps = res.pop("_om")
+    all_mps = res.pop("_mps")
+    day_events, jour = stats_picks.match_day(om_events, now)
+    nv_ps = board_engine.no_vig([q for q in om_quotes if q.book == board_engine.SHARP])
+    sharp_ev = defaultdict(dict)
+    for sel, b in nv_ps.items():
+        sharp_ev[sel[0]][sel[1:]] = b[board_engine.SHARP]
+
+    def sharp_ref(sel):
+        p = nv_ps.get(sel, {}).get(board_engine.SHARP)
+        if p is None and sharp_ev.get(sel[0]):
+            p = implied.derived((om_imps or {}).get(sel[0]), sharp_ev[sel[0]], *sel[1:])
+        return p
+
+    s_fix = float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0)
+    stat_mps = om_stretch.apply(con, om_events, s_fix, om_mps)
+    sp = stats_picks.picks(om_quotes, day_events, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
+                           now, sharp_ref)
+    pl, _ = joueurs.run(con, om_quotes, day_events, om_imps, all_mps, now)
+    top = stats_picks.top(sp, pl)
+    play = [b for b in res["play"] if b.stake_pct >= cloud.PLAY_MIN_STAKE]
+    tries, _ = cloud.tries(con, top, {(b.event, b.label) for b in play}, now)
+    return [f"jour de match {jour} : {len(day_events)} matchs {dict(Counter(e['league'] for e in day_events.values()))}",
+            f"Stats, top du jour : {len(top)} paris dont {sum(c['solid'] for c in top)} sûrs, "
+            f"types {dict(Counter(c['type'].split(' · ')[0] for c in top))}, sur {len({c['event'] for c in top})} matchs",
+            f"joueurs : {dict(Counter(p['verdict'] for p in pl))}",
+            f"À jouer : {len(play)} | À tenter : {len(tries)} | cotes boostées en cours : {len(res.get('boosts') or [])}"]
+
+
+def report(con, now: datetime) -> list[str]:
+    lines = []
+    for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending),
+                        ("Paris du jour", today)):
+        lines.append(f"== {title}")
+        try:
+            lines += part(con, now)
+        except Exception as e:      # un bloc en panne ne doit pas masquer les autres
+            lines.append(f"ERREUR {type(e).__name__} : {str(e)[:160]}")
+    return lines
+
+
+def main() -> None:
+    from valuebet import coffre
+    coffre.restore(Path("live"))
+    con = db.connect("live/state.db")
+    now = cloud.utcnow()
+    if os.environ.get("LIVE_AT"):
+        print(f"Dernière publication du site : il y a {_age(now, os.environ['LIVE_AT'])}")
+    print("\n".join(report(con, now)))
+
+
+if __name__ == "__main__":
+    main()
