@@ -122,5 +122,6 @@ def test_past_bets_listed_once_played(tmp_path):
     con.execute("UPDATE c_proches SET result=1")
     P = cloud.past_bets(con, now)
     got = sorted((x["t"], x["m"], x["r"]) for x in P)
-    assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "M – N", 0), ("stats", "E – F", 0), ("top5", "O – P", 1)]
+    assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "C – D", None), ("play", "M – N", 0), ("stats", "E – F", 0), ("top5", "O – P", 1)]
+    assert next(x for x in P if x["m"] == "C – D").get("nv") == 1            # match joué, résultat impossible à vérifier : affiché quand même
     assert next(x for x in P if x["t"] == "joueurs")["l"] == "Kylian Mbappé, buteur" and next(x for x in P if x["t"] == "play" and x["r"] == 1)["b"] == "Winamax"

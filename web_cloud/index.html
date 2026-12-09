@@ -139,7 +139,8 @@ td.num .when{font-stretch:100%;font-weight:500;font-size:13px}
 @media (max-width:480px){th,td{padding:10px 8px}th{font-size:12.5px}td{overflow-wrap:anywhere}}
 h3.day{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font:700 17px/1.3 var(--body);margin:22px 0 8px}
 h3.day:first-letter{text-transform:uppercase}
-h3.day span{font-weight:500;font-size:15px;opacity:.85;white-space:nowrap}
+h3.day span{font-weight:500;font-size:15px;white-space:nowrap}
+h3.day span b{font-weight:800}
 .row.pt{cursor:default}
 .res-gagné{color:var(--turf);font-weight:700}.res-perdu{color:var(--red);font-weight:700}
 .level{background:var(--light);color:var(--ink);border-radius:18px;padding:20px 20px 18px;margin-bottom:14px}
@@ -519,17 +520,18 @@ let pastTab = null;
 function pastBlock(){
   const A=DATA.passes||[], t=pastTab||(PT.find(([k])=>A.some(x=>x.t===k))||PT[0])[0], L=A.filter(x=>x.t===t);
   const seg=`<div class="seg" role="group" aria-label="Quel onglet ?">${PT.map(([k,n])=>`<button data-pt="${k}" class="${k===t?"on":""}" aria-pressed="${k===t}">${n}</button>`).join("")}</div>`;
-  let h=`<h2 class="sec">Les paris proposés, passés ou pas</h2>${seg}<p class="note">${PT_NOTE[t]} Ils apparaissent une fois le résultat connu, souvent le lendemain du match.</p>`;
-  if(!L.length) return h+`<div class="empty"><h2>Pas encore de résultat</h2><p>Aucun pari de cet onglet n'est encore réglé sur les trois dernières semaines.</p></div>`;
-  const won=L.filter(x=>x.r===1).length, done=L.filter(x=>x.r!==0.5), net=L.reduce((s,x)=>s+(x.r===1?(x.o-1)*10:x.r===0?-10:0),0), exp=L.reduce((s,x)=>s+(x.r!==0.5&&x.p?x.p:0),0);
-  h+=`<div class="kpis"><div><b>${won} / ${done.length}</b><span>passés</span></div><div><b>${done.length?pct(won/done.length):"–"}</b><span>de réussite${exp?`, ${pct(exp/done.length)} prévue`:""}</span></div>
-    <div><b style="color:${tone(net)}">${eur(net)}</b><span>avec 10 € sur chacun</span></div><div><b>${L.length}</b><span>paris réglés en 3 semaines</span></div></div>`;
+  let h=`<h2 class="sec">Les paris proposés, passés ou pas</h2>${seg}<p class="note">${PT_NOTE[t]} Tous ceux dont le match est joué, avec ce qu'aurait donné une mise de 10 € sur chacun. Le résultat arrive souvent le lendemain du match.</p>`;
+  if(!L.length) return h+`<div class="empty"><h2>Aucun match joué</h2><p>Aucun pari de cet onglet n'a encore été joué sur les deux dernières semaines.</p></div>`;
+  const g10=x=>x.r===1?(x.o-1)*10:x.r===0?-10:0, sum=G=>G.reduce((s,x)=>s+g10(x),0), set=G=>G.filter(x=>x.r===1||x.r===0);
+  const S=set(L), won=S.filter(x=>x.r===1).length, net=sum(L), exp=S.reduce((s,x)=>s+(x.p||0),0), wait=L.filter(x=>x.r==null).length;
+  h+=`<div class="kpis"><div><b>${won} / ${S.length}</b><span>passés</span></div><div><b>${S.length?pct(won/S.length):"–"}</b><span>de réussite${exp&&S.length?`, ${pct(exp/S.length)} prévue`:""}</span></div>
+    <div><b style="color:${tone(net)}">${eur(net)}</b><span>avec 10 € sur chaque pari</span></div><div><b>${wait}</b><span>résultat${wait>1?"s":""} en attente</span></div></div>`;
   const days=new Map(); L.forEach(x=>{ const k=dayKey(x.d); if(!days.has(k)) days.set(k,[]); days.get(k).push(x); });
-  const row=x=>{ const [c,n]=x.r===1?["up","Passé"]:x.r===0?["down","Raté"]:["","Remboursé"];
+  const row=x=>{ const [c,n]=x.r===1?["up","Passé, "+eur(g10(x))]:x.r===0?["down","Raté, "+eur(g10(x))]:x.r===0.5?["","Remboursé, 0 €"]:x.nv?["","Non vérifiable"]:["","Résultat en attente"];
     return `<div class="row pt"><div><div class="when">${esc(x.m)}</div><div class="bet">${esc(x.t==="play"&&!x.boost||x.t==="top5"||x.t==="stats"?frLabel(x.l):x.l)}</div></div>
-      <div class="odd"><b>${num(x.o)}</b>${bk(x.b)}</div><div class="tags"><span class="t ${c}">${n}</span>${x.p?`<span class="t">Chance ${pct(x.p)}</span>`:""}${x.boost?`<span class="t">Cote boostée</span>`:""}${x.wild?`<span class="t">Hors classement</span>`:""}${x.s?`<span class="t">Mise ${num(x.s*100,1)} %</span>`:""}</div></div>`; };
-  const group=([k,G])=>{ const w=G.filter(x=>x.r===1).length, d=G.filter(x=>x.r!==0.5).length;
-    return `<h3 class="day">${dt(G[0].d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}<span>${w} passé${w>1?"s":""} sur ${d}</span></h3><div class="list">${G.map(row).join("")}</div>`; };
+      <div class="odd"><b>${num(x.o)}</b>${bk(x.b)}</div><div class="tags"><span class="t ${c}">${n}</span>${x.p?`<span class="t">Chance ${pct(x.p)}</span>`:""}${x.boost?`<span class="t">Cote boostée</span>`:""}${x.wild?`<span class="t">Hors classement</span>`:""}</div></div>`; };
+  const group=([k,G])=>{ const D=set(G), w=D.filter(x=>x.r===1).length, n=sum(G);
+    return `<h3 class="day">${dt(G[0].d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}<span>${D.length?`${w} passé${w>1?"s":""} sur ${D.length}, <b style="color:${n>0.004?"var(--turf-bg)":n<-0.004?"#FFB4A8":"inherit"}">${eur(n)}</b>`:"en attente"}</span></h3><div class="list">${G.map(row).join("")}</div>`; };
   const D=[...days.entries()];
   return h+D.slice(0,3).map(group).join("")+(D.length>3?fold("passes-"+t,`Voir les ${D.length-3} jours précédents`,D.slice(3).map(group).join("")):"");
 }
