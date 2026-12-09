@@ -231,7 +231,8 @@ def _sig(z: float) -> float:
     return 1 / (1 + math.exp(-z))
 
 
-def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now: datetime, limit: int = TOP) -> list[dict]:
+def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now: datetime, limit: int = TOP,
+          sheets: dict | None = None) -> list[dict]:
     """Paris joueurs des prochains matchs, du mieux au moins bien payé. `verdict` :
       rentable  l'avantage reste positif une fois l'incertitude retirée ;
       limite    positif en moyenne seulement ;
@@ -253,6 +254,10 @@ def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now
             continue
         p, side = hit
         if p["reg"] < MIN_STARTS or p["ok"] < 100:           # remplaçant, blessé, suspendu ou incertain
+            continue
+        sheet, keys = (sheets or {}).get(eid), {outcome[2:], *p["keys"]}
+        starter = bool(sheet) and not keys.isdisjoint(sheet["in"])
+        if sheet and not starter and not keys.isdisjoint(sheet["out"]):      # feuille de match sortie, il n'y est pas
             continue
         if eid not in goals:
             goals[eid] = expected_goals((imps or {}).get(eid), (mps or {}).get(eid))
@@ -289,7 +294,7 @@ def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now
                  "book_name": BOOKS[book], "odds": odds, "prob": round(pr, 4), "p_stats": round(own[m], 4), "p_cotes": round(pm, 4),
                  "value": round(value, 4), "value_low": round(vl, 4), "fair": round(1 / pr, 2), "others": others, "odd_one": odd_one,
                  "xg_team": round(xg, 2), "src": p["src"], "pid": p["id"], "g": p["g"], "a": p["a"], "min": p["min"], "games": p["starts"],
-                 "xg": p["xg"] and round(p["xg"], 1), "xa": p["xa"] and round(p["xa"], 1), "pen": p["pen"] == 1, "comp": p["comp"], "news": p["news"],
+                 "xg": p["xg"] and round(p["xg"], 1), "xa": p["xa"] and round(p["xa"], 1), "pen": p["pen"] == 1, "comp": p["comp"], "news": p["news"], "starter": starter,
                  "verdict": "cher" if value <= 0 else "rentable" if vl > 0 else "limite"}
             bets.append(c)
         if bets:                                     # un joueur, une ligne : son pari le mieux payé, les autres en détail
@@ -401,10 +406,35 @@ def summary(con) -> dict:
 
 
 def run(con, quotes: list, events: dict, imps: dict, mps: dict, now: datetime) -> tuple[list[dict], dict]:
+    from . import feuilles
     rep = refresh(con, now)
+    try:
+        sheets = feuilles.update(con, now)
+    except Exception:
+        log.exception("Feuilles de match en échec")
+        sheets = {}
     rows = [p for c in ("PL", *FDO_COMPS) for p in db.kv_get(con, f"joueurs:{c}") or []]
-    items = picks(quotes, events, Squads(rows), imps, mps, now)
-    rep["paris joueurs"] = {"classés": len(items), "rentables": sum(c["verdict"] == "rentable" for c in items), "nouveaux suivis": record(con, items, now),
+    items = picks(quotes, events, Squads(rows), imps, mps, now, sheets=sheets)
+    rep["paris joueurs"] = {"classés": len(items), "rentables": sum(c["verdict"] == "rentable" for c in items), "feuilles de match": len(sheets), "nouveaux suivis": record(con, items, now),
                             "vérifiés": settle(con, now)}
     con.commit()
     return items, rep
+
+
+def stat_chances(con, quotes: list, events: dict, imps: dict, mps: dict, now: datetime) -> dict:
+    """{(match, joueur): (chance de marquer d'après sa saison, poids)} : sert à juger les cotes boostées sur les buteurs."""
+    squads = Squads([p for c in ("PL", *FDO_COMPS) for p in db.kv_get(con, f"joueurs:{c}") or []])
+    by, out = {}, {}
+    for q in quotes:
+        if q.market == "ANYTIME_GOALSCORER" and q.period == "FULL_TIME" and q.event in events and events[q.event]["start"] > now:
+            by.setdefault(q.event, set()).add(q.outcome)
+    for eid, keys in by.items():
+        g = expected_goals((imps or {}).get(eid), (mps or {}).get(eid))
+        if g is None:
+            continue
+        pair = squads.squads(events[eid]["home"], events[eid]["away"], {k[2:] for k in keys})
+        for k in keys:
+            hit = find(pair, k[2:])
+            if hit and hit[0]["reg"] >= MIN_STARTS:
+                out[(eid, k)] = (chances(hit[0], g[hit[1] == "A"])["ANYTIME_GOALSCORER"], W_STATS[hit[0]["src"]])
+    return out

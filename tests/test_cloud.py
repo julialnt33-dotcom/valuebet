@@ -365,9 +365,11 @@ def test_opening_odds_and_interest_index():
 
 def test_team_profile_from_history():
     from datetime import datetime
-    from valuebet.sources import football_data
+    import pandas as pd
     from valuebet.team_stats import TeamStats
-    df = football_data.load("DEMO")
+    clubs = ["Lens", "Lille", "Nantes", "Brest"]            # historique fabriqué ici : le test ne dépend d'aucun fichier
+    df = pd.DataFrame([{"date": pd.Timestamp("2026-08-01") + pd.Timedelta(days=4 * i), "home": clubs[i % 4], "away": clubs[(i + 1 + i // 4 % 3) % 4],
+                        "hg": i % 3, "ag": (i // 2) % 3} for i in range(28)])
     ts = TeamStats(df, datetime(2026, 12, 1))
     t = ts.teams[0]
     p = ts.profile(t, "home")

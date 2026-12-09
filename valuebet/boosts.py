@@ -34,6 +34,7 @@ SIGMA = {"Pinnacle": 0.10, "OddsMaker": 0.20, "Elo": 0.25, "modèle de buts": 0.
 W_STATS = {"OddsMaker": 0.25, "Elo": 0.10}         # poids de nos statistiques face à Pinnacle (qui compte pour 1)
 RESULT = {"res", "nodraw", "dc", "mrg"}            # seules conditions où le modèle Elo a été validé
 LEAGUE_WORDS = {"ligue des champions": "soccer_uefa_champs_league", "champions league": "soccer_uefa_champs_league",
+                "ligue europa": "soccer_uefa_europa_league", "europa league": "soccer_uefa_europa_league",
                 "ligue 1": "soccer_france_ligue_one", "ligue 2": "soccer_france_ligue_two", "premier league": "soccer_epl",
                 "liga": "soccer_spain_la_liga", "serie a": "soccer_italy_serie_a"}
 
@@ -49,8 +50,10 @@ CREATE TABLE IF NOT EXISTS c_boosts (id INTEGER PRIMARY KEY AUTOINCREMENT, book 
 
 def prepare(con) -> None:
     con.executescript(SCHEMA)
-    if "gone_at" not in {r[1] for r in con.execute("PRAGMA table_info(c_boosts)")}:
-        con.execute("ALTER TABLE c_boosts ADD COLUMN gone_at TEXT")
+    have = {r[1] for r in con.execute("PRAGMA table_info(c_boosts)")}
+    for col in ("gone_at TEXT", "sent_at TEXT", "sent_odds REAL", "sent_stake REAL", "dropped INTEGER DEFAULT 0"):
+        if col.split()[0] not in have:
+            con.execute(f"ALTER TABLE c_boosts ADD COLUMN {col}")
 
 
 # ------------------------------------------------------------------ lecture du texte
@@ -593,8 +596,46 @@ def player_quotes(quotes: list) -> dict:
     return out
 
 
+OLD = "ancienne cote"       # source d'un boost jugé sur la seule cote d'avant le boost
+
+
+def old_keep(con, book: str) -> float:
+    """Part de 1/ancienne cote qui est une vraie chance, apprise sur les boosts que l'on sait calculer : les bookmakers gardent
+    une marge très forte sur ces paris composés (constat du 8 décembre 2026 : environ 0,75). Prudente tant qu'il y a peu d'exemples."""
+    r = [json.loads(x["details"] or "{}") | {"old": x["old"]} for x in
+         db.rows(con, "SELECT old, details FROM c_boosts WHERE book=? AND old IS NOT NULL AND prob IS NOT NULL ORDER BY id DESC LIMIT 200", (book,))]
+    r = [x["ref"] * x["old"] for x in r if x.get("ref") and x.get("source") != OLD]
+    r = [min(1.0, max(0.5, x)) for x in r]
+    return round(min(0.85, (0.76 * 15 + sum(r)) / (15 + len(r))), 4)
+
+
+def price_from_old(old: float, keep: float) -> dict:
+    """N'importe quel sport ou pari : la chance vient de la cote normale du bookmaker, sa marge retirée."""
+    p = keep / old
+    return {"p": p, "low": _sig(_logit(p) - 0.18), "ref": p, "stats": None, "source": OLD, "stats_model": None}
+
+
+def with_player_stats(pq: dict, pstats: dict) -> dict:
+    """Chances des joueurs : cotes sans marge, corrigées par les statistiques de leur saison quand on les a."""
+    out = dict(pq)
+    for (eid, k), (ps, w) in pstats.items():
+        p = pq.get((eid, "ANYTIME_GOALSCORER", k))
+        if not p or not 0 < ps < 1:
+            continue
+        new = _sig((1 - w) * _logit(p) + w * _logit(ps))
+        lam, ratio = -math.log(1 - new), math.log(1 - new) / math.log(1 - min(p, 0.98))
+        out[(eid, "ANYTIME_GOALSCORER", k)] = new
+        for h in ("ANYTIME_GOALSCORER@1", "ANYTIME_GOALSCORER@2"):
+            if (eid, h, k) in pq:
+                out[(eid, h, k)] = 1 - (1 - min(pq[(eid, h, k)], 0.98)) ** ratio
+        if (eid, "PLAYER_TO_SCORE_2_PLUS", k) in pq:         # marge énorme sur ce pari : la chance vient de celle de marquer
+            out[(eid, "PLAYER_TO_SCORE_2_PLUS", k)] = 1 - math.exp(-lam) * (1 + lam)
+    return out
+
+
 # ------------------------------------------------------------------ un passage
-def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: dict, now: datetime, complete: set = frozenset()) -> dict:
+def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: dict, now: datetime, complete: set = frozenset(),
+           pstats: dict | None = None) -> dict:
     """Enregistre les boosts lus, et (re)juge tous ceux encore affichés avec les chances du moment.
 
     `complete` : bookmakers dont `found` est la liste entière ; leurs boosts absents viennent donc d'être retirés."""
@@ -613,7 +654,8 @@ def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: 
     for q in quotes:
         if (now - datetime.fromisoformat(q.fetched_at)) <= timedelta(hours=8):
             index.setdefault((q.event, q.market, q.period, q.line if q.market.endswith("OVER_UNDER") and q.market[:6] != "RESULT" else "", q.outcome), {})[q.book] = q.odds
-    M, pq, cache = Matches(events, now, known), player_quotes(quotes), {}
+    M, pq, cache = Matches(events, now, known), with_player_stats(player_quotes(quotes), pstats or {}), {}
+    keep = {}
     players = lambda e: cache.setdefault(e, scorers(quotes, e))
     n = {"lus": len(found), "analysés": 0, "à jouer": 0}
     for r in active(con, now):
@@ -622,9 +664,21 @@ def update(con, found: list[dict], events: dict, quotes: list, mps: dict, imps: 
         pr = price(legs, imps or {}, mps or {}, pq) if legs else None
         if legs and pr is None:
             why = "chances indisponibles pour ce match ou ce joueur"
+        by_old = pr is None and bool(r["old"]) and r["old"] < r["odds"]
+        if by_old:                          # autre sport, autre championnat, pari pas compris : jugé sur l'ancienne cote affichée
+            pr, legs = price_from_old(r["old"], keep.setdefault(r["book"], old_keep(con, r["book"]))), []
         if pr is None:
             con.execute("UPDATE c_boosts SET legs=?, why=?, verdict='non analysé', prob=NULL, prob_low=NULL, value=NULL, value_low=NULL,"
                         " stake_pct=0 WHERE id=?", (json.dumps(legs) if legs else None, why, r["id"]))
+            continue
+        if by_old:
+            j = judge(r["odds"], r["old"], pr)
+            j["stake_pct"] = round(j["stake_pct"] / 2, 4)       # méthode moins précise : demi-mise
+            con.execute("UPDATE c_boosts SET legs='[]', why=?, prob=?, prob_low=?, value=?, value_low=?, stake_pct=?, verdict=?, details=? WHERE id=?",
+                        (why, j["prob"], j["prob_low"], j["value"], j["value_low"], j["stake_pct"], j["verdict"],
+                         json.dumps({"ref": round(pr["ref"], 4), "stats": None, "source": OLD, "stats_model": None, "others": {}, "league": None}, ensure_ascii=False), r["id"]))
+            n["analysés"] += 1
+            n["à jouer"] += j["verdict"] == "jouer"
             continue
         k = same_bet(legs[0]["conds"]) if len(legs) == 1 else None
         usual = index.get((legs[0]["event"],) + k, {}).get(r["book"]) if k else None       # cote normale du même bookmaker
@@ -654,7 +708,7 @@ def export(con, now: datetime, play: set = frozenset()) -> list[dict]:
     out = []
     for r in active(con, now):
         legs = json.loads(r["legs"] or "[]")
-        out.append({**{k: r[k] for k in ("book", "title", "text", "odds", "old", "start", "why", "prob", "prob_low", "value",
+        out.append({**{k: r[k] for k in ("id", "book", "title", "text", "odds", "old", "start", "why", "prob", "prob_low", "value",
                                          "value_low", "stake_pct", "verdict", "seen_at")},
                     "play": r["id"] in play, "max": r["max_stake"], "book_name": NAMES.get(r["book"], r["book"]), "n_matchs": len(legs),
                     "event": legs[0]["event"] if len(legs) == 1 else None, **json.loads(r["details"] or "{}")})
@@ -713,4 +767,28 @@ def summary(con) -> dict:
         out[v] = {"suivis": len(rr), "réglés": len(done), "gagnés": sum(r["result"] == 1 for r in done),
                   "prévus": round(sum(r["prob"] for r in done), 1),
                   "bénéfice_unités": round(sum((r["odds"] - 1) if r["result"] == 1 else -1 for r in done), 2)}
+    return out
+
+
+KIND = {"res": "Résultat", "nodraw": "Résultat", "dc": "Résultat", "mrg": "Résultat", "nil": "Résultat", "scores": "Score exact", "htft": "Mi-temps", "wh": "Mi-temps",
+        "weh": "Mi-temps", "wbh": "Mi-temps", "sbh": "Mi-temps", "bbh": "Mi-temps", "tot": "Buts", "team": "Buts", "btts": "Buts", "first": "Buts",
+        "pl": "Buteurs", "pq": "Buteurs", "por": "Buteurs", "kpl": "Buteurs", "mine": "Buteurs"}
+
+
+def kind(legs: list[dict]) -> str:
+    """Famille d'un boost : celle de sa condition, ou « Combiné » s'il en mélange plusieurs."""
+    f = {KIND.get(c["t"], "Autre") for x in legs for c in x["conds"]}
+    return "Autre sport ou championnat" if not legs else "Buteurs" if "Buteurs" in f else next(iter(f)) if len(f) == 1 else "Combiné"
+
+
+def breakdown(con) -> dict:
+    """Bilan des boosts terminés par bookmaker et par type : ce que chaque famille aurait rapporté à mise égale."""
+    out = {"bookmaker": {}, "type": {}}
+    for r in db.rows(con, "SELECT * FROM c_boosts WHERE result IS NOT NULL AND prob IS NOT NULL"):
+        for dim, k in (("bookmaker", NAMES.get(r["book"], r["book"])), ("type", kind(json.loads(r["legs"] or "[]")))):
+            b = out[dim].setdefault(k, {"réglés": 0, "gagnés": 0, "prévus": 0.0, "bénéfice_unités": 0.0})
+            b["réglés"] += 1
+            b["gagnés"] += r["result"] == 1
+            b["prévus"] = round(b["prévus"] + r["prob"], 2)
+            b["bénéfice_unités"] = round(b["bénéfice_unités"] + ((r["odds"] - 1) if r["result"] == 1 else -1), 2)
     return out

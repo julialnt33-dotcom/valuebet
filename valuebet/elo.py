@@ -284,7 +284,7 @@ def db_get(con, key):
     return db.kv_get(con, key)
 
 
-def match_probs(con, events: dict, leagues: tuple = ("soccer_uefa_champs_league",)) -> dict:
+def match_probs(con, events: dict, leagues: tuple = ("soccer_uefa_champs_league", "soccer_uefa_europa_league")) -> dict:
     """{event: MatchProbs} des matchs de coupe d'Europe dont les deux clubs ont une note Elo."""
     p = db_get(con, "elo_params") or DEFAULT
     rt = ratings(con)

@@ -195,6 +195,32 @@ prédictions et mesure sa propre qualité dans le temps.
 - Test `test_odds_api_parsing_and_pipeline` réparé : l'heure des cotes relevées suivait l'horloge réelle et non
   celle du passage.
 
+## Grand chantier (8 décembre 2026)
+
+**Cotes boostées** (`valuebet/boosts.py`, `cloud.py`)
+- Un boost que ValueBet ne sait pas calculer (NBA, hockey, championnat non suivi) est jugé sur la cote normale affichée par le bookmaker : chance = `part / ancienne cote`. La part (environ 0,75) est apprise sur les boosts calculables du même bookmaker (`old_keep`). Méthode moins précise : marge d'erreur plus grande et mise divisée par deux. Sans ancienne cote, le boost reste « pas analysé ».
+- Un boost notifié puis baissé sous sa limite, ou retiré, donne une seule notification « Trop tard », qui remplace la première (`notify_drops`). Un retrait doit durer 45 s.
+- Boosts sur des buteurs : les chances tirées des cotes sont corrigées par les statistiques de la saison du joueur.
+- Progrès et Cotes boostées : bilan par bookmaker et par type de boost (`breakdown`).
+
+**Mes paris** (`web_cloud/index.html`)
+- Bouton « J'ai joué ce pari » partout. Paris, mises, limite et pause restent dans le navigateur (`localStorage` : `paris`, `garde`, `bankroll`), jamais envoyés. Copie d'un appareil à l'autre par un code à coller.
+- Les résultats viennent de `resultats` dans les données du site (21 jours) ; sinon, deux boutons Gagné / Perdu. La bankroll suit les résultats.
+- Limite de perte par semaine (mises masquées jusqu'au lundi ; une hausse ne compte qu'au lundi suivant) et pause de 24 h, 7 jours ou 30 jours, sans annulation.
+
+**Notifications** (`valuebet/push.py`, `valuebet/resume.py`)
+- Réglages par appareil (cloche) : bookmakers, mise minimale, heures, baisses de boosts, résumé du matin. Envoyés avec l'abonnement, relevés à chaque passage, gardés dans `c_subs.prefs`.
+- Un résumé par jour au plus, entre 9 h et midi, s'il y a des matchs ou des résultats de la veille.
+
+**Fiabilité**
+- `garde.yml` (chaque heure) : sans publication depuis 50 min, prévient et relance la surveillance ; tâche muette depuis 90 min, l'arrête d'abord. Le site affiche « Cotes pas à jour » au-delà de 45 min.
+- `sauvegarde.yml` (lundi) : copie chiffrée de la base, rouverte et contrôlée, sur la branche `sauvegarde` (4 dernières). Pour en remettre une en service : arrêter la surveillance, puis lancer l'action « Restaurer une sauvegarde » avec le nom du fichier.
+
+**Stats**
+- Recherche (équipe, joueur, pari), filtre par bookmaker et par jour.
+- `valuebet/feuilles.py` : joueurs annoncés, déduits du compteur de matchs joués de football-data.org dans l'heure qui précède le match. Un joueur absent de la feuille sort du classement.
+- Ligue Europa suivie les jours de match seulement (`DAY_ONLY`), pour ne pas prendre de crédits aux autres.
+
 ## « Les plus proches » dans l'onglet À jouer (8 décembre 2026)
 
 `valuebet/proches.py` : les 5 cotes les mieux payées face au prix juste de Pinnacle (meilleure des trois, relevées à moins de 30 min
