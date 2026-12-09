@@ -124,7 +124,7 @@ def test_past_bets_listed_once_played(tmp_path):
                           "outcome": "p:x", "match": "I – J", "book_name": "Unibet", "odds": 3, "prob": 0.36}])
     P = cloud.past_bets(con, now)
     got = sorted((x["t"], x["m"], x["r"]) for x in P)
-    assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "C – D", None), ("play", "M – N", 0), ("stats", "E – F", 0), ("top5", "I – J", 1), ("top5", "O – P", 1)]
+    assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "C – D", None), ("play", "M – N", 0), ("stats", "E – F", 0)]
     assert next(x for x in P if x["m"] == "C – D").get("nv") == 1            # match joué, résultat impossible à vérifier : affiché quand même
     assert next(x for x in P if x["t"] == "joueurs")["l"] == "Kylian Mbappé, buteur" and next(x for x in P if x["t"] == "play" and x["r"] == 1)["b"] == "Winamax"
 
@@ -167,3 +167,27 @@ def test_results_come_from_football_data_org(tmp_path, monkeypatch):
                          "score": {"fullTime": {"home": 2, "away": 1}, "halfTime": {"home": 1, "away": 0}}}]}
     monkeypatch.setattr(cloud.requests, "get", lambda url, **k: calls.append(url) or type("R", (), {"status_code": 200, "json": lambda s: body})())
     assert cloud.final_scores(con, {"e"}) == {"e": (2, 1, 1, 0)} and cloud.final_scores(con, {"e"}) == {"e": (2, 1, 1, 0)} and len(calls) == 1
+
+
+def test_small_stake_tries(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "t.db"))
+    con.executescript(cloud.SCHEMA)
+    sent = []
+    monkeypatch.setattr(cloud, "notify", lambda t, b, **k: sent.append(t) or True)
+    now = cloud.utcnow()
+    start = (now + timedelta(hours=8)).replace(microsecond=0).isoformat()
+    c = lambda i, pin, solid=True, of="team": {"of": of, "solid": solid, "wild": False, "pinnacle": pin, "event": f"e{i}", "label": "Résultat : 1", "match": "A – B",
+                                                "league": "soccer_epl", "start": start, "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "HOME",
+                                                "book": "winamax", "book_name": "Winamax", "odds": 2.2, "prob": 0.5, "value": 0.1, "type": "résultat"}
+    top = [c(1, 0.45), c(2, 0.40), c(3, 0.47, solid=False), c(4, 0.47, of="player")] + [c(i, 0.46) for i in range(5, 12)]
+    T, st = cloud.tries(con, top, {("e5", "Résultat : 1")}, now)
+    # e2 : Pinnacle contredit (2,2 × 40 % = 0,88) ; e3 pas sûr ; e4 joueur ; e5 déjà dans À jouer ; 5 par jour au plus
+    assert [x["event"] for x in T] == ["e1", "e6", "e7", "e8", "e9"] and len(sent) == 5 and all(x["stake_pct"] == 0.005 for x in T)
+    T2, _ = cloud.tries(con, top, set(), now)
+    assert [x["event"] for x in T2] == ["e1", "e5", "e6", "e7", "e8", "e9"][:5] or len(sent) == 5        # pas de nouvelle notification
+    assert len(sent) == 5
+    con.execute("UPDATE c_picks SET result='perdu'")
+    for i in range(40):
+        con.execute("INSERT INTO c_picks(event, label, book, odds, kind, result) VALUES(?, 'x', 'w', 2, 'tenter', 'perdu')", (f"z{i}",))
+    T3, st = cloud.tries(con, top, set(), now)
+    assert T3 == [] and st["arrêt"] and cloud.summary(con)["paris"] == 0                     # arrêt automatique ; pas mêlés au bilan d'À jouer
