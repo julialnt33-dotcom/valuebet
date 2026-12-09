@@ -30,4 +30,23 @@ def test_best_price_against_pinnacle():
 def test_suspicious_gap_is_left_out():
     Q = q("m1", "ps3838", (2.0, 3.6, 4.0)) + q("m1", "betclic", (3.5, 3.3, 3.6))
     assert all(c["label"] != "Résultat : HOME" for c in proches.nearest(Q, EV, NOW)["liste"])
-    assert proches.nearest([], EV, NOW) == {"liste": [], "comparés": 0, "positifs": 0}
+    assert proches.nearest([], EV, NOW) == {"liste": [], "comparés": 0, "positifs": 0, "joueurs": 0}
+
+
+def player(ev, value, verdict, odds=3.2, name="Kylian Mbappé"):
+    return {"event": ev, "match": f"H{ev} – A{ev}", "league": "soccer_epl", "start": EV[ev]["start"].isoformat(), "market": "ANYTIME_GOALSCORER",
+            "outcome": "p:mbappe", "label": "Buteur", "player": name, "book_name": "Winamax", "odds": odds, "fair": round(odds / (1 + value), 2),
+            "prob": round((1 + value) / odds, 4), "value": value, "p_stats": 0.4, "p_cotes": 0.3, "verdict": verdict, "others": {}}
+
+
+def test_good_player_bets_join_the_list(tmp_path):
+    Q = q("m1", "ps3838", (2.0, 3.6, 4.0)) + q("m1", "betclic", (2.05, 3.3, 3.6)) + q("m2", "ps3838", (1.5, 4.5, 7.0)) + q("m2", "unibet-fr", (1.42, 4.2, 6.0))
+    P = [player("m3", 0.06, "limite"), player("m2", 0.09, "rentable", name="Erling Haaland"), player("m1", 0.20, "cher"), player("m1", -0.02, "cher")]
+    r = proches.nearest(Q, EV, NOW, players=P)
+    assert [(c["event"], c.get("kind")) for c in r["liste"]] == [("m2", "joueur"), ("m3", "joueur"), ("m1", None)]       # un par match, le mieux noté
+    assert r["liste"][0]["label"] == "Erling Haaland, buteur" and r["joueurs"] == 2 and r["comparés"] == 6
+    from valuebet import db
+    con = db.connect(str(tmp_path / "p.db"))
+    proches.record(con, r["liste"])
+    assert [x["event"] for x in db.rows(con, "SELECT event FROM c_proches")] == ["m1"]         # les paris joueurs se règlent ailleurs
+    json.dumps(r)

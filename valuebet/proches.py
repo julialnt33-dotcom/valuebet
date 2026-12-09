@@ -18,8 +18,10 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS c_proches (event TEXT, label TEXT, start 
 MIN_ODDS, MAX_ODDS, SUSPECT = 1.15, 15.0, 0.12        # au-delà de +12 % : presque toujours un pari défini autrement
 
 
-def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), limit: int = 5) -> dict:
-    """{"liste": [...], "comparés": n, "positifs": n}. Un pari par match ; `skip` : (match, pari) déjà dans « À jouer »."""
+def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), limit: int = 5, players: list = ()) -> dict:
+    """{"liste": [...], "comparés": n, "positifs": n}. Un pari par match ; `skip` : (match, pari) déjà dans « À jouer ».
+    `players` : classement Joueurs. Un pari joueur qui paie plus que le risque (verdict rentable ou limite) entre dans la
+    liste s'il est mieux noté que les autres ; sa chance vient de ses statistiques et des cotes sans marge, pas de Pinnacle."""
     live = [q for q in quotes if q.event in events and events[q.event]["start"] > now]
     key = lambda q: (q.event, q.market, q.period, q.line, q.outcome)
     sharp = [q for q in live if q.book == board_engine.SHARP]
@@ -38,19 +40,27 @@ def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), 
             rows.append({"event": k[0], "match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(), "label": q.label,
                          "market": k[1], "period": k[2], "line": k[3], "outcome": k[4], "book_name": BOOKS[q.book], "odds": q.odds, "fair_odds": round(1 / p, 2), "prob": round(p, 4), "value": round(v, 4),
                          "others": {BOOKS[b]: x.odds for b, x in O.items() if b != q.book}, "fetched_at": q.fetched_at})
+    for c in players or ():
+        if c["verdict"] in ("rentable", "limite") and MIN_ODDS <= c["odds"] <= MAX_ODDS and datetime.fromisoformat(c["start"]) > now:
+            rows.append({"kind": "joueur", "event": c["event"], "match": c["match"], "league": c["league"], "start": c["start"],
+                         "label": f"{c['player']}, {c['label'].lower()}", "market": c["market"], "period": "FULL_TIME", "line": "", "outcome": c["outcome"],
+                         "book_name": c["book_name"], "odds": c["odds"], "fair_odds": c["fair"], "prob": c["prob"], "value": c["value"],
+                         "p_stats": c["p_stats"], "p_cotes": c["p_cotes"], "verdict": c["verdict"], "others": c["others"]})
     rows.sort(key=lambda r: -r["value"])
     out, seen = [], set()
     for r in rows:
         if r["event"] not in seen and (r["event"], r["label"]) not in skip and len(out) < limit:
             seen.add(r["event"])
             out.append(r)
-    return {"liste": out, "comparés": len(rows), "positifs": sum(r["value"] > 0 for r in rows)}
+    pin = [r for r in rows if r.get("kind") != "joueur"]
+    return {"liste": out, "comparés": len(pin), "positifs": sum(r["value"] > 0 for r in pin), "joueurs": len(rows) - len(pin)}
 
 
 def record(con, rows: list[dict]) -> None:
     con.executescript(SCHEMA)
     con.executemany("INSERT OR IGNORE INTO c_proches(event, label, start, market, period, line, outcome) VALUES(?,?,?,?,?,?,?)",
-                    [(r["event"], r["label"], r["start"], r["market"], r["period"], r["line"], r["outcome"]) for r in rows])
+                    [(r["event"], r["label"], r["start"], r["market"], r["period"], r["line"], r["outcome"]) for r in rows
+                     if r.get("kind") != "joueur"])             # les paris joueurs sont réglés avec le classement Joueurs
     con.commit()
 
 

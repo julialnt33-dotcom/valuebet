@@ -483,3 +483,24 @@ def test_stat_picks_flags_are_real_booleans():
                             {"e": MP()}, None, now, lambda sel: np.float64(0.40))
     got = json.loads(json.dumps(out, default=str))[0]
     assert got["market_agrees"] is False and got["wild"] is False and got["rank"] == 1
+
+
+def test_zero_learned_weight_does_not_stop_the_pass():
+    """Poids appris « marché » = 0 (nuit du 9 décembre 2026) : un pari sans Pinnacle ne doit pas faire planter le passage."""
+    events, quotes = {}, []
+    for n in range(4):
+        eid, q = _ev(n, (2.0, 3.4, 3.8), (2.02, 3.3, 3.7), (1.98, 3.35, 3.9), (2.08, 3.55, 3.95))
+        events[eid] = {"home": f"A{n}", "away": f"B{n}", "start": NOW + timedelta(days=1), "league": "soccer_epl"}
+        quotes += [x for x in q if x.book != "ps3838"]
+    for w in ({"w_sharp": 0.9, "w_model": 0.1, "w_cons": 0.0}, {"w_sharp": 0.0, "w_model": 0.0, "w_cons": 0.0}):
+        assert be.evaluate(quotes, events, {}, NOW, dict(w)) is not None
+
+
+def test_stats_cover_one_match_day():
+    from valuebet.stats_picks import match_day
+    now = datetime(2026, 12, 9, 8, 0)                       # 9 h à Paris
+    ev = {k: {"start": s} for k, s in (("matin", datetime(2026, 12, 9, 7, 0)), ("soir", datetime(2026, 12, 9, 20, 0)),
+                                       ("minuit", datetime(2026, 12, 9, 23, 30)), ("vendredi", datetime(2026, 12, 11, 19, 45)))}
+    assert match_day(ev, now) == ({"soir": ev["soir"]}, "2026-12-09")      # 23 h 30 UTC : déjà le 10 à Paris
+    assert match_day(ev, datetime(2026, 12, 9, 20, 30)) == ({"minuit": ev["minuit"]}, "2026-12-10")
+    assert match_day(ev, datetime(2026, 12, 10, 0, 0))[1] == "2026-12-11" and match_day({}, now) == ({}, None)
