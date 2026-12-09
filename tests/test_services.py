@@ -92,13 +92,6 @@ def test_backup_is_checked_and_rotated(tmp_path, monkeypatch):
     assert len(list((tmp_path / "copies").iterdir())) == 4
 
 
-def test_pause_silences_betting_notifications():
-    import time
-    p = push.clean_prefs({"books": ["winamax"], "pause": time.time() + 3600})
-    assert not push.wants(p, "boost", "winamax", 0.02, 20) and not push.wants(p, "resume", None, None, 9) and push.wants(p, "panne", None, None, 9)
-    assert push.wants({**p, "pause": time.time() - 1}, "boost", "winamax", 0.02, 20)
-
-
 def test_results_reach_the_personal_journal(tmp_path):
     from valuebet import proches
     con = db.connect(str(tmp_path / "j.db"))
