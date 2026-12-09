@@ -1,0 +1,38 @@
+# Bilan de santé, lancé à la main : lit la copie en ligne de la base, ne publie rien et n'envoie aucune notification.
+# Le journal (public) ne montre que des totaux, des âges et des noms de championnats (valuebet/sante.py).
+name: Bilan de santé
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: sante
+jobs:
+  bilan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-cloud.txt
+      - run: pip install -q -r requirements-cloud.txt
+      - name: Copie en ligne de la base
+        run: |
+          mkdir -p live
+          git fetch -q --depth=1 origin live
+          git --work-tree=live checkout FETCH_HEAD -- state.enc && git reset -q
+          echo "LIVE_AT=$(git log -1 --format=%cI FETCH_HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v5
+        with:
+          path: data/history
+          key: historique-x
+          restore-keys: historique-
+      - name: Bilan
+        env:
+          PULSESCORE_KEY: ${{ secrets.PULSESCORE_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          FOOTBALL_DATA_KEY: ${{ secrets.FOOTBALL_DATA_KEY }}
+        run: python -m valuebet.sante 2>&1 | grep -v "Warning\|warnings.warn"
