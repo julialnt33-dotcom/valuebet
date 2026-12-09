@@ -72,6 +72,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_events (id TEXT PRIMARY KEY, league TEXT, home TEXT, away TEXT, start TEXT, radar TEXT);
 CREATE TABLE IF NOT EXISTS c_quotes (event TEXT, book TEXT, market TEXT, period TEXT, line TEXT, outcome TEXT,
   label TEXT, odds REAL, fetched_at TEXT, PRIMARY KEY (event, book, market, period, line, outcome));
+CREATE TABLE IF NOT EXISTS c_notifs (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, title TEXT, body TEXT, kind TEXT, tag TEXT);
 CREATE TABLE IF NOT EXISTS c_picks (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, event TEXT, match TEXT,
   league TEXT, start TEXT, market TEXT, label TEXT, book TEXT, odds REAL, prob REAL, value REAL, stake_pct REAL,
   confidence TEXT, boost INTEGER, kind TEXT, notified INTEGER DEFAULT 0, result TEXT, profit_pct REAL, settled_at TEXT,
@@ -682,21 +683,40 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
 
 def notify(title: str, body: str, priority: str = "high", con=None, tag: str | None = None, kind: str = "info",
            book: str | None = None, stake: float | None = None) -> bool:
-    """Notification de l'application ValueBet sur les appareils abonnés ; ntfy en secours s'il n'y en a aucun."""
+    """Notification de l'application ValueBet sur les appareils abonnés ; ntfy en secours s'il n'y en a aucun.
+    Chaque notification envoyée est gardée (`c_notifs`) et relisible dans « À jouer » : une notification touchée disparaît
+    du téléphone, et le site n'a le nouveau pari qu'une à deux minutes plus tard (publication en fin de passage)."""
+    sent = False
     if con is not None and push.count(con):
         site = os.environ.get("SITE_URL")
-        if push.send(con, title, body, url=(site + "#play") if site else None, tag=tag, kind=kind, book=book, stake=stake):
-            return True
+        sent = bool(push.send(con, title, body, url=(site + "#play") if site else None, tag=tag, kind=kind, book=book, stake=stake))
     url = os.environ.get("NTFY_URL")
-    if not url:
-        return False
+    if not sent and url:
+        try:
+            requests.post(url, data=body.encode("utf-8"), timeout=20,
+                          params={"title": title, "priority": priority, "tags": "soccer",
+                                  **({"click": os.environ["SITE_URL"]} if os.environ.get("SITE_URL") else {})})
+            sent = True
+        except Exception:
+            pass
+    if sent and con is not None and kind != "test":
+        try:
+            con.execute("CREATE TABLE IF NOT EXISTS c_notifs (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, title TEXT, body TEXT, kind TEXT, tag TEXT)")
+            con.execute("INSERT INTO c_notifs(at, title, body, kind, tag) VALUES(?,?,?,?,?)", (utcnow().isoformat(), title, body, kind, tag))
+            con.execute("DELETE FROM c_notifs WHERE at < ?", ((utcnow() - timedelta(days=7)).isoformat(),))
+            con.commit()
+        except Exception:
+            log.exception("Historique des notifications")
+    return sent
+
+
+def recent_notifs(con, now: datetime, hours: int = 48, n: int = 30) -> list[dict]:
+    """Notifications envoyées ces dernières heures, la plus récente d'abord (relisibles sur le site)."""
     try:
-        requests.post(url, data=body.encode("utf-8"), timeout=20,
-                      params={"title": title, "priority": priority, "tags": "soccer",
-                              **({"click": os.environ["SITE_URL"]} if os.environ.get("SITE_URL") else {})})
-        return True
+        return db.rows(con, "SELECT at, title, body, kind FROM c_notifs WHERE at >= ? ORDER BY id DESC LIMIT ?",
+                       ((now - timedelta(hours=hours)).isoformat(), n))
     except Exception:
-        return False
+        return []
 
 
 def _fr(x: float, d: int = 2) -> str:
@@ -928,8 +948,7 @@ def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict],
             continue
         known = db.rows(con, "SELECT book FROM c_picks WHERE event=? AND label=?", (c["event"], c["label"]))
         if known:
-            if any(k["book"] == c["book"] for k in known):
-                out.append(dict(c, stake_pct=TRY_STAKE))          # déjà proposé : reste affiché
+            out.append(dict(c, stake_pct=TRY_STAKE))              # déjà proposé (ici ou ailleurs) : reste affiché, sans nouvelle notification
             continue
         if used >= TRY_PER_DAY:
             continue
@@ -948,6 +967,19 @@ def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict],
                           "Avantage non confirmé par le marché : petite mise seulement."])
         notify(f"À tenter sur {c['book_name']} : 0,5 % de ta bankroll", body, con=con, tag=f"{c['event']}|{c['label']}|{c['book']}"[:60],
                kind="pari", book=c["book"], stake=TRY_STAKE)
+    # un pari notifié reste visible jusqu'au coup d'envoi, même s'il ne passe plus (cote ou chances qui bougent, autre jour
+    # de match dans Stats) : sinon la notification renvoie vers un pari introuvable
+    shown = {(c["event"], c["label"]) for c in out} | set(played)
+    day = lambda x: datetime.fromisoformat(x).replace(tzinfo=timezone.utc).astimezone(_paris()).date()
+    checked = {day(c["start"]) for c in top}            # jours de match que Stats vient de revérifier
+    for r in db.rows(con, "SELECT * FROM c_picks WHERE kind='tenter' AND notified=1 AND start > ? ORDER BY start", (now.isoformat(),)):
+        if (r["event"], r["label"]) in shown:
+            continue
+        shown.add((r["event"], r["label"]))
+        out.append({"event": r["event"], "label": r["label"], "match": r["match"], "league": r["league"], "start": r["start"],
+                    "book": r["book"], "book_name": board_engine.NAMES.get(r["book"], r["book"]), "odds": r["odds"], "prob": r["prob"],
+                    "value": r["value"], "stake_pct": TRY_STAKE, "proposed_at": r["created_at"], "still": False,
+                    "checked": day(r["start"]) in checked})
     con.commit()
     return out, st
 
@@ -1018,6 +1050,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "tenter": res.get("tenter", []), "tenter_bilan": res.get("tenter_bilan", {}),
+            "notifs": recent_notifs(con, utcnow()),
             "top": res.get("top", []), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),

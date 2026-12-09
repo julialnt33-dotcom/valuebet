@@ -409,6 +409,40 @@ function statBlock(){
   h += `<details class="more"><summary>Comment ce classement est calculé</summary>${how}</details>`;
   return h + statBilan();
 }
+// Notifications : touchée, une notification disparaît du téléphone, et le site n'a le nouveau pari qu'une à deux minutes
+// plus tard (il est publié en fin de passage). Le service worker garde chaque notification reçue (cache « vb-notifs »),
+// le serveur aussi (DATA.notifs) : on peut toujours les relire ici.
+let NOTIFS_LOCAL=[], fastReload=null;
+async function readLocalNotifs(){
+  try{ const c=await caches.open("vb-notifs"), r=await c.match("notifs.json"); NOTIFS_LOCAL = r ? await r.json() : []; }catch(e){ NOTIFS_LOCAL=[]; }
+}
+function allNotifs(){
+  const seen=new Set(), out=[];
+  for(const n of [...NOTIFS_LOCAL, ...((DATA&&DATA.notifs)||[])]){
+    const k=(n.title||"")+"|"+(n.body||"");
+    if(!n.at || seen.has(k) || Date.now()-dt(n.at) > 48*3600e3) continue;
+    seen.add(k); out.push(n);
+  }
+  return out.sort((a,b)=>dt(b.at)-dt(a.at));
+}
+const notifText = n => `<b>${esc(n.title)}</b><br>${esc(n.body).replace(/\n/g,"<br>")}`;
+function lastNotif(){
+  const n=allNotifs()[0];
+  if(!n || Date.now()-dt(n.at) > 30*60e3) return "";
+  const late = DATA.generated_at && dt(n.at) > dt(DATA.generated_at);
+  if(late && !fastReload) fastReload = setTimeout(()=>{ fastReload=null; load(); }, 20000);
+  return `<div class="empty slim" style="margin:0 0 18px"><h2>Notification reçue ${ago(n.at)}</h2><p style="color:inherit">${notifText(n)}</p>${late
+    ? `<p style="margin-top:8px">Le site se met à jour : ce pari apparaîtra sur cette page d'ici une à deux minutes.</p>` : ""}</div>`;
+}
+function notifsBlock(){
+  const L=allNotifs();
+  if(!L.length) return "";
+  return `<details class="more"><summary>Notifications des dernières 48 h (${L.length})</summary>`+
+    L.map(n=>`<p class="note" style="margin:0 0 14px">${when(n.at)}<br>${notifText(n)}</p>`).join("")+`</details>`;
+}
+if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e=>{
+  if(e.data && e.data.type==="notif") readLocalNotifs().then(()=>{ if(DATA && !locked) render(); });
+});
 function tryBlock(){       // petite mise : avantage selon nos stats, non contredit par Pinnacle, pas confirmé par le marché
   const T=DATA.tenter||[], S=DATA.tenter_bilan||{};
   const rec = S.réglés ? ` Déjà ${plural(S.réglés,"pari")} réglé${S.réglés>1?"s":""} : ${S.gagnés} gagné${S.gagnés>1?"s":""}, rendement ${spct(S.rendement)}.` : " Aucun encore réglé.";
@@ -422,7 +456,15 @@ function tryBlock(){       // petite mise : avantage selon nos stats, non contre
         <div class="facts"><span>Selon nos stats <b>${spct(c.value)}</b></span><span>Selon Pinnacle <b>${spct(c.odds*c.pinnacle-1)}</b></span><span>Chance <b>${pct(c.prob)}</b></span><span>Pas sous <b>${num(1.03/c.prob)}</b></span></div></div>
       ${did({src:"À tenter",event:c.event,rk:c.label,match:c.match,label:frLabel(c.label),start:c.start,book:c.book_name,odds:c.odds,pct:c.stake_pct},1)}
       <div class="why"><div>Chance selon nos stats : ${pct(c.prob)}, ${pct(c.prob_low)} en supposant qu'elles se trompent un peu. Selon Pinnacle : ${pct(c.pinnacle)}.</div><div>${esc(LG[c.league]||"")}. Type de pari : ${esc(c.type)}.</div></div></article>`; };
-  return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Nos statistiques y voient un avantage net, mais Pinnacle, plus précis, ne le confirme pas (il les donne perdants de 8 % au plus) : mise fixe de 0,5 % de ta bankroll.${rec} Ils s'arrêtent seuls si le rendement passe sous −10 % après 40 paris.</p>` + T.map(one).join("");
+  const old=c=>`<article class="slip" tabindex="0"${c.checked?' style="opacity:.8"':""}>
+      <div class="face"><div><div class="when">${esc(c.match)}<br>${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div><div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div></div>
+      <div class="perf"></div>
+      <p style="margin:0;padding:14px 20px 14px;font-size:15px;line-height:1.4">${c.checked
+        ? `<b>Plus conseillé.</b> Proposé ${when(c.proposed_at)}, il ne passe plus nos critères : la cote ou nos chances ont bougé. Ne le joue pas si ce n'est pas déjà fait.`
+        : `Proposé ${when(c.proposed_at)} à ${num(c.odds)}, mise fixe de 0,5 % de ta bankroll (pas sous ${num(1.03/c.prob)}). Nos stats le revérifieront le jour du match.`}
+        Si tu l'as joué, il reste suivi dans Progrès.</p>
+      ${did({src:"À tenter",event:c.event,rk:c.label,match:c.match,label:frLabel(c.label),start:c.start,book:c.book_name,odds:c.odds,pct:c.stake_pct},1)}</article>`;
+  return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Nos statistiques y voient un avantage net, mais Pinnacle, plus précis, ne le confirme pas (il les donne perdants de 8 % au plus) : mise fixe de 0,5 % de ta bankroll.${rec} Ils s'arrêtent seuls si le rendement passe sous −10 % après 40 paris.</p>` + T.map(c=>c.still===false?old(c):one(c)).join("");
 }
 const PV = {rentable:["up","Rentable"], limite:["boost","Limite"], cher:["down","Trop cher"]};
 function rowPlayer(c){
@@ -495,14 +537,14 @@ function render(){
   else {
     const list = DATA[view]||[], bl = view==="play" ? playBoosts() : [];
     h += LEAD[view]();
-    if(view==="play") h += `<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>` + mineStrip();
+    if(view==="play") h += lastNotif() + `<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>` + mineStrip();
     h += bl.map(b=>boostCard(b,"Cote boostée")).join("");
     if(!list.length && !bl.length){
       h += view==="play"
         ? `<div class="empty slim"><h2>Rien à jouer pour l'instant</h2><p>Aucun pari ne mérite ${num(((DATA.min_stake)||0.01)*100,0)} % de ta bankroll. Tu seras notifié dès qu'il y en a un.${DATA.small?` ${DATA.small} pari${DATA.small>1?"s":""} plus petit${DATA.small>1?"s":""} ${DATA.small>1?"ont été écartés":"a été écarté"}.`:""}</p></div>`
         : `<div class="empty"><h2>Liste vide</h2><p>Elle se remplit au prochain relevé des cotes.</p></div>`;
     } else h += list.map(slip).join("");
-    if(view==="play") h += tryBlock() + historyBlock();
+    if(view==="play") h += tryBlock() + notifsBlock() + historyBlock();
   }
   h += `<footer>Touchez un pari pour voir le détail du calcul. ${esc(DATA.attribution||"")}<br>
     Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.
@@ -1097,7 +1139,7 @@ function lockScreen(){
 async function relock(){ memKey=null; await store("readwrite", s=>s.delete("key")).catch(()=>{}); DATA=null; locked=true; render(); window.scrollTo(0,0); }
 
 async function load(){
-  try{ DATA = await getData(); show(); }
+  try{ await readLocalNotifs(); DATA = await getData(); show(); }
   catch(e){ $("#upd").textContent = "Hors connexion"; if(!$("#lock")) render(); }
 }
 function show(){
@@ -1106,7 +1148,7 @@ function show(){
   const c = DATA.status?.["dernières cotes"];
   applyResults();
   $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
-  $("#n-play").textContent = (DATA.play||[]).length + playBoosts().length + (DATA.tenter||[]).length;
+  $("#n-play").textContent = (DATA.play||[]).length + playBoosts().length + (DATA.tenter||[]).filter(c=>c.still!==false).length;
   $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
   $("#n-statpicks").textContent = (DATA.top || (DATA.statpicks||[]).filter(c=>!c.wild)).length;
   if(!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost,.filt,#sync"))) render();      // ne pas effacer une saisie
