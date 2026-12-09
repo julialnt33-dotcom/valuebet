@@ -108,6 +108,24 @@ def pending(con, now: datetime) -> list[str]:
     return out or ["aucun pari passé"]
 
 
+def notifications(con, now: datetime) -> list[str]:
+    """Notifications des 12 dernières heures : type, heure de Paris, bookmaker, délai avant le match (sans le pari)."""
+    from zoneinfo import ZoneInfo
+    paris = lambda s: (_dt(s) or now).replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Paris")).strftime("%d/%m %H:%M")
+    since, have, out = (now - timedelta(hours=12)).isoformat(), _tables(con), []
+    if "c_picks" in have:
+        for r in db.rows(con, "SELECT created_at, kind, book, start, notified FROM c_picks WHERE created_at >= ? ORDER BY created_at", (since,)):
+            out.append(f"{paris(r['created_at'])} pari {r['kind']} {r['book']} (match dans {_age(_dt(r['start']) or now, r['created_at'])}, notifié {r['notified']})")
+    if "c_boosts" in have:
+        for r in db.rows(con, "SELECT sent_at, book, start, verdict, dropped, gone_at FROM c_boosts WHERE sent_at >= ? ORDER BY sent_at", (since,)):
+            out.append(f"{paris(r['sent_at'])} cote boostée {r['book']} (match dans {_age(_dt(r['start']) or now, r['sent_at'])}, verdict {r['verdict']}, "
+                       f"« trop tard » envoyé {r['dropped']}, retirée {'oui à ' + paris(r['gone_at']) if r['gone_at'] else 'non'})")
+    if "c_subs" in have:
+        for r in db.rows(con, "SELECT last_ok, fails FROM c_subs"):
+            out.append(f"appareil abonné : dernière notification reçue par le service {paris(r['last_ok']) if r['last_ok'] else 'jamais'}, échecs {r['fails']}")
+    return out or ["aucune notification"]
+
+
 def today(con, now: datetime) -> list[str]:
     """Ce que donneraient Stats, « À jouer » et « À tenter » maintenant, sans notifier."""
     from valuebet import board_engine, implied, joueurs, learning, membres, stats_picks
@@ -151,7 +169,7 @@ def today(con, now: datetime) -> list[str]:
 
 def report(con, now: datetime) -> list[str]:
     lines = []
-    for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending),
+    for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications),
                         ("Paris du jour", today)):
         lines.append(f"== {title}")
         try:
