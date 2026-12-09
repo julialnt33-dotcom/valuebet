@@ -352,6 +352,8 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                 parts = [(x, wm if n == "modèle" else w, n) for x, w, n in parts if n != "modèle" or wm > 1e-6]
             if not parts:
                 continue
+            # un poids appris peut valoir 0 (ex. « marché » quand Pinnacle est là) : seul, l'avis compte quand même
+            parts = [x for x in parts if x[1] > 0] or [(x, 1.0, n) for x, _, n in parts]
             ws = sum(w for _, w, _ in parts)
             z = sum(w * math.log(x / (1 - x)) for x, w, _ in parts) / ws
             p = 1 / (1 + math.exp(-z))

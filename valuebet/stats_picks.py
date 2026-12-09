@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from .board_engine import SHARP, TARGETS
 from .oddsmaker.tracker import group
@@ -67,6 +68,17 @@ def _growth(p: float, odds: float) -> float:
     if f <= 0:
         return -1.0
     return p * math.log1p(f * (odds - 1)) + (1 - p) * math.log1p(-f)
+
+
+def match_day(events: dict, now: datetime) -> tuple[dict, str | None]:
+    """Matchs du jour (heure de Paris) pas encore commencés. Quand il n'en reste plus, ceux du prochain jour de match."""
+    paris = ZoneInfo("Europe/Paris")
+    day = lambda d: d.replace(tzinfo=timezone.utc).astimezone(paris).date()
+    left = {k: e for k, e in events.items() if e["start"] > now + timedelta(minutes=5)}
+    if not left:
+        return {}, None
+    d = min(day(e["start"]) for e in left.values())
+    return {k: e for k, e in left.items() if day(e["start"]) == d}, d.isoformat()
 
 
 def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_ref=None, limit: int = TOP) -> list[dict]:

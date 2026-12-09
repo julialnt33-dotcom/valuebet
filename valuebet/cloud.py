@@ -880,7 +880,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "proches": res.get("proches"), "history": recent,
-            "statpicks": res.get("statpicks", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
+            "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
@@ -1055,6 +1055,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     # 6-7. calcul (avec ce qui a été appris), suivi, notifications à partir de 1 % de bankroll
     res = compute(con, idx, learning.Learner(learn))
     om_events, om_mps, om_quotes, om_imps = res.pop("_om")
+    day_events, res["jour"] = stats_picks.match_day(om_events, utcnow())      # onglet Stats : les matchs du jour seulement
     om_pub = []
     try:
         om_only = {k: v for k, v in om_mps.items() if not hasattr(v, "elo")}   # l'auto-contrôle juge OddsMaker seul
@@ -1078,7 +1079,7 @@ def run(out: Path, live: dict | None = None) -> dict:
                 p = implied.derived((om_imps or {}).get(sel[0]), sharp_ev[sel[0]], *sel[1:])
             return p
         s_fix = float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0)
-        res["statpicks"] = stats_picks.picks(om_quotes, om_events, om_stretch.apply(con, om_events, s_fix, om_mps),
+        res["statpicks"] = stats_picks.picks(om_quotes, day_events, om_stretch.apply(con, om_events, s_fix, om_mps),
                                              om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
                                              utcnow(), sharp_ref)
         status["étapes"]["selon les stats"] = len(res["statpicks"])
@@ -1106,7 +1107,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         log.exception("Cotes boostées en échec")
         res["boosts"] = []
     try:            # buteurs et décisifs : statistiques des joueurs face aux cotes
-        res["joueurs"], status["joueurs"] = joueurs.run(con, om_quotes, om_events, om_imps, all_mps, utcnow())
+        res["joueurs"], status["joueurs"] = joueurs.run(con, om_quotes, day_events, om_imps, all_mps, utcnow())
     except Exception:
         log.exception("Classement des joueurs en échec")
         res["joueurs"] = []
