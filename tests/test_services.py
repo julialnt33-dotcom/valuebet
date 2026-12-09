@@ -1,7 +1,7 @@
 """Réglages des notifications, résumé du matin, gardien, sauvegarde."""
 import json
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -127,3 +127,43 @@ def test_past_bets_listed_once_played(tmp_path):
     assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "C – D", None), ("play", "M – N", 0), ("stats", "E – F", 0), ("top5", "I – J", 1), ("top5", "O – P", 1)]
     assert next(x for x in P if x["m"] == "C – D").get("nv") == 1            # match joué, résultat impossible à vérifier : affiché quand même
     assert next(x for x in P if x["t"] == "joueurs")["l"] == "Kylian Mbappé, buteur" and next(x for x in P if x["t"] == "play" and x["r"] == 1)["b"] == "Winamax"
+
+
+def test_matches_outside_the_league_are_removed(tmp_path):
+    import pandas as pd
+    from valuebet import membres
+    from valuebet.boards import EventIndex
+    con = db.connect(str(tmp_path / "m.db"))
+    con.executescript(cloud.SCHEMA)
+    clubs = ["Arsenal", "Chelsea", "Liverpool", "Man City", "Man United", "Nott'm Forest", "Tottenham", "Newcastle", "Everton", "Fulham",
+             "Brentford", "Brighton", "Wolves", "West Ham", "Aston Villa", "Crystal Palace", "Bournemouth", "Leeds", "Sunderland", "Burnley"]
+    df = pd.DataFrame([{"date": pd.Timestamp("2026-09-01") + pd.Timedelta(days=i), "home": h, "away": clubs[(i + 1) % 20]} for i, h in enumerate(clubs)])
+    now = datetime(2026, 12, 9, 12)
+    idx = EventIndex()
+    for i, (h, a, d) in enumerate((("Arsenal", "Nottingham F.", 1), ("Sliema", "Floriana", 1), ("Arsenal", "Bolton Wanderers", 2), ("Shakhtar Donetsk", "Dynamo Kiev", -2))):
+        start = (now + timedelta(days=d)).isoformat()
+        con.execute("INSERT INTO c_events(id, league, home, away, start) VALUES(?,?,?,?,?)", (f"e{i}", "soccer_epl", h, a, start))
+        idx.events[f"e{i}"] = {"home": h, "away": a, "league": "soccer_epl", "start": datetime.fromisoformat(start)}
+    con.execute("INSERT INTO c_quotes(event, book, market, period, line, outcome, label, odds, fetched_at) VALUES('e1','betclic','MATCH_RESULT','FULL_TIME','','HOME','1',2,?)", (now.isoformat(),))
+    con.execute("INSERT INTO c_picks(event, match, label, book, odds, stake_pct, start) VALUES('e3','S – D','1','betclic',2,0.01,?)", ((now - timedelta(days=2)).isoformat(),))
+    assert membres.purge(con, idx, now, load=lambda code: df) == {"soccer_epl": 3}
+    assert sorted(idx.events) == ["e0", "e3"] and [r["id"] for r in db.rows(con, "SELECT id FROM c_events ORDER BY id")] == ["e0", "e3"]
+    assert not db.rows(con, "SELECT * FROM c_quotes") and db.rows(con, "SELECT result FROM c_picks")[0]["result"] == "non vérifiable"
+    assert membres.teams(con, "soccer_uefa_champs_league", now) is None                                    # coupes : jamais filtrées
+    small = df.head(5)
+    con.execute("DELETE FROM kv")
+    assert membres.teams(con, "soccer_epl", now, load=lambda code: small) is None                         # liste pas sûre : rien n'est filtré
+
+
+def test_results_come_from_football_data_org(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "f.db"))
+    con.executescript(cloud.SCHEMA)
+    monkeypatch.setenv("FOOTBALL_DATA_KEY", "k")
+    now = cloud.utcnow()
+    start = (now - timedelta(hours=5)).replace(microsecond=0)
+    con.execute("INSERT INTO c_events(id, league, home, away, start) VALUES('e','soccer_uefa_champs_league','Liverpool','Porto',?)", (start.isoformat(),))
+    calls = []
+    body = {"matches": [{"homeTeam": {"name": "Liverpool FC"}, "awayTeam": {"name": "FC Porto"}, "utcDate": start.isoformat() + "Z",
+                         "score": {"fullTime": {"home": 2, "away": 1}, "halfTime": {"home": 1, "away": 0}}}]}
+    monkeypatch.setattr(cloud.requests, "get", lambda url, **k: calls.append(url) or type("R", (), {"status_code": 200, "json": lambda s: body})())
+    assert cloud.final_scores(con, {"e"}) == {"e": (2, 1, 1, 0)} and cloud.final_scores(con, {"e"}) == {"e": (2, 1, 1, 0)} and len(calls) == 1

@@ -30,7 +30,7 @@ def test_best_price_against_pinnacle():
 def test_suspicious_gap_is_left_out():
     Q = q("m1", "ps3838", (2.0, 3.6, 4.0)) + q("m1", "betclic", (3.5, 3.3, 3.6))
     assert all(c["label"] != "Résultat : HOME" for c in proches.nearest(Q, EV, NOW)["liste"])
-    assert proches.nearest([], EV, NOW) == {"liste": [], "comparés": 0, "positifs": 0, "joueurs": 0}
+    assert proches.nearest([], EV, NOW) == {"liste": [], "comparés": 0, "positifs": 0, "joueurs": 0, "écartés": 0}
 
 
 def player(ev, value, verdict, odds=3.2, name="Kylian Mbappé", low=None):
@@ -52,3 +52,18 @@ def test_good_player_bets_join_the_list(tmp_path):
     assert sorted(x["event"] for x in db.rows(con, "SELECT event FROM c_proches")) == ["m1", "m2", "m3"]     # paris joueurs gardés pour Progrès
     assert proches.settle(con, {e: (1, 0, 0, 0) for e in ("m1", "m2", "m3")}, NOW + timedelta(days=1)) == 1         # eux se règlent avec Joueurs
     json.dumps(r)
+
+
+def test_five_never_contradict_the_stats_tab():
+    Q = q("m1", "ps3838", (2.0, 3.6, 4.0)) + q("m1", "betclic", (2.05, 3.3, 3.6)) + q("m2", "ps3838", (1.5, 4.5, 7.0)) + q("m2", "unibet-fr", (1.46, 4.3, 6.5))
+    base = [(c["event"], c["outcome"]) for c in proches.nearest(Q, EV, NOW)["liste"]]
+    assert ("m1", "HOME") in base
+    stats = [{"event": "m1", "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "AWAY"}]      # Stats : l'extérieur gagne
+    r = proches.nearest(Q, EV, NOW, stats=stats)
+    assert all(c["event"] != "m1" or c["outcome"] == "AWAY" for c in r["liste"]) and r["écartés"] >= 1
+    low = lambda c: 0.30 if (c["event"], c["outcome"]) == ("m1", "HOME") else None                             # nos stats : 30 % pour une cote de 2,05
+    r = proches.nearest(Q, EV, NOW, model=low)
+    assert ("m1", "HOME") not in [(c["event"], c["outcome"]) for c in r["liste"]]
+    ok = lambda c: 0.50 if (c["event"], c["outcome"]) == ("m1", "HOME") else None
+    c = next(c for c in proches.nearest(Q, EV, NOW, model=ok)["liste"] if (c["event"], c["outcome"]) == ("m1", "HOME"))
+    assert c["p_model"] == 0.5

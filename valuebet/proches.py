@@ -18,7 +18,18 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS c_proches (event TEXT, label TEXT, start 
 MIN_ODDS, MAX_ODDS, SUSPECT = 1.15, 15.0, 0.12        # au-delà de +12 % : presque toujours un pari défini autrement
 
 
-def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), limit: int = 5, players: list = ()) -> dict:
+MODEL_FLOOR = -0.05        # nos statistiques jugent ce pari nettement trop cher : il ne figure pas parmi les 5
+
+
+def clash(r: dict, stats: list) -> bool:
+    """L'onglet Stats conseille, sur le même match et le même type de pari, une autre issue (ex. : Porto gagnant contre
+    Liverpool gagnant). Montrer les deux serait incohérent (remarque de l'utilisateur, 9 décembre 2026)."""
+    return any(s["event"] == r["event"] and s["market"] == r["market"] and s["period"] == r["period"]
+               and (s["line"], s["outcome"]) != (r["line"], r["outcome"]) for s in stats)
+
+
+def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), limit: int = 5, players: list = (),
+            model=None, stats: list = ()) -> dict:
     """{"liste": [...], "comparés": n, "positifs": n}. Un pari par match ; `skip` : (match, pari) déjà dans « À jouer ».
     `players` : classement Joueurs. Un pari joueur qui paie plus que le risque (verdict rentable ou limite) peut y entrer ;
     sa chance vient de ses statistiques et des cotes sans marge, bien moins sûres que Pinnacle. Il est donc classé sur son
@@ -48,6 +59,15 @@ def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), 
                          "label": f"{c['player']}, {c['label'].lower()}", "market": c["market"], "period": "FULL_TIME", "line": "", "outcome": c["outcome"],
                          "book_name": c["book_name"], "odds": c["odds"], "fair_odds": c["fair"], "prob": c["prob"], "value": c["value"],
                          "p_stats": c["p_stats"], "p_cotes": c["p_cotes"], "verdict": c["verdict"], "others": c["others"], "value_low": c["value_low"]})
+    keep, n0 = [], len([r for r in rows if r.get("kind") != "joueur"])
+    for r in rows:              # cohérence avec l'onglet Stats : nos statistiques ne doivent pas contredire le pari
+        pm = model(r) if model and r.get("kind") != "joueur" else None
+        if pm:
+            r["p_model"] = round(pm, 4)
+        if clash(r, stats) or (pm and r["odds"] * pm - 1 < MODEL_FLOOR):
+            continue
+        keep.append(r)
+    rows = keep
     rows.sort(key=lambda r: -r.get("value_low", r["value"]))
     out, seen = [], set()
     for r in rows:
@@ -55,7 +75,7 @@ def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), 
             seen.add(r["event"])
             out.append(r)
     pin = [r for r in rows if r.get("kind") != "joueur"]
-    return {"liste": out, "comparés": len(pin), "positifs": sum(r["value"] > 0 for r in pin), "joueurs": len(rows) - len(pin)}
+    return {"liste": out, "comparés": len(pin), "positifs": sum(r["value"] > 0 for r in pin), "joueurs": len(rows) - len(pin), "écartés": n0 - len(pin)}
 
 
 def prepare(con) -> None:
