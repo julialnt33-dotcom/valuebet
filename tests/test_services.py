@@ -92,13 +92,6 @@ def test_backup_is_checked_and_rotated(tmp_path, monkeypatch):
     assert len(list((tmp_path / "copies").iterdir())) == 4
 
 
-def test_pause_silences_betting_notifications():
-    import time
-    p = push.clean_prefs({"books": ["winamax"], "pause": time.time() + 3600})
-    assert not push.wants(p, "boost", "winamax", 0.02, 20) and not push.wants(p, "resume", None, None, 9) and push.wants(p, "panne", None, None, 9)
-    assert push.wants({**p, "pause": time.time() - 1}, "boost", "winamax", 0.02, 20)
-
-
 def test_results_reach_the_personal_journal(tmp_path):
     from valuebet import proches
     con = db.connect(str(tmp_path / "j.db"))
@@ -110,3 +103,25 @@ def test_results_reach_the_personal_journal(tmp_path):
     con.execute("INSERT INTO c_boosts(book, title, text, odds, start, result) VALUES('winamax','t','x',2,?,1)", (start,))
     assert cloud.results(con, now) == {"paris": {"e2": {"BTTS": 0.5}}, "boosts": {"1": 1.0}}
     assert proches.settle(con, {"e1": (2, 1, 1, 0)}, now) == 1 and cloud.results(con, now)["paris"]["e1"] == {"Résultat : 1": 1}
+
+
+def test_past_bets_listed_once_played(tmp_path):
+    from valuebet import joueurs, proches, stats_track
+    con = db.connect(str(tmp_path / "pp.db"))
+    con.executescript(cloud.SCHEMA), boosts.prepare(con), con.executescript(stats_track.SCHEMA), con.executescript(joueurs.SCHEMA), proches.prepare(con)
+    now, old, soon = datetime(2026, 12, 9, 12), "2026-12-08T20:00:00", "2026-12-09T20:00:00"
+    con.execute("INSERT INTO c_picks(event, match, label, book, odds, prob, stake_pct, start, result) VALUES('a','A – B','BTTS','winamax',2,0.5,0.01,?,'gagné')", (old,))
+    con.execute("INSERT INTO c_picks(event, match, label, book, odds, prob, stake_pct, start, result) VALUES('b','C – D','BTTS','winamax',2,0.5,0.01,?,'non vérifiable')", (old,))
+    con.execute("INSERT INTO c_statpicks(event, label, book, match, start, odds, prob, wild, result) VALUES('c','Résultat : 1','betclic','E – F',?,1.8,0.6,0,0)", (old,))
+    con.execute("INSERT INTO c_statpicks(event, label, book, match, start, odds, prob, wild) VALUES('d','Résultat : 1','betclic','G – H',?,1.8,0.6,0)", (soon,))
+    con.execute("INSERT INTO c_joueurs(event, match, start, market, outcome, label, book, odds, prob, value, result) VALUES('e','I – J',?,'ANYTIME_GOALSCORER','p:x','Buteur : Kylian Mbappé','unibet-fr',3,0.36,0.08,1)", (old,))
+    con.execute("INSERT INTO c_joueurs(event, match, start, market, outcome, label, book, odds, prob, value, result) VALUES('f','K – L',?,'ANYTIME_GOALSCORER','p:y','Buteur : Autre','unibet-fr',3,0.3,-0.1,1)", (old,))
+    con.execute("INSERT INTO c_boosts(book, title, text, odds, prob, stake_pct, start, notified, result) VALUES('winamax','M – N','Boost',3,0.4,0.01,?,1,0)", (old,))
+    proches.record(con, [{"event": "g", "label": "Résultat : 2", "start": old, "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "AWAY",
+                          "match": "O – P", "league": "soccer_epl", "book_name": "Betclic", "odds": 3.1, "prob": 0.3}])
+    con.execute("UPDATE c_proches SET result=1")
+    P = cloud.past_bets(con, now)
+    got = sorted((x["t"], x["m"], x["r"]) for x in P)
+    assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "C – D", None), ("play", "M – N", 0), ("stats", "E – F", 0), ("top5", "O – P", 1)]
+    assert next(x for x in P if x["m"] == "C – D").get("nv") == 1            # match joué, résultat impossible à vérifier : affiché quand même
+    assert next(x for x in P if x["t"] == "joueurs")["l"] == "Kylian Mbappé, buteur" and next(x for x in P if x["t"] == "play" and x["r"] == 1)["b"] == "Winamax"

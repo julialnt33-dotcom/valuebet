@@ -204,9 +204,9 @@ prédictions et mesure sa propre qualité dans le temps.
 - Progrès et Cotes boostées : bilan par bookmaker et par type de boost (`breakdown`).
 
 **Mes paris** (`web_cloud/index.html`)
-- Bouton « J'ai joué ce pari » partout. Paris, mises, limite et pause restent dans le navigateur (`localStorage` : `paris`, `garde`, `bankroll`), jamais envoyés. Copie d'un appareil à l'autre par un code à coller.
+- Bouton « J'ai joué ce pari » partout. Paris et mises restent dans le navigateur (`localStorage` : `paris`, `bankroll`), jamais envoyés. Copie d'un appareil à l'autre par un code à coller.
 - Les résultats viennent de `resultats` dans les données du site (21 jours) ; sinon, deux boutons Gagné / Perdu. La bankroll suit les résultats.
-- Limite de perte par semaine (mises masquées jusqu'au lundi ; une hausse ne compte qu'au lundi suivant) et pause de 24 h, 7 jours ou 30 jours, sans annulation.
+- Limite de perte par semaine et pause : ajoutées puis retirées le 9 décembre 2026 à la demande de l'utilisateur.
 
 **Notifications** (`valuebet/push.py`, `valuebet/resume.py`)
 - Réglages par appareil (cloche) : bookmakers, mise minimale, heures, baisses de boosts, résumé du matin. Envoyés avec l'abonnement, relevés à chaque passage, gardés dans `c_subs.prefs`.

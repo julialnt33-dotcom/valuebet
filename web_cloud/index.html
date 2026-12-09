@@ -137,6 +137,11 @@ th{font-weight:600;color:var(--mute);font-size:13.5px;background:var(--soft)}
 td.num{font:800 18px/1.25 var(--body);font-stretch:78%;white-space:nowrap}
 td.num .when{font-stretch:100%;font-weight:500;font-size:13px}
 @media (max-width:480px){th,td{padding:10px 8px}th{font-size:12.5px}td{overflow-wrap:anywhere}}
+h3.day{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font:700 17px/1.3 var(--body);margin:22px 0 8px}
+h3.day:first-letter{text-transform:uppercase}
+h3.day span{font-weight:500;font-size:15px;white-space:nowrap}
+h3.day span b{font-weight:800}
+.row.pt{cursor:default}
 .res-gagné{color:var(--turf);font-weight:700}.res-perdu{color:var(--red);font-weight:700}
 .level{background:var(--light);color:var(--ink);border-radius:18px;padding:20px 20px 18px;margin-bottom:14px}
 .level h2{font:400 44px/1 var(--title);margin:0 0 8px}
@@ -216,8 +221,6 @@ details.more>.note:first-of-type{margin-top:0}
 .did.done{background:var(--turf-bg);color:#0A5F37}
 .did.soft{background:var(--soft);color:var(--ink)}
 .why .did.soft{background:var(--paper)}
-body.stop .stake,body.stop .eur,body.stop .gauge,body.stop .bstk{display:none}
-body.rest nav .n{display:none}
 .mine{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;border:0;border-radius:14px;background:var(--ink);color:#fff;text-align:left;padding:12px 16px;margin:0 0 18px;cursor:pointer;font-weight:600}
 .mine b{font:800 20px/1 var(--body);font-stretch:80%;white-space:nowrap}
 .warn{background:var(--light);color:var(--ink);border-radius:18px;padding:16px 18px;margin:0 0 18px}
@@ -231,7 +234,7 @@ dialog .when{margin-bottom:14px}
 dialog label{display:block;font-weight:600;font-size:14.5px;margin:0 0 5px}
 dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
 dialog .fld{margin-bottom:12px}
-dialog input,dialog select,.field input,.field select{width:100%;padding:12px 13px;border:2px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);font:700 18px var(--body)}
+dialog input,dialog select{width:100%;padding:12px 13px;border:2px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);font:700 18px var(--body)}
 dialog .txt{font-weight:500;font-size:16px}
 dialog .err{color:var(--red);font-weight:600;margin:0 0 10px}
 dialog .err:empty{display:none}
@@ -248,11 +251,6 @@ dialog .del{border:0;background:none;color:var(--red);text-decoration:underline;
 .tip{position:absolute;pointer-events:none;background:var(--ink);color:#fff;border-radius:10px;padding:8px 11px;font-size:13.5px;line-height:1.35;max-width:220px}
 .tip b{display:block;font-size:15.5px}
 .tip[hidden]{display:none}
-.card{background:var(--paper);color:var(--ink);--mute:color-mix(in srgb,var(--ink) 72%,#fff);--line:color-mix(in srgb,var(--ink) 15%,#fff);border-radius:18px;padding:18px 20px;margin:0 0 14px}
-.card h3{font:700 19px/1.2 var(--body);margin:0 0 4px}
-.card p{margin:0 0 12px;color:var(--mute);font-size:15px;max-width:58ch}
-.field{display:flex;gap:10px;align-items:center;font-weight:600}
-.field input{width:120px}
 .row.mb .act{grid-column:1/-1;margin-top:4px}
 .row.mb .odd b{font-size:30px}
 
@@ -454,16 +452,15 @@ function render(){
   paint();
   if(locked) return lockScreen();
   if(!DATA){ $("#main").innerHTML=`<div class="empty"><h2>Chargement</h2><p>Récupération des dernières cotes.</p></div>`; return; }
-  BETS=[]; document.body.classList.toggle("stop", limitHit()); document.body.classList.toggle("rest", paused());
+  BETS=[];
   let h = staleBanner() + (showPanel ? pushPanel() : "");
   if(view==="learn"){ h += learnTabs(); }
-  else if(paused()){ h += `<div class="empty"><h2>Pause</h2><p>Tu as mis les paris en pause jusqu'au ${dayFull(GUARD.until)}. Rien n'est proposé ici d'ici là, et cet appareil ne reçoit plus de notifications de paris. Ton bilan reste dans « Progrès ».</p></div>`; }
   else if(view==="statpicks"){ h += statBlock(); }
   else if(view==="boost"){ h += boostBlock(); }
   else {
     const list = DATA[view]||[], bl = view==="play" ? playBoosts() : [];
     h += LEAD[view]();
-    if(view==="play") h += `<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>` + limitBanner() + mineStrip();
+    if(view==="play") h += `<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>` + mineStrip();
     h += bl.map(b=>boostCard(b,"Cote boostée")).join("");
     if(!list.length && !bl.length){
       h += view==="play"
@@ -477,10 +474,11 @@ function render(){
     <details><summary>État technique du site</summary><pre style="white-space:pre-wrap;font-size:11.5px">${esc(JSON.stringify(DATA.status||{},null,1))}</pre></details>${sealed?`<button class="relock" id="relock">Verrouiller cet appareil</button>`:""}</footer>`;
   $("#main").innerHTML = h;
   const rl=$("#relock"); if(rl) rl.onclick=relock;
-  bindPanel(); if(view==="boost"&&!paused()) bindBoost(); bindMine(); bindFilters();
+  bindPanel(); if(view==="boost") bindBoost(); bindMine(); bindFilters();
   document.querySelectorAll("details.fold").forEach(d=>d.ontoggle=()=>{ OPEN[d.dataset.k]=d.open; });
   document.querySelectorAll("#main .seg button[data-o]").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
-  document.querySelectorAll(".slip,.row:not(.mb),.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===el){ e.preventDefault(); t(); } }; });
+  document.querySelectorAll("[data-pt]").forEach(x=>x.onclick=()=>{ pastTab=x.dataset.pt; render(); });
+  document.querySelectorAll(".slip,.row:not(.mb):not(.pt),.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===el){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ setBank(+b.value||0); render(); };
 }
 
@@ -514,9 +512,32 @@ function scoreBoard(){
     ${no.suivis?row("Boosts « À éviter »",no.réglés,no.suivis-no.réglés,no.gagnés,no.prévus,gain(no.bénéfice_unités,"u")):""}</table>
     <p class="note">« À jouer » est en % de bankroll, avec les mises conseillées. Les autres sont en unités (u) : 1 unité misée sur chaque pari. « Prévus » : le nombre de paris gagnés que l'outil annonçait.${few?" <b>Il y a encore trop peu de paris terminés pour conclure</b> : il en faut au moins une centaine par ligne.":""}${no.suivis?" Pour les boosts « À éviter », une perte montre que l'outil a eu raison.":""}</p>`;
 }
+// ------------------------------------------------------------ paris proposés, une fois les matchs joués
+const PT = [["play","À jouer"],["top5","Les 5"],["stats","Stats"],["joueurs","Joueurs"]];
+const PT_NOTE = {play:"Les paris conseillés dans « À jouer », cotes boostées comprises.", top5:"Les 5 cotes les mieux payées, données pour information.",
+  stats:"Le classement de l'onglet Stats (équipes).", joueurs:"Les joueurs qui payaient plus que le risque dans Stats, Joueurs."};
+let pastTab = null;
+function pastBlock(){
+  const A=DATA.passes||[], t=pastTab||(PT.find(([k])=>A.some(x=>x.t===k))||PT[0])[0], L=A.filter(x=>x.t===t);
+  const seg=`<div class="seg" role="group" aria-label="Quel onglet ?">${PT.map(([k,n])=>`<button data-pt="${k}" class="${k===t?"on":""}" aria-pressed="${k===t}">${n}</button>`).join("")}</div>`;
+  let h=`<h2 class="sec">Les paris proposés, passés ou pas</h2>${seg}<p class="note">${PT_NOTE[t]} Tous ceux dont le match est joué, avec ce qu'aurait donné une mise de 10 € sur chacun. Le résultat arrive souvent le lendemain du match.</p>`;
+  if(!L.length) return h+`<div class="empty"><h2>Aucun match joué</h2><p>Aucun pari de cet onglet n'a encore été joué sur les deux dernières semaines.</p></div>`;
+  const g10=x=>x.r===1?(x.o-1)*10:x.r===0?-10:0, sum=G=>G.reduce((s,x)=>s+g10(x),0), set=G=>G.filter(x=>x.r===1||x.r===0);
+  const S=set(L), won=S.filter(x=>x.r===1).length, net=sum(L), exp=S.reduce((s,x)=>s+(x.p||0),0), wait=L.filter(x=>x.r==null).length;
+  h+=`<div class="kpis"><div><b>${won} / ${S.length}</b><span>passés</span></div><div><b>${S.length?pct(won/S.length):"–"}</b><span>de réussite${exp&&S.length?`, ${pct(exp/S.length)} prévue`:""}</span></div>
+    <div><b style="color:${tone(net)}">${eur(net)}</b><span>avec 10 € sur chaque pari</span></div><div><b>${wait}</b><span>résultat${wait>1?"s":""} en attente</span></div></div>`;
+  const days=new Map(); L.forEach(x=>{ const k=dayKey(x.d); if(!days.has(k)) days.set(k,[]); days.get(k).push(x); });
+  const row=x=>{ const [c,n]=x.r===1?["up","Passé, "+eur(g10(x))]:x.r===0?["down","Raté, "+eur(g10(x))]:x.r===0.5?["","Remboursé, 0 €"]:x.nv?["","Non vérifiable"]:["","Résultat en attente"];
+    return `<div class="row pt"><div><div class="when">${esc(x.m)}</div><div class="bet">${esc(x.t==="play"&&!x.boost||x.t==="top5"||x.t==="stats"?frLabel(x.l):x.l)}</div></div>
+      <div class="odd"><b>${num(x.o)}</b>${bk(x.b)}</div><div class="tags"><span class="t ${c}">${n}</span>${x.p?`<span class="t">Chance ${pct(x.p)}</span>`:""}${x.boost?`<span class="t">Cote boostée</span>`:""}${x.wild?`<span class="t">Hors classement</span>`:""}</div></div>`; };
+  const group=([k,G])=>{ const D=set(G), w=D.filter(x=>x.r===1).length, n=sum(G);
+    return `<h3 class="day">${dt(G[0].d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}<span>${D.length?`${w} passé${w>1?"s":""} sur ${D.length}, <b style="color:${n>0.004?"var(--turf-bg)":n<-0.004?"#FFB4A8":"inherit"}">${eur(n)}</b>`:"en attente"}</span></h3><div class="list">${G.map(row).join("")}</div>`; };
+  const D=[...days.entries()];
+  return h+D.slice(0,3).map(group).join("")+(D.length>3?fold("passes-"+t,`Voir les ${D.length-3} jours précédents`,D.slice(3).map(group).join("")):"");
+}
 function learnBlock(){
   const L = DATA.learning||{}, lv = L.level||"débutant", cats = Object.entries(L.cats||{}).sort((a,b)=>b[1].n-a[1].n);
-  let h = `${LEAD.learn()}${scoreBoard()}
+  let h = `${LEAD.learn()}${pastBlock()}${scoreBoard()}
   <h2 class="sec">Ce que l'outil a appris</h2><section class="level"><h2>${esc(lv)}</h2><p>${esc(LVL[lv]||LVL["débutant"])}</p>
     <div class="line"><i style="width:${Math.max(1.5,Math.round((L.progress||0)*100))}%"></i></div><small>${L["n_vérifiés"]||0} pronostics vérifiés sur les 300 visés</small></section>
   <div class="kpis"><div><b>${L.n_suivis??0}</b><span>pronostics suivis</span></div>
@@ -768,7 +789,7 @@ async function refreshPush(){
 }
 async function sendSub(sub, action){
   const P = DATA?.push; if(!P) throw new Error("serveur pas prêt");
-  const r = await fetch("https://ntfy.sh/"+P.topic, {method:"POST", body: JSON.stringify({sub: sub.toJSON(), device: device(), action, prefs: {...prefs, pause: paused()?GUARD.until/1000:0}})});
+  const r = await fetch("https://ntfy.sh/"+P.topic, {method:"POST", body: JSON.stringify({sub: sub.toJSON(), device: device(), action, prefs})});
   if(!r.ok) throw new Error("relais "+r.status);
   if(!action) LS("pushSent", String(Date.now()));
 }
@@ -801,7 +822,7 @@ function pushPanel(){
     <li>Ouvre <b>ValueBet</b> depuis l'écran d'accueil et touche la cloche.</li></ol>`;
   else if(pushState==="impossible") h += `<div class="match">Ce navigateur ne gère pas les notifications. Utilise Safari, Chrome ou Edge, de préférence avec l'application installée.</div>`;
   else if(pushState==="refusé") h += `<div class="match">Les notifications ont été refusées pour ValueBet. Réautorise-les dans les réglages de l'appareil (Notifications → ValueBet), puis reviens ici.</div><button class="btn" data-a="on">Réessayer</button>`;
-  else if(pushState==="actif") h += `<div class="match">Activées sur cet appareil (${esc(device())}).${DATA.push?.devices!=null?` Appareils enregistrés : ${DATA.push.devices}.`:""} ${paused()?`En pause jusqu'au ${dayFull(GUARD.until)}.`:""}</div>${prefForm()}<button class="btn ghost" data-a="test">Recevoir un test</button> <button class="btn ghost" data-a="off">Désactiver sur cet appareil</button>`;
+  else if(pushState==="actif") h += `<div class="match">Activées sur cet appareil (${esc(device())}).${DATA.push?.devices!=null?` Appareils enregistrés : ${DATA.push.devices}.`:""}</div>${prefForm()}<button class="btn ghost" data-a="test">Recevoir un test</button> <button class="btn ghost" data-a="off">Désactiver sur cet appareil</button>`;
   else h += `<div class="match">Reçois une notification sur cet appareil dès qu'un pari mérite au moins ${num((DATA?.min_stake||0.01)*100,0)} % de ta bankroll.</div><button class="btn" data-a="on">Activer les notifications</button>`;
   if(!standalone && pushState!=="installer") h += `<div class="match" style="margin-top:10px">Astuce : installe ValueBet comme une application. Sur Mac avec Safari : menu Fichier → <b>Ajouter au Dock</b>. Avec Chrome : icône d'installation dans la barre d'adresse. Sur Android : menu ⋮ → <b>Installer l'application</b>.</div>`;
   if(pushMsg) h += `<div class="match" style="margin-top:8px;color:var(--ink)">${esc(pushMsg)}</div>`;
@@ -861,20 +882,17 @@ function bindFilters(){
 }
 
 // ------------------------------------------------------------ mes paris : gardés sur cet appareil, jamais envoyés
-let mine = J("paris")||[], GUARD = {limit:0, next:null, from:0, until:0, ...(J("garde")||{})}, BETS=[], learnView=null;
-const saveMine = () => LS("paris", JSON.stringify(mine)), saveGuard = () => LS("garde", JSON.stringify(GUARD));
+let mine = J("paris")||[], BETS=[], learnView=null;
+const saveMine = () => LS("paris", JSON.stringify(mine));
+try{ localStorage.removeItem("garde"); }catch(e){}      // ancienne limite de perte et pause, retirées le 9 décembre 2026
 const myBets = () => mine.filter(b=>!b.del);
 const setBank = v => { bankroll=Math.max(0,Math.round(v*100)/100); LS("bankroll", String(bankroll)); };
 const gainOf = (b, r=b.res) => r===1 ? b.stake*(b.odds-1) : r===0 ? -b.stake : 0;
 const eur = x => `${x>0.004?"+":""}${num(Math.abs(x)<0.005?0:x)} €`;
 const tone = x => Math.abs(x)<0.005 ? "inherit" : x>0 ? "var(--turf)" : "var(--red)";
 const dayOf = b => b.start ? dt(b.start) : new Date(b.at);
-const dayFull = t => new Date(t).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})+" à "+new Date(t).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
 const monday = (n=0) => { const d=new Date(), x=new Date(d.getFullYear(),d.getMonth(),d.getDate()); x.setDate(x.getDate()-(x.getDay()+6)%7+7*n); return x; };
 const weekNet = () => myBets().filter(b=>b.res!=null && dayOf(b)>=monday()).reduce((t,b)=>t+gainOf(b),0);
-const paused = () => GUARD.until>Date.now();
-function limitNow(){ if(GUARD.next!=null && Date.now()>=GUARD.from){ GUARD.limit=GUARD.next; GUARD.next=null; saveGuard(); } return GUARD.limit; }
-const limitHit = () => limitNow()>0 && -weekNet()>=GUARD.limit-0.004;
 const parseNum = v => parseFloat(String(v).replace(/\s/g,"").replace(",","."));
 const myBoost = b => ({src:"Cotes boostées", boost:b.id, match:b.title, label:b.text, start:b.start, book:b.book_name, odds:b.odds, pct:b.verdict==="jouer"?b.stake_pct:0, max:b.max});
 const sameBet = (a,o) => o.boost!=null ? a.boost===o.boost : a.boost==null && a.event===o.event && a.rk===o.rk;
@@ -894,7 +912,7 @@ function setRes(b, r, auto){
   b.res=r; b.auto=!!auto; b.up=Date.now();
 }
 function openBet(o, b){          // o : pari proposé par le site ; b : pari déjà enregistré ; rien : saisie libre
-  const D=$("#dlg"), free=!o&&!b||b&&b.free, x=b||o||{}, adv=o&&o.pct&&bankroll&&!limitHit() ? Math.min(o.pct*bankroll, o.max||1e9) : null;
+  const D=$("#dlg"), free=!o&&!b||b&&b.free, x=b||o||{}, adv=o&&o.pct&&bankroll ? Math.min(o.pct*bankroll, o.max||1e9) : null;
   const opts=["Betclic","Winamax","Unibet","Autre"], R=[[null,"En cours"],[1,"Gagné"],[0,"Perdu"],[0.5,"Remboursé"]]; let res=b?b.res:null;
   D.innerHTML=`<form novalidate><h2>${b?"Modifier ce pari":"J'ai joué"}</h2>
     ${free?`<div class="fld"><label for="d-lab">Pari</label><input class="txt" id="d-lab" value="${esc(x.label||"")}" placeholder="Lens gagne, Mbappé buteur…" autocomplete="off"></div><div class="fld"><label for="d-bk">Bookmaker</label><select class="txt" id="d-bk">${opts.map(v=>`<option${x.book===v?" selected":""}>${v}</option>`).join("")}</select></div>`
@@ -918,7 +936,6 @@ function openBet(o, b){          // o : pari proposé par le site ; b : pari dé
     saveMine(); bye(); };
   D.showModal(); (free?q("#d-lab"):q("#d-s")).focus();
 }
-const limitBanner = () => limitHit() ? `<div class="warn"><h2>Limite atteinte</h2><p>Tu as perdu ${num(-weekNet())} € cette semaine, pour une limite de ${num(GUARD.limit,0)} €. Les mises sont masquées jusqu'à lundi : mieux vaut s'arrêter là.</p></div>` : "";
 function staleBanner(){
   const m=Math.round((Date.now()-dt(DATA.generated_at))/60000);
   return m<45 ? "" : `<div class="warn"><h2>Cotes pas à jour</h2><p>Dernière mise à jour ${ago(DATA.generated_at)}, au lieu de toutes les 15 minutes. Ne joue rien d'ici : les cotes ont pu bouger. La surveillance est relancée automatiquement.</p></div>`;
@@ -930,7 +947,7 @@ function mineStrip(){
 }
 function learnTabs(){
   const v=learnView||(myBets().length?"moi":"outil");
-  return `<div class="seg" role="group" aria-label="Quel bilan ?">${[["moi","Mes paris"],["outil","ValueBet"]].map(([k,n])=>`<button data-l="${k}" class="${v===k?"on":""}" aria-pressed="${v===k}">${n}</button>`).join("")}</div>`+(v==="moi"?mineBlock():learnBlock());
+  return `<div class="seg" role="group" aria-label="Quel bilan ?">${[["moi","Mes paris"],["outil","Paris proposés"]].map(([k,n])=>`<button data-l="${k}" class="${v===k?"on":""}" aria-pressed="${v===k}">${n}</button>`).join("")}</div>`+(v==="moi"?mineBlock():learnBlock());
 }
 function rowMine(b){
   const late=b.res==null && b.start && Date.now()-dt(b.start)>3*36e5, g=gainOf(b);
@@ -965,7 +982,7 @@ function bindCurve(D){
 const doneBets = () => myBets().filter(b=>b.res!=null).sort((a,b)=>dayOf(a)-dayOf(b)||a.up-b.up);
 function mineBlock(){
   const L=myBets(), D=doneBets(), W=L.filter(b=>b.res==null).sort((a,b)=>dayOf(a)-dayOf(b)), net=D.reduce((t,b)=>t+gainOf(b),0), put=D.filter(b=>b.res!==0.5).reduce((t,b)=>t+b.stake,0), won=D.filter(b=>b.res===1).length;
-  let h=`<p class="lead">Tes vrais paris, avec tes vraies mises. Tout reste sur cet appareil.</p>`+hint("Comment ça marche","Touche « J'ai joué ce pari » sous n'importe quel pari du site, puis indique ta mise. Le résultat se remplit tout seul quand le site connaît le score ; sinon, tu l'indiques d'un geste. Si tu as renseigné ta bankroll, elle suit tes gains et tes pertes.")+limitBanner();
+  let h=`<p class="lead">Tes vrais paris, avec tes vraies mises. Tout reste sur cet appareil.</p>`+hint("Comment ça marche","Touche « J'ai joué ce pari » sous n'importe quel pari du site, puis indique ta mise. Le résultat se remplit tout seul quand le site connaît le score ; sinon, tu l'indiques d'un geste. Si tu as renseigné ta bankroll, elle suit tes gains et tes pertes.");
   if(!L.length) h+=`<div class="empty"><h2>Aucun pari noté</h2><p>Note tes paris pour savoir ce que tu gagnes vraiment, et pas seulement ce que l'outil aurait gagné.</p></div>`;
   else {
     h+=`<div class="kpis"><div><b style="color:${tone(net)}">${eur(net)}</b><span>en tout</span></div><div><b style="color:${tone(net)}">${put?spct(net/put):"–"}</b><span>de rendement sur ${num(put,0)} € misés</span></div>
@@ -978,16 +995,7 @@ function mineBlock(){
   h+=`<button class="btn" id="addbet">Ajouter un pari fait ailleurs</button>`;
   if(D.length){ const g=k=>{ const o={}; D.forEach(b=>{ const x=o[b[k]] ||= {n:0,w:0,g:0}; x.n++; x.w+=b.res===1; x.g+=gainOf(b); }); return Object.entries(o).sort((a,b)=>b[1].n-a[1].n).map(([n,x])=>`<tr><td>${esc(n)}</td><td class="num">${x.w} / ${x.n}</td><td class="num" style="color:${tone(x.g)}">${eur(x.g)}</td></tr>`).join(""); };
     h+=`<div style="height:22px"></div>`+fold("origine","D'où viennent tes gains et tes pertes",`<table><tr><th>Onglet</th><th>Gagnés</th><th>Résultat</th></tr>${g("src")}</table><table><tr><th>Bookmaker</th><th>Gagnés</th><th>Résultat</th></tr>${g("book")}</table>`); }
-  return h+guardBlock()+fold("copie","Copier mes paris sur un autre appareil",`<div id="sync"><p class="note">Tes paris ne quittent pas cet appareil. Pour les retrouver ailleurs ou les garder en sécurité, copie ce code, puis colle-le dans cette même page sur l'autre appareil.</p><button class="did" id="exp">Copier le code</button><div class="act"><input id="imp" placeholder="Colle un code ici" autocomplete="off" aria-label="Code à coller" style="flex:1;min-width:150px;padding:12px 14px;border:0;border-radius:12px;background:#fff;color:var(--ink)"><button class="did" id="impb">Ajouter ces paris</button></div><p class="note" id="syncmsg" role="status"></p></div>`);
-}
-let asked=0;
-function guardBlock(){
-  limitNow();
-  return `<h2 class="sec">Garde-fous</h2><div id="garde"><div class="card"><h3>Limite de perte par semaine</h3><p>Quand tu l'atteins, les mises sont masquées jusqu'au lundi suivant. Tu peux la baisser tout de suite ; une hausse ne compte qu'à partir de lundi.</p>
-      <label class="field"><input id="lim" inputmode="decimal" autocomplete="off" placeholder="20" value="${(GUARD.next??GUARD.limit)||""}"> € par semaine</label>
-      <p style="margin:10px 0 0">${GUARD.next!=null?`Jusqu'à lundi, la limite reste à ${num(GUARD.limit,0)} €. `:""}${GUARD.limit?`Cette semaine : ${eur(weekNet())}.`:"Pas de limite pour l'instant."}</p></div>
-    <div class="card"><h3>Faire une pause</h3>${paused()?`<p style="margin:0">En pause jusqu'au ${dayFull(GUARD.until)}.</p>`:asked?`<p>Pendant ${asked===1?"24 heures":asked+" jours"}, le site ne te proposera aucun pari et cet appareil ne recevra aucune notification de pari. <b>Une pause commencée ne s'annule pas.</b></p><div class="act"><button class="did" data-p="ok">Commencer la pause</button><button class="did soft" data-p="0">Annuler</button></div>`
-      :`<p>Plus de paris proposés ni de notifications, le temps de souffler.</p><div class="act">${[[1,"24 heures"],[7,"7 jours"],[30,"30 jours"]].map(([d,n])=>`<button class="did soft" data-p="${d}">${n}</button>`).join("")}</div>`}</div></div>`;
+  return h+fold("copie","Copier mes paris sur un autre appareil",`<div id="sync"><p class="note">Tes paris ne quittent pas cet appareil. Pour les retrouver ailleurs ou les garder en sécurité, copie ce code, puis colle-le dans cette même page sur l'autre appareil.</p><button class="did" id="exp">Copier le code</button><div class="act"><input id="imp" placeholder="Colle un code ici" autocomplete="off" aria-label="Code à coller" style="flex:1;min-width:150px;padding:12px 14px;border:0;border-radius:12px;background:#fff;color:var(--ink)"><button class="did" id="impb">Ajouter ces paris</button></div><p class="note" id="syncmsg" role="status"></p></div>`);
 }
 function bindMine(){
   document.querySelectorAll("[data-bet]").forEach(x=>x.onclick=e=>{ e.stopPropagation(); const o=BETS[+x.dataset.bet], b=myBets().find(y=>sameBet(y,o)); openBet(o,b); });
@@ -997,10 +1005,6 @@ function bindMine(){
     el.querySelectorAll("[data-q]").forEach(x=>x.onclick=e=>{ e.stopPropagation(); setRes(b,+x.dataset.q); saveMine(); render(); }); });
   const A=$("#addbet"); if(A) A.onclick=()=>openBet();
   if($("#curve")) bindCurve(doneBets());
-  const li=$("#lim"); if(li) li.onchange=()=>{ const v=Math.max(0,Math.round(parseNum(li.value)||0)), cur=GUARD.limit;
-    if(!cur || (v && v<=cur)) Object.assign(GUARD,{limit:v,next:null}); else Object.assign(GUARD,{next:v,from:+monday(1)});
-    saveGuard(); li.blur(); render(); };
-  document.querySelectorAll("#garde [data-p]").forEach(x=>x.onclick=()=>{ if(x.dataset.p==="ok"){ GUARD.until=Date.now()+asked*864e5; asked=0; saveGuard(); if(pushState==="actif") pushPrefs(); } else asked=+x.dataset.p; render(); });
   const say=t=>{ const m=$("#syncmsg"); if(m) m.textContent=t; }, ex=$("#exp"), im=$("#impb");
   if(ex) ex.onclick=async()=>{ const code=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(mine)))); try{ await navigator.clipboard.writeText(code); say(`Code copié : ${myBets().length} pari(s).`); }catch(e){ $("#imp").value=code; $("#imp").select(); say("Copie le code affiché dans la case."); } };
   if(im) im.onclick=()=>{ try{ const L=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob($("#imp").value.trim()),c=>c.charCodeAt(0)))); if(!Array.isArray(L)) throw 0; let n=0;
@@ -1058,7 +1062,7 @@ function show(){
   $("#n-play").textContent = (DATA.play||[]).length + playBoosts().length;
   $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
   $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
-  if(!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost,.filt,#garde,#sync"))) render();      // ne pas effacer une saisie
+  if(!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost,.filt,#sync"))) render();      // ne pas effacer une saisie
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
 }
 document.querySelectorAll("nav button").forEach(x=>x.onclick=()=>{ view=x.dataset.v; try{localStorage.setItem("v",view)}catch(e){}; history.replaceState(null,"","#"+view); render(); window.scrollTo(0,0); });
