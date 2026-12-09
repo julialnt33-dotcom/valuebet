@@ -137,6 +137,29 @@ th{font-weight:600;color:var(--mute);font-size:13.5px;background:var(--soft)}
 td.num{font:800 18px/1.25 var(--body);font-stretch:78%;white-space:nowrap}
 td.num .when{font-stretch:100%;font-weight:500;font-size:13px}
 @media (max-width:480px){th,td{padding:10px 8px}th{font-size:12.5px}td{overflow-wrap:anywhere}}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 -18px 14px;padding:2px 18px 6px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;border:0;border-radius:999px;padding:10px 15px;background:color-mix(in srgb,var(--ink) 55%,transparent);color:#fff;font:700 15px/1 var(--body);cursor:pointer;white-space:nowrap}
+.chips button.on{background:var(--light);color:var(--ink)}
+.chips button:first-letter{text-transform:uppercase}
+.dsum{display:flex;justify-content:space-between;align-items:center;gap:14px;background:var(--paper);color:var(--ink);border-radius:18px;padding:16px 18px}
+.dsum b{display:block;font:700 19px/1.25 var(--body)}
+.dsum b:first-letter{text-transform:uppercase}
+.dsum span{display:block;color:color-mix(in srgb,var(--ink) 72%,#fff);font-size:15px;margin-top:3px}
+.dsum strong{font:800 30px/1 var(--body);font-stretch:78%;white-space:nowrap}
+.pbl{list-style:none;margin:0;padding:0;background:var(--paper);color:var(--ink);border-radius:16px;overflow:hidden;--mute:color-mix(in srgb,var(--ink) 72%,#fff);--line:color-mix(in srgb,var(--ink) 13%,#fff)}
+.pbl li{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;padding:12px 16px;border-top:1.5px solid var(--line)}
+.pbl li:first-child{border-top:0}
+.pbl b{font-weight:700;font-size:16px;line-height:1.3}
+.pbl small{display:block;color:var(--mute);font-size:14px;line-height:1.35;margin-top:3px}
+.pbl em{font-style:normal;font-weight:700;font-size:14.5px;text-align:right;white-space:nowrap}
+.pbl em i{display:block;font:800 18px/1.2 var(--body);font-stretch:80%;font-style:normal;margin-top:2px}
+.pbl .up{color:var(--turf)}.pbl .down{color:var(--red)}.pbl .wait{color:var(--mute)}
+table.bil td.num{font-size:17px}
+table.bil td:first-child{overflow-wrap:normal;white-space:nowrap}
+@media (max-width:380px){table.bil th,table.bil td{padding:9px 6px}table.bil th{font-size:11.5px}table.bil td.num{font-size:15.5px}}
+table.bil td.up{color:var(--turf)}table.bil td.down{color:var(--red)}
+table.bil tr.tot td{background:var(--soft)}
 h3.day{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font:700 17px/1.3 var(--body);margin:22px 0 8px}
 h3.day:first-letter{text-transform:uppercase}
 h3.day span{font-weight:500;font-size:15px;white-space:nowrap}
@@ -381,7 +404,7 @@ function statBlock(){
 function nearBlock(){      // pour information : ni mise ni notification
   const N=DATA.proches; if(!N||!(N.liste||[]).length) return "";
   const few=N.positifs===0?"aucun ne paie plus":N.positifs===1?"un seul paie plus":`${num(N.positifs,0)} paient plus`;
-  return `<h2 class="sec">Les ${N.liste.length>1?num(N.liste.length,0)+" cotes les mieux payées":"cote la mieux payée"}</h2><p class="note">Du moment, entre Betclic, Winamax et Unibet, un pari par match. Pour information : je ne te conseille pas de les jouer. Sur ${num(N.comparés,0)} paris comparés à Pinnacle, ${few} que le risque.${N.liste.some(c=>c.kind==="joueur")?` Les paris joueurs sont jugés sur leurs statistiques, ce qui est moins sûr que Pinnacle.`:""}</p>
+  return `<h2 class="sec">Les ${N.liste.length>1?num(N.liste.length,0)+" cotes les mieux payées":"cote la mieux payée"}</h2><p class="note">Du moment, entre Betclic, Winamax et Unibet, un pari par match : celles qui paient le plus par rapport à leur vraie chance, pas les plus grosses cotes. Pour information : je ne te conseille pas de les jouer. Sur ${num(N.comparés,0)} paris comparés à Pinnacle, ${few} que le risque. Un pari joueur n'y entre que s'il reste meilleur même quand ses statistiques se trompent un peu.</p>
     <div class="list">${N.liste.map(c=>`<div class="row" tabindex="0"><div><div class="when">${LG[c.league]?LG[c.league]+"<br>":""}${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div>
       <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
       <div class="tags"><span class="t ${c.value>0?"up":"down"}">${c.value>0?"Avantage":"Perte attendue"} ${spct(c.value)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${c.kind==="joueur"?`<span class="t">Pari joueur</span>`:""}</div>
@@ -432,7 +455,7 @@ const LEAD = {
   statpicks:()=>`<p class="lead">Les paris les plus intéressants ${dayWord()}, d'après les statistiques des équipes, du meilleur au moins bon. Étiquette rouge : Pinnacle, plus précis que nos stats, n'est pas d'accord.</p>`+hint("Comment lire ce classement","Un même match peut avoir plusieurs paris. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. « À jouer » reste la référence pour miser."),
   players:()=>`<p class="lead">Buteurs et décisifs ${dayWord()} : la chance de chaque joueur d'après sa saison, comparée aux cotes de Betclic, Winamax et Unibet.</p>`,
   boost:()=>`<p class="lead">Chaque cote boostée d'Unibet et de Winamax, jugée pour toi : à jouer ou à éviter, et avec quelle mise.</p>`+hint("Comment elles sont jugées","Winamax est suivi en direct et Unibet toutes les 2 minutes. ValueBet calcule la vraie chance du pari et la compare à la cote. Pour les autres sports et championnats, il part de la cote normale du bookmaker, sa marge retirée. Un boost reste souvent moins bon que sa vraie valeur."),
-  learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Chaque pari proposé est suivi jusqu'au résultat, puis l'outil corrige ses chances et ses mises.</p>`
+  learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Voici chaque pari proposé, et s'il est passé ou non.</p>`
 };
 
 const TITLE = {play:"À jouer", statpicks:"Stats", boost:"Cotes boostées", learn:"Progrès"};
@@ -477,7 +500,7 @@ function render(){
   bindPanel(); if(view==="boost") bindBoost(); bindMine(); bindFilters();
   document.querySelectorAll("details.fold").forEach(d=>d.ontoggle=()=>{ OPEN[d.dataset.k]=d.open; });
   document.querySelectorAll("#main .seg button[data-o]").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
-  document.querySelectorAll("[data-pt]").forEach(x=>x.onclick=()=>{ pastTab=x.dataset.pt; render(); });
+  document.querySelectorAll("[data-pd]").forEach(x=>x.onclick=()=>{ pastDay=x.dataset.pd; render(); });
   document.querySelectorAll(".slip,.row:not(.mb):not(.pt),.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===el){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ setBank(+b.value||0); render(); };
 }
@@ -513,32 +536,44 @@ function scoreBoard(){
     <p class="note">« À jouer » est en % de bankroll, avec les mises conseillées. Les autres sont en unités (u) : 1 unité misée sur chaque pari. « Prévus » : le nombre de paris gagnés que l'outil annonçait.${few?" <b>Il y a encore trop peu de paris terminés pour conclure</b> : il en faut au moins une centaine par ligne.":""}${no.suivis?" Pour les boosts « À éviter », une perte montre que l'outil a eu raison.":""}</p>`;
 }
 // ------------------------------------------------------------ paris proposés, une fois les matchs joués
-const PT = [["play","À jouer"],["top5","Les 5"],["stats","Stats"],["joueurs","Joueurs"]];
-const PT_NOTE = {play:"Les paris conseillés dans « À jouer », cotes boostées comprises.", top5:"Les 5 cotes les mieux payées, données pour information.",
-  stats:"Le classement de l'onglet Stats (équipes).", joueurs:"Les joueurs qui payaient plus que le risque dans Stats, Joueurs."};
-let pastTab = null;
-function pastBlock(){
-  const A=DATA.passes||[], t=pastTab||(PT.find(([k])=>A.some(x=>x.t===k))||PT[0])[0], L=A.filter(x=>x.t===t);
-  const seg=`<div class="seg" role="group" aria-label="Quel onglet ?">${PT.map(([k,n])=>`<button data-pt="${k}" class="${k===t?"on":""}" aria-pressed="${k===t}">${n}</button>`).join("")}</div>`;
-  let h=`<h2 class="sec">Les paris proposés, passés ou pas</h2>${seg}<p class="note">${PT_NOTE[t]} Tous ceux dont le match est joué, avec ce qu'aurait donné une mise de 10 € sur chacun. Le résultat arrive souvent le lendemain du match.</p>`;
-  if(!L.length) return h+`<div class="empty"><h2>Aucun match joué</h2><p>Aucun pari de cet onglet n'a encore été joué sur les deux dernières semaines.</p></div>`;
-  const g10=x=>x.r===1?(x.o-1)*10:x.r===0?-10:0, sum=G=>G.reduce((s,x)=>s+g10(x),0), set=G=>G.filter(x=>x.r===1||x.r===0);
-  const S=set(L), won=S.filter(x=>x.r===1).length, net=sum(L), exp=S.reduce((s,x)=>s+(x.p||0),0), wait=L.filter(x=>x.r==null).length;
-  h+=`<div class="kpis"><div><b>${won} / ${S.length}</b><span>passés</span></div><div><b>${S.length?pct(won/S.length):"–"}</b><span>de réussite${exp&&S.length?`, ${pct(exp/S.length)} prévue`:""}</span></div>
-    <div><b style="color:${tone(net)}">${eur(net)}</b><span>avec 10 € sur chaque pari</span></div><div><b>${wait}</b><span>résultat${wait>1?"s":""} en attente</span></div></div>`;
-  const days=new Map(); L.forEach(x=>{ const k=dayKey(x.d); if(!days.has(k)) days.set(k,[]); days.get(k).push(x); });
-  const row=x=>{ const [c,n]=x.r===1?["up","Passé, "+eur(g10(x))]:x.r===0?["down","Raté, "+eur(g10(x))]:x.r===0.5?["","Remboursé, 0 €"]:x.nv?["","Non vérifiable"]:["","Résultat en attente"];
-    return `<div class="row pt"><div><div class="when">${esc(x.m)}</div><div class="bet">${esc(x.t==="play"&&!x.boost||x.t==="top5"||x.t==="stats"?frLabel(x.l):x.l)}</div></div>
-      <div class="odd"><b>${num(x.o)}</b>${bk(x.b)}</div><div class="tags"><span class="t ${c}">${n}</span>${x.p?`<span class="t">Chance ${pct(x.p)}</span>`:""}${x.boost?`<span class="t">Cote boostée</span>`:""}${x.wild?`<span class="t">Hors classement</span>`:""}</div></div>`; };
-  const group=([k,G])=>{ const D=set(G), w=D.filter(x=>x.r===1).length, n=sum(G);
-    return `<h3 class="day">${dt(G[0].d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}<span>${D.length?`${w} passé${w>1?"s":""} sur ${D.length}, <b style="color:${n>0.004?"var(--turf-bg)":n<-0.004?"#FFB4A8":"inherit"}">${eur(n)}</b>`:"en attente"}</span></h3><div class="list">${G.map(row).join("")}</div>`; };
-  const D=[...days.entries()];
-  return h+D.slice(0,3).map(group).join("")+(D.length>3?fold("passes-"+t,`Voir les ${D.length-3} jours précédents`,D.slice(3).map(group).join("")):"");
+const PT = [["play","À jouer"],["top5","Les 5 mieux payées"],["stats","Stats"],["joueurs","Joueurs"]];
+let pastDay = null;
+const g10 = x => x.r===1 ? (x.o-1)*10 : x.r===0 ? -10 : 0;          // gain ou perte avec 10 € misés
+const tally = G => ({n:G.length, w:G.filter(x=>x.r===1).length, l:G.filter(x=>x.r===0).length, v:G.filter(x=>x.r===0.5).length, wait:G.filter(x=>x.r==null).length, g:G.reduce((s,x)=>s+g10(x),0)});
+const plural = (n,w) => `${n} ${w}${n>1?"s":""}`;
+function dayName(k){
+  const d=dt(k+"T12:00:00"), t=new Date(), y=new Date(); y.setDate(t.getDate()-1);
+  return d.toDateString()===t.toDateString() ? "Aujourd'hui" : d.toDateString()===y.toDateString() ? "Hier" : d.toLocaleDateString("fr-FR",{weekday:"short",day:"numeric",month:"short"});
+}
+function pastRow(x){
+  const lab = (x.t==="play"&&!x.boost) || (x.t==="top5"&&!x.j) || x.t==="stats" ? frLabel(x.l) : x.l;
+  const [c,st] = x.r===1?["up","Passé"]:x.r===0?["down","Raté"]:x.r===0.5?["","Remboursé"]:x.nv?["wait","Non vérifiable"]:["wait","En attente"];
+  const extra = [x.boost?"cote boostée":"", x.wild?"hors classement":"", x.p?`chance calculée ${pct(x.p).replace(/ /g,"\u00a0")}`:""].filter(Boolean).join(", ");
+  return `<li><div><b>${esc(lab)}</b><small>${esc(x.m)}, cote ${num(x.o)} chez ${esc(x.b)}${extra?`, ${extra}`:""}</small></div><em class="${c}">${st}${x.r===1||x.r===0||x.r===0.5?`<i>${eur(g10(x))}</i>`:""}</em></li>`;
+}
+function proposedBlock(){
+  const A=DATA.passes||[];
+  let h=`<h2 class="sec">Le bilan des 30 derniers jours</h2><p class="note">Tous les paris proposés dont le match est joué, onglet par onglet, comme si tu avais misé 10 € sur chacun.</p>`;
+  if(!A.length) return h+`<div class="empty"><h2>Aucun match joué</h2><p>Les premiers résultats arrivent le lendemain des matchs.</p></div>`;
+  const line=(n,T,strong)=>`<tr${strong?' class="tot"':""}><td>${strong?`<b>${n}</b>`:n}</td><td class="num">${T.n}</td><td class="num up">${T.w}</td><td class="num down">${T.l}</td><td class="num" style="color:${tone(T.g)}">${T.w+T.l?`${T.g>=0.5?"+":""}${num(Math.round(T.g),0)} €`:"–"}</td></tr>`;
+  const all=tally(A);
+  h+=`<table class="bil"><tr><th>Onglet</th><th>Proposés</th><th>Passés</th><th>Ratés</th><th>Avec 10&nbsp;€</th></tr>${PT.map(([k,n])=>line(k==="top5"?"Les 5":n,tally(A.filter(x=>x.t===k)))).join("")}${line("Total",all,1)}</table>
+    <p class="note">${all.wait?`${plural(all.wait,"pari")} en attente de résultat, souvent connu le lendemain du match. `:""}${all.v?`${plural(all.v,"pari")} remboursé${all.v>1?"s":""}. `:""}« Les 5 » : les cotes les mieux payées, données pour information. Un pari peut apparaître dans deux onglets.</p>`;
+  const days=new Map(); A.forEach(x=>{ const k=dayKey(x.d); if(!days.has(k)) days.set(k,[]); days.get(k).push(x); });
+  const keys=[...days.keys()], k=keys.includes(pastDay)?pastDay:keys[0], G=days.get(k), T=tally(G);
+  const iso=x=>{ const d=dt(x.d); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+  h+=`<h2 class="sec">Jour par jour</h2><div class="chips" role="group" aria-label="Choisir le jour">${keys.map(x=>`<button data-pd="${x}" class="${x===k?"on":""}" aria-pressed="${x===k}">${dayName(iso(days.get(x)[0]))}</button>`).join("")}</div>
+    <div class="dsum"><div><b>${dt(G[0].d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</b><span>${plural(T.n,"pari")} proposé${T.n>1?"s":""} : ${plural(T.w,"passé")}, ${plural(T.l,"raté")}${T.wait?`, ${T.wait} en attente`:""}${T.v?`, ${T.v} remboursé${T.v>1?"s":""}`:""}</span></div><strong style="color:${tone(T.g)}">${T.w+T.l?eur(T.g):"–"}</strong></div>`;
+  for(const [t,n] of PT){ const L=G.filter(x=>x.t===t); if(!L.length) continue; const S=tally(L);
+    h+=`<h3 class="day">${n}<span>${S.w+S.l?`${S.w} passé${S.w>1?"s":""} sur ${S.w+S.l}, <b style="color:${S.g>0.004?"var(--turf-bg)":S.g<-0.004?"#FFB4A8":"inherit"}">${eur(S.g)}</b>`:"en attente"}</span></h3><ul class="pbl">${L.map(pastRow).join("")}</ul>`; }
+  return h;
 }
 function learnBlock(){
+  return LEAD.learn() + proposedBlock() + `<div style="height:26px"></div>` + fold("appris", "Ce que l'outil a appris, et ses réglages", learnDetails());
+}
+function learnDetails(){
   const L = DATA.learning||{}, lv = L.level||"débutant", cats = Object.entries(L.cats||{}).sort((a,b)=>b[1].n-a[1].n);
-  let h = `${LEAD.learn()}${pastBlock()}${scoreBoard()}
-  <h2 class="sec">Ce que l'outil a appris</h2><section class="level"><h2>${esc(lv)}</h2><p>${esc(LVL[lv]||LVL["débutant"])}</p>
+  let h = `${scoreBoard()}<section class="level" style="margin-top:20px"><h2>${esc(lv)}</h2><p>${esc(LVL[lv]||LVL["débutant"])}</p>
     <div class="line"><i style="width:${Math.max(1.5,Math.round((L.progress||0)*100))}%"></i></div><small>${L["n_vérifiés"]||0} pronostics vérifiés sur les 300 visés</small></section>
   <div class="kpis"><div><b>${L.n_suivis??0}</b><span>pronostics suivis</span></div>
     <div><b>${L.réussite!=null?pct(L.réussite):"–"}</b><span>réussite réelle${L.prévue!=null?`, ${pct(L.prévue)} prévue`:""}</span></div>

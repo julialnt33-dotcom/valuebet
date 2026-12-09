@@ -120,8 +120,10 @@ def test_past_bets_listed_once_played(tmp_path):
     proches.record(con, [{"event": "g", "label": "Résultat : 2", "start": old, "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "AWAY",
                           "match": "O – P", "league": "soccer_epl", "book_name": "Betclic", "odds": 3.1, "prob": 0.3}])
     con.execute("UPDATE c_proches SET result=1")
+    proches.record(con, [{"event": "e", "label": "Kylian Mbappé, buteur", "start": old, "market": "ANYTIME_GOALSCORER", "period": "FULL_TIME", "line": "",
+                          "outcome": "p:x", "match": "I – J", "book_name": "Unibet", "odds": 3, "prob": 0.36}])
     P = cloud.past_bets(con, now)
     got = sorted((x["t"], x["m"], x["r"]) for x in P)
-    assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "C – D", None), ("play", "M – N", 0), ("stats", "E – F", 0), ("top5", "O – P", 1)]
+    assert got == [("joueurs", "I – J", 1), ("play", "A – B", 1), ("play", "C – D", None), ("play", "M – N", 0), ("stats", "E – F", 0), ("top5", "I – J", 1), ("top5", "O – P", 1)]
     assert next(x for x in P if x["m"] == "C – D").get("nv") == 1            # match joué, résultat impossible à vérifier : affiché quand même
     assert next(x for x in P if x["t"] == "joueurs")["l"] == "Kylian Mbappé, buteur" and next(x for x in P if x["t"] == "play" and x["r"] == 1)["b"] == "Winamax"
