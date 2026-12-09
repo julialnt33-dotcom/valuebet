@@ -1121,7 +1121,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
     try:
-        res["proches"] = proches.nearest(om_quotes, om_events, utcnow(), {(b.event, b.label) for b in res["play"]})
+        res["proches"] = proches.nearest(om_quotes, om_events, utcnow(), {(b.event, b.label) for b in res["play"]}, players=res.get("joueurs") or [])
         proches.record(con, res["proches"]["liste"])
     except Exception:
         log.exception("Liste « Les plus proches » en échec")
