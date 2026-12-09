@@ -193,9 +193,10 @@ def test_small_stake_tries(tmp_path, monkeypatch):
     assert T3 == [] and st["arrêt"] and cloud.summary(con)["paris"] == 0                     # arrêt automatique ; pas mêlés au bilan d'À jouer
 
 
-def test_health_report_runs_on_a_small_base(tmp_path):
+def test_health_report_runs_on_a_small_base(tmp_path, monkeypatch):
     from datetime import timedelta
     from valuebet import cloud, db, sante, stats_track
+    monkeypatch.setattr(cloud, "notify", cloud.notify)        # le bilan coupe les notifications : rétabli après le test
     con = db.connect(str(tmp_path / "s.db"))
     con.executescript(cloud.SCHEMA)
     con.executescript(stats_track.SCHEMA)
@@ -213,3 +214,29 @@ def test_health_report_runs_on_a_small_base(tmp_path):
     assert "stats : réglés 0, non vérifiables 0, en attente {'plus de 24 h': 1}" in text
     assert "c_statpicks, matchs de plus de 24 h sans résultat : {'soccer_epl': 1}" in text
     assert "c_last:ps:soccer_epl : il y a 20 min" in text and "quota_remaining : 321" in text
+
+
+def test_notifications_are_kept_and_notified_tries_stay_visible(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "n.db"))
+    con.executescript(cloud.SCHEMA)
+    cloud.push.prepare(con)
+    monkeypatch.setenv("NTFY_URL", "https://ntfy.example/x")
+    monkeypatch.setattr(cloud.requests, "post", lambda *a, **k: None)
+    assert cloud.notify("À tenter sur Betclic : 0,5 % de ta bankroll", "A – B\nPari : 1", con=con, kind="pari")
+    got = cloud.recent_notifs(con, cloud.utcnow())
+    assert [n["title"] for n in got] == ["À tenter sur Betclic : 0,5 % de ta bankroll"] and got[0]["body"] == "A – B\nPari : 1"
+    # un pari « À tenter » notifié reste affiché jusqu'au coup d'envoi, même absent du top du jour
+    monkeypatch.setattr(cloud, "notify", lambda *a, **k: True)
+    now = cloud.utcnow()
+    friday = (now + timedelta(days=2)).replace(microsecond=0).isoformat()
+    c = {"of": "team", "solid": True, "wild": False, "pinnacle": 0.46, "event": "f1", "label": "Résultat : 1", "match": "C – D",
+         "league": "soccer_france_ligue_one", "start": friday, "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "HOME",
+         "book": "betclic", "book_name": "Betclic", "odds": 2.2, "prob": 0.5, "value": 0.1, "type": "résultat"}
+    T, _ = cloud.tries(con, [c], set(), now)
+    assert len(T) == 1 and T[0].get("still") is None
+    T, _ = cloud.tries(con, [], set(), now)                          # Stats est passé à un autre jour : pas encore revérifié
+    assert len(T) == 1 and T[0]["still"] is False and T[0]["checked"] is False and T[0]["book_name"] == "Betclic"
+    T, _ = cloud.tries(con, [dict(c, event="f2", label="x", solid=False)], set(), now)   # jour revérifié, ne passe plus
+    assert [t["event"] for t in T if t.get("still") is False] == ["f1"] and T[-1]["checked"] is True
+    T, _ = cloud.tries(con, [], {("f1", "Résultat : 1")}, now)        # passé dans À jouer : pas en double
+    assert T == []
