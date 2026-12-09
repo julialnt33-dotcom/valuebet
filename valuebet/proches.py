@@ -20,8 +20,10 @@ MIN_ODDS, MAX_ODDS, SUSPECT = 1.15, 15.0, 0.12        # au-delà de +12 % : pres
 
 def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), limit: int = 5, players: list = ()) -> dict:
     """{"liste": [...], "comparés": n, "positifs": n}. Un pari par match ; `skip` : (match, pari) déjà dans « À jouer ».
-    `players` : classement Joueurs. Un pari joueur qui paie plus que le risque (verdict rentable ou limite) entre dans la
-    liste s'il est mieux noté que les autres ; sa chance vient de ses statistiques et des cotes sans marge, pas de Pinnacle."""
+    `players` : classement Joueurs. Un pari joueur qui paie plus que le risque (verdict rentable ou limite) peut y entrer ;
+    sa chance vient de ses statistiques et des cotes sans marge, bien moins sûres que Pinnacle. Il est donc classé sur son
+    avantage prudent (le bas de sa fourchette) : il ne passe devant un pari comparé à Pinnacle que s'il reste meilleur
+    même quand ses statistiques se trompent un peu (constat du 9 décembre : sinon, les 5 n'étaient que des buteurs « limite »)."""
     live = [q for q in quotes if q.event in events and events[q.event]["start"] > now]
     key = lambda q: (q.event, q.market, q.period, q.line, q.outcome)
     sharp = [q for q in live if q.book == board_engine.SHARP]
@@ -45,8 +47,8 @@ def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), 
             rows.append({"kind": "joueur", "event": c["event"], "match": c["match"], "league": c["league"], "start": c["start"],
                          "label": f"{c['player']}, {c['label'].lower()}", "market": c["market"], "period": "FULL_TIME", "line": "", "outcome": c["outcome"],
                          "book_name": c["book_name"], "odds": c["odds"], "fair_odds": c["fair"], "prob": c["prob"], "value": c["value"],
-                         "p_stats": c["p_stats"], "p_cotes": c["p_cotes"], "verdict": c["verdict"], "others": c["others"]})
-    rows.sort(key=lambda r: -r["value"])
+                         "p_stats": c["p_stats"], "p_cotes": c["p_cotes"], "verdict": c["verdict"], "others": c["others"], "value_low": c["value_low"]})
+    rows.sort(key=lambda r: -r.get("value_low", r["value"]))
     out, seen = [], set()
     for r in rows:
         if r["event"] not in seen and (r["event"], r["label"]) not in skip and len(out) < limit:
@@ -69,15 +71,14 @@ def record(con, rows: list[dict]) -> None:
     con.executemany("INSERT OR IGNORE INTO c_proches(event, label, start, market, period, line, outcome, match, league, book, odds, prob)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                     [(r["event"], r["label"], r["start"], r["market"], r["period"], r["line"], r["outcome"], r.get("match"), r.get("league"),
-                      r.get("book_name"), r.get("odds"), r.get("prob")) for r in rows
-                     if r.get("kind") != "joueur"])             # les paris joueurs sont réglés avec le classement Joueurs
+                      r.get("book_name"), r.get("odds"), r.get("prob")) for r in rows])     # paris joueurs : réglés avec le classement Joueurs
     con.commit()
 
 
 def settle(con, scores: dict, now: datetime) -> int:
     prepare(con)
     n = 0
-    for r in db.rows(con, "SELECT * FROM c_proches WHERE result IS NULL AND start < ?", ((now - timedelta(hours=2)).isoformat(),)):
+    for r in db.rows(con, "SELECT * FROM c_proches WHERE result IS NULL AND start < ? AND outcome NOT LIKE 'p:%'", ((now - timedelta(hours=2)).isoformat(),)):
         sc = scores.get(r["event"])
         res = learning.outcome_result(r["market"], r["period"] or "FULL_TIME", r["line"] or "", r["outcome"] or "", sc) if sc else None
         if res is not None:

@@ -872,7 +872,7 @@ def results(con, now: datetime, days: int = 21) -> dict:
     return {"paris": paris, "boosts": bo}
 
 
-def past_bets(con, now: datetime, days: int = 14, cap: int = 500) -> list[dict]:
+def past_bets(con, now: datetime, days: int = 30, cap: int = 600) -> list[dict]:
     """Tous les paris proposés dont le match est joué, onglet par onglet, du plus récent au plus ancien, résultat connu ou non.
     t : onglet (play = À jouer, top5 = les 5 cotes les mieux payées, stats, joueurs) ; r : 1 passé, 0 raté, 0,5 remboursé,
     None en attente ; nv : résultat impossible à vérifier ; p : chance calculée."""
@@ -888,8 +888,11 @@ def past_bets(con, now: datetime, days: int = 14, cap: int = 500) -> list[dict]:
     for r in q("c_boosts", "SELECT * FROM c_boosts WHERE notified=1"):
         out.append({"t": "play", "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
                     "p": r["prob"], "r": r["result"], "s": r["stake_pct"], "boost": 1})
+    pl = {(r["event"], r["market"], r["outcome"]): r["result"] for r in db.rows(con, "SELECT event, market, outcome, result FROM c_joueurs WHERE result IS NOT NULL")} if "c_joueurs" in have else {}
     for r in q("c_proches", "SELECT * FROM c_proches WHERE odds IS NOT NULL"):
-        out.append({"t": "top5", "d": r["start"], "m": r["match"], "l": r["label"], "b": r["book"], "o": r["odds"], "p": r["prob"], "r": r["result"]})
+        res = r["result"] if r["result"] is not None else pl.get((r["event"], r["market"], r["outcome"]))       # pari joueur : réglé avec Joueurs
+        out.append({"t": "top5", "d": r["start"], "m": r["match"], "l": r["label"], "b": r["book"], "o": r["odds"], "p": r["prob"], "r": res,
+                    **({"j": 1} if (r["outcome"] or "").startswith("p:") else {})})
     for r in q("c_statpicks", "SELECT * FROM c_statpicks WHERE 1"):
         out.append({"t": "stats", "d": r["start"], "m": r["match"], "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
                     "p": r["prob"], "r": r["result"], **({"wild": 1} if r["wild"] else {})})
