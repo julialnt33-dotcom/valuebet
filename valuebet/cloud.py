@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, proches, resume, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, membres, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .sources import boost_pages, direct
@@ -757,6 +757,10 @@ def final_scores(con, events: set[str]) -> dict:
         if not e:
             continue
         e = e[0]
+        sc = _fdo_score(con, e)
+        if sc:
+            out[eid] = sc
+            continue
         code = LEAGUES.get(e["league"], {}).get("fd")
         if not code:
             sc = _oa_score(con, e)
@@ -784,6 +788,50 @@ def final_scores(con, events: set[str]) -> dict:
                     pass
                 break
     return out
+
+
+FDO_RESULTS = {"soccer_epl": "PL", "soccer_spain_la_liga": "PD", "soccer_italy_serie_a": "SA", "soccer_france_ligue_one": "FL1",
+               "soccer_uefa_champs_league": "CL"}
+_FDO_CALLS = []
+
+
+def _fdo_score(con, e) -> tuple | None:
+    """Score final et mi-temps par football-data.org (gratuit, avec clé), disponible le soir même, au lieu d'attendre le
+    fichier football-data.co.uk (1 à 3 jours). Relu au plus toutes les 30 min par compétition ; 10 requêtes par minute permises."""
+    comp, key = FDO_RESULTS.get(e["league"]), (os.environ.get("FOOTBALL_DATA_KEY") or "").strip()
+    if not comp or not key:
+        return None
+    k = f"fdo_res:{comp}"
+    cache = db.kv_get(con, k) or {}
+    start = datetime.fromisoformat(e["start"])
+    if cache.get("at", "") < (utcnow() - timedelta(minutes=30)).isoformat() and start > utcnow() - timedelta(days=12):
+        try:
+            if _FDO_CALLS and time.time() - _FDO_CALLS[-1] < 7:
+                time.sleep(7 - (time.time() - _FDO_CALLS[-1]))
+            _FDO_CALLS.append(time.time())
+            r = requests.get(f"https://api.football-data.org/v4/competitions/{comp}/matches", timeout=30, headers={"X-Auth-Token": key},
+                             params={"status": "FINISHED", "dateFrom": (utcnow() - timedelta(days=12)).date().isoformat(), "dateTo": utcnow().date().isoformat()})
+            if r.status_code == 200:
+                games = []
+                for m in r.json().get("matches", []):
+                    sc = m.get("score") or {}
+                    ft, ht = sc.get("regularTime") or sc.get("fullTime") or {}, sc.get("halfTime") or {}
+                    if ft.get("home") is not None:
+                        games.append({"h": m["homeTeam"].get("name") or "", "a": m["awayTeam"].get("name") or "", "t": m["utcDate"],
+                                      "s": [ft["home"], ft["away"], ht.get("home"), ht.get("away")]})
+                old = {(g["h"], g["t"]): g for g in cache.get("games", [])}
+                old.update({(g["h"], g["t"]): g for g in games})
+                cache = {"at": utcnow().isoformat(), "games": sorted(old.values(), key=lambda g: g["t"])[-300:]}
+            else:
+                cache = {**cache, "at": utcnow().isoformat()}
+            db.kv_set(con, k, cache)
+        except Exception:
+            log.exception("Résultats football-data.org indisponibles")
+    for g in cache.get("games", []):
+        t = datetime.fromisoformat(g["t"].replace("Z", "+00:00")).replace(tzinfo=None)
+        if abs((t - start).total_seconds()) < 36 * 3600 and same_team(g["h"], e["home"]) and same_team(g["a"], e["away"]):
+            return tuple(g["s"])
+    return None
 
 
 def _oa_score(con, e) -> tuple | None:
@@ -887,15 +935,15 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 600) -> list[dict]:
                     "p": r["prob"], "r": won.get(r["result"]), "s": r["stake_pct"], **({"nv": 1} if r["result"] == "non vérifiable" else {})})
     for r in q("c_boosts", "SELECT * FROM c_boosts WHERE notified=1"):
         out.append({"t": "play", "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
-                    "p": r["prob"], "r": r["result"], "s": r["stake_pct"], "boost": 1})
+                    "p": r["prob"], "r": r["result"], "s": r["stake_pct"], "boost": 1, **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
     pl = {(r["event"], r["market"], r["outcome"]): r["result"] for r in db.rows(con, "SELECT event, market, outcome, result FROM c_joueurs WHERE result IS NOT NULL")} if "c_joueurs" in have else {}
     for r in q("c_proches", "SELECT * FROM c_proches WHERE odds IS NOT NULL"):
         res = r["result"] if r["result"] is not None else pl.get((r["event"], r["market"], r["outcome"]))       # pari joueur : réglé avec Joueurs
         out.append({"t": "top5", "d": r["start"], "m": r["match"], "l": r["label"], "b": r["book"], "o": r["odds"], "p": r["prob"], "r": res,
-                    **({"j": 1} if (r["outcome"] or "").startswith("p:") else {})})
+                    **({"j": 1} if (r["outcome"] or "").startswith("p:") else {}), **({"nv": 1} if res is None and r["settled_at"] else {})})
     for r in q("c_statpicks", "SELECT * FROM c_statpicks WHERE 1"):
         out.append({"t": "stats", "d": r["start"], "m": r["match"], "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
-                    "p": r["prob"], "r": r["result"], **({"wild": 1} if r["wild"] else {})})
+                    "p": r["prob"], "r": r["result"], **({"wild": 1} if r["wild"] else {}), **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
     for r in q("c_joueurs", "SELECT * FROM c_joueurs WHERE value > 0"):     # ceux qui payaient plus que le risque
         kind, _, who = (r["label"] or "").partition(" : ")
         out.append({"t": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
@@ -911,7 +959,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "proches": res.get("proches"), "history": recent,
-            "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
+            "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
@@ -1062,6 +1110,10 @@ def run(out: Path, live: dict | None = None) -> dict:
                                                "matchs dont une cote a bougé": len(moved)}
     status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
 
+    try:        # un match n'est rangé dans un championnat que si ses deux équipes y jouent (membres.py)
+        status["étapes"]["matchs hors championnat écartés"] = membres.purge(con, idx, utcnow())
+    except Exception:
+        log.exception("Contrôle des championnats en échec")
     # 5. apprentissage : clôture et règlement des pronostics suivis, puis ce qui en est tiré
     learning.close(con, utcnow())
     pending = {r["event"] for r in db.rows(
@@ -1110,14 +1162,21 @@ def run(out: Path, live: dict | None = None) -> dict:
                 p = implied.derived((om_imps or {}).get(sel[0]), sharp_ev[sel[0]], *sel[1:])
             return p
         s_fix = float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0)
-        res["statpicks"] = stats_picks.picks(om_quotes, day_events, om_stretch.apply(con, om_events, s_fix, om_mps),
+        stat_mps = om_stretch.apply(con, om_events, s_fix, om_mps)
+        res["statpicks"] = stats_picks.picks(om_quotes, day_events, stat_mps,
                                              om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
                                              utcnow(), sharp_ref)
         status["étapes"]["selon les stats"] = len(res["statpicks"])
         stats_track.record(con, res["statpicks"], utcnow())
     except Exception:
         log.exception("Onglet « selon les stats » en échec")
-        res["statpicks"] = []
+        res["statpicks"], stat_mps = [], om_mps
+    n_pick = defaultdict(int)
+    for c in res["statpicks"]:
+        n_pick[c["event"]] += 1
+    kind = lambda mp: None if mp is None else ("Elo" if getattr(mp, "elo_ok", True) else "Elo non validé") if hasattr(mp, "elo") else "OddsMaker"
+    res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
+                            "model": kind(om_mps.get(k)), "n": n_pick[k]} for k, e in sorted(day_events.items(), key=lambda x: x[1]["start"])]
     # outil « Évaluer une cote boostée » (grilles de scores, buteurs) et fiches statistiques des équipes
     all_mps = res.pop("_mps", {})
     try:
@@ -1152,7 +1211,14 @@ def run(out: Path, live: dict | None = None) -> dict:
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
     try:
-        res["proches"] = proches.nearest(om_quotes, om_events, utcnow(), {(b.event, b.label) for b in res["play"]}, players=res.get("joueurs") or [])
+        def model_p(r):           # chance selon nos statistiques (le même modèle que l'onglet Stats), si elles couvrent ce pari
+            mp, e = stat_mps.get(r["event"]), om_events.get(r["event"])
+            try:
+                return mp.prob(r["market"], r["period"], r["line"], r["outcome"], e["home"], e["away"]) if mp is not None and e else None
+            except Exception:
+                return None
+        res["proches"] = proches.nearest(om_quotes, om_events, utcnow(), {(b.event, b.label) for b in res["play"]}, players=res.get("joueurs") or [],
+                                         model=model_p, stats=res.get("statpicks") or [])
         proches.record(con, res["proches"]["liste"])
     except Exception:
         log.exception("Liste « Les plus proches » en échec")

@@ -35,7 +35,8 @@ ALIASES = {
     "venise": "venezia", "naples": "napoli", "ssc naples": "napoli", "rome": "roma", "lazio rome": "lazio", "turin": "torino",
     "torino fc": "torino", "genes": "genoa", "florence": "fiorentina", "atalanta bergame": "atalanta",
     "juventus turin": "juventus", "milan ac": "milan", "inter milan": "inter", "internazionale": "inter",
-    "manchester utd": "man united", "man utd": "man united", "nottingham": "nott m forest",
+    "manchester utd": "man united", "man utd": "man united", "nottingham": "nott m forest", "nottingham f": "nott m forest",
+    "nottm forest": "nott m forest", "asse": "st etienne", "brighton hove": "brighton",
     "paris sg": "paris sg", "psg": "paris sg", "psv eindhoven": "psv", "psv": "psv", "olympique de marseille": "marseille", "ol": "lyon",
 }
 # Marqueurs d'équipes réserve, jeunes ou féminines : jamais confondues avec l'équipe première
