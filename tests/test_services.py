@@ -181,7 +181,7 @@ def test_small_stake_tries(tmp_path, monkeypatch):
                                                 "book": "winamax", "book_name": "Winamax", "odds": 2.2, "prob": 0.5, "value": 0.1, "type": "résultat"}
     top = [c(1, 0.45), c(2, 0.40), c(3, 0.47, solid=False), c(4, 0.47, of="player")] + [c(i, 0.46) for i in range(5, 12)]
     T, st = cloud.tries(con, top, {("e5", "Résultat : 1")}, now)
-    # e2 : Pinnacle contredit (2,2 × 40 % = 0,88) ; e3 pas sûr ; e4 joueur ; e5 déjà dans À jouer ; 5 par jour au plus
+    # e2 : Pinnacle contredit trop (2,2 × 40 % = 0,88 < 0,92) ; e3 pas sûr ; e4 joueur ; e5 déjà dans À jouer ; 5 par jour au plus
     assert [x["event"] for x in T] == ["e1", "e6", "e7", "e8", "e9"] and len(sent) == 5 and all(x["stake_pct"] == 0.005 for x in T)
     T2, _ = cloud.tries(con, top, set(), now)
     assert [x["event"] for x in T2] == ["e1", "e5", "e6", "e7", "e8", "e9"][:5] or len(sent) == 5        # pas de nouvelle notification

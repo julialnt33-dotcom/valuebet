@@ -894,7 +894,7 @@ def settle(con, scores: dict) -> int:
     return n
 
 
-TRY_STAKE, TRY_PER_DAY, TRY_FLOOR = 0.005, 5, 0.97
+TRY_STAKE, TRY_PER_DAY, TRY_FLOOR = 0.005, 5, 0.92
 TRY_STOP_N, TRY_STOP_ROI = 40, -0.10
 
 
@@ -909,8 +909,9 @@ def try_record(con) -> dict:
 
 
 def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict], dict]:
-    """Paris « À tenter » : sûrs selon nos statistiques (avantage prudent suffisant) et que Pinnacle ne contredit pas
-    (sa chance donne au moins 97 % de la mise en retour). Leur avantage n'est pas confirmé par le marché : mise fixe de
+    """Paris « À tenter » : sûrs selon nos statistiques (avantage prudent suffisant) et que Pinnacle ne contredit pas trop
+    (sa chance donne au moins 92 % de la mise en retour, soit une perte de 8 % au plus à ses yeux). Constat du 9 décembre :
+    les paris Stats que Pinnacle donnait perdants de plus de 5 % ont fini à l'équilibre (+0,9 % sur 46 paris). Leur avantage n'est pas confirmé par le marché : mise fixe de
     0,5 % de bankroll, 5 nouveaux par jour au plus, notifiés, suivis à part. Demande de l'utilisateur du 9 décembre 2026,
     après des jours sans pari « À jouer ». Constat ce jour-là : les paris de l'onglet Stats gagnaient autant que prévu
     (46 % pour 47 %, rendement +1,8 % sur 41 paris). Ils s'arrêtent seuls après 40 paris si le rendement passe sous −10 %."""

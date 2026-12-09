@@ -413,14 +413,18 @@ function tryBlock(){       // petite mise : avantage selon nos stats, non contre
   const T=DATA.tenter||[], S=DATA.tenter_bilan||{};
   const rec = S.réglés ? ` Déjà ${plural(S.réglés,"pari")} réglé${S.réglés>1?"s":""} : ${S.gagnés} gagné${S.gagnés>1?"s":""}, rendement ${spct(S.rendement)}.` : " Aucun encore réglé.";
   if(S.arrêt) return `<h2 class="sec">À tenter, petite mise</h2><div class="empty slim"><h2>À l'arrêt</h2><p>Ces paris ont perdu plus de 10 % sur ${S.réglés} paris : ils ne sont plus proposés.</p></div>`;
-  if(!T.length) return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Rien pour l'instant. Ici viennent les paris où nos statistiques voient un avantage net et que Pinnacle ne contredit pas, avec une mise fixe de 0,5 % de ta bankroll.${rec}</p>`;
-  const one=c=>{ const eur0=bankroll?` (${num(c.stake_pct*bankroll)} €)`:"";
-    return `<article class="slip"><div class="top"><div><div class="when">${esc(LG[c.league]||"")}<br>${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div><div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div></div>
-      <div class="tags"><span class="t">Mise 0,5 %${eur0}</span><span class="t up">Avantage ${spct(c.value)} selon nos stats</span><span class="t">Pinnacle ${pct(c.pinnacle)}</span></div>
+  if(!T.length) return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Rien pour l'instant. Ici viennent les paris où nos statistiques voient un avantage net et que Pinnacle ne contredit pas trop, avec une mise fixe de 0,5 % de ta bankroll.${rec}</p>`;
+  const one=c=>{ const eur = bankroll ? `<b>${num(c.stake_pct*bankroll)} €</b> sur ${num(bankroll,0)} €` : "Indique ta bankroll pour voir la mise en euros";
+    return `<article class="slip" tabindex="0">
+      <div class="face"><div><div class="when">${esc(c.match)}<br>${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div><div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div></div>
+      <div class="perf"></div>
+      <div class="stub"><div class="stake">0,5<small> %</small></div><div class="eur">de ta bankroll, mise fixe<br>${eur}</div>
+        <div class="facts"><span>Selon nos stats <b>${spct(c.value)}</b></span><span>Selon Pinnacle <b>${spct(c.odds*c.pinnacle-1)}</b></span><span>Chance <b>${pct(c.prob)}</b></span><span>Pas sous <b>${num(1.03/c.prob)}</b></span></div></div>
       ${did({src:"À tenter",event:c.event,rk:c.label,match:c.match,label:frLabel(c.label),start:c.start,book:c.book_name,odds:c.odds,pct:c.stake_pct},1)}
-      <div class="why"><div>Chance selon nos stats : ${pct(c.prob)}, ${pct(c.prob_low)} en supposant qu'elles se trompent un peu. Selon Pinnacle : ${pct(c.pinnacle)}.</div><div>Ne pas jouer sous ${num(1.03/c.prob)}. Type de pari : ${esc(c.type)}.</div></div></article>`; };
-  return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Nos statistiques y voient un avantage net et Pinnacle ne les contredit pas, mais le marché ne le confirme pas : mise fixe de 0,5 % de ta bankroll.${rec} Ils s'arrêtent seuls si le rendement passe sous −10 % après 40 paris.</p>` + T.map(one).join("");
+      <div class="why"><div>Chance selon nos stats : ${pct(c.prob)}, ${pct(c.prob_low)} en supposant qu'elles se trompent un peu. Selon Pinnacle : ${pct(c.pinnacle)}.</div><div>${esc(LG[c.league]||"")}. Type de pari : ${esc(c.type)}.</div></div></article>`; };
+  return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Nos statistiques y voient un avantage net, mais Pinnacle, plus précis, ne le confirme pas (il les donne perdants de 8 % au plus) : mise fixe de 0,5 % de ta bankroll.${rec} Ils s'arrêtent seuls si le rendement passe sous −10 % après 40 paris.</p>` + T.map(one).join("");
 }
+const PV = {rentable:["up","Rentable"], limite:["boost","Limite"], cher:["down","Trop cher"]};
 function rowPlayer(c){
   const [cls,v]=PV[c.verdict]||["",""], per=c.src==="fpl"
     ? `${c.g} but${c.g>1?"s":""} et ${c.a} passe${c.a>1?"s":""} en ${num(c.min,0)} minutes de Premier League. Occasions : ${num(c.xg||0,1)} but${(c.xg||0)>=2?"s":""} attendu${(c.xg||0)>=2?"s":""}, ${num(c.xa||0,1)} passe${(c.xa||0)>=2?"s":""} attendue${(c.xa||0)>=2?"s":""}.`
