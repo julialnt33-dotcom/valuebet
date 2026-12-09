@@ -144,6 +144,7 @@ def today(con, now: datetime) -> list[str]:
     return [f"jour de match {jour} : {len(day_events)} matchs {dict(Counter(e['league'] for e in day_events.values()))}",
             f"Stats, top du jour : {len(top)} paris dont {sum(c['solid'] for c in top)} sûrs, "
             f"types {dict(Counter(c['type'].split(' · ')[0] for c in top))}, sur {len({c['event'] for c in top})} matchs",
+            f"détail des types : {dict(Counter(c['type'].split(' · ')[0] + ' / ' + str(c.get('market')) for c in top))}",
             f"joueurs : {dict(Counter(p['verdict'] for p in pl))}",
             f"À jouer : {len(play)} | À tenter : {len(tries)} | cotes boostées en cours : {len(res.get('boosts') or [])}"]
 
