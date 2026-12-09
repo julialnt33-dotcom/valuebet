@@ -252,7 +252,7 @@ def test_stat_picks_penalise_big_odds_unless_really_worth_it():
           Quote("e", "unibet-fr", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 8.0, t),         # +28 % sur une cote 8
           Quote("e", "pmu", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 9.0, t)]              # bookmaker non suivi
     out = {c["label"]: c for c in stats_picks.picks(qs, ev, {"e": MP()}, None, now)}
-    assert "1" in out and "2" in out and "+4,5" not in out
+    assert "1" in out and "2" in out and ("+4,5" not in out or not out["+4,5"]["solid"])      # grosse cote : au mieux « moins sûr »
     assert out["1"]["score"] > 0 and out["2"]["value_low"] >= stats_picks.need(8.0) and out["2"]["book"] == "unibet-fr"
     assert not out["1"]["wild"] and not out["2"]["wild"]
     # un avantage énorme (+96 %) n'est pas mélangé aux autres : il va dans la liste « à vérifier »
@@ -456,7 +456,7 @@ def test_stat_picks_top30_ranked_without_duplicates():
         add("MATCH_RESULT", "", "HOME", 2.05)
         add("BOTH_TEAMS_TO_SCORE", "", "YES", 2.15)
     out = stats_picks.picks(qs, ev, {e: MP() for e in ev}, None, now)
-    assert len(out) == 30 and [c["rank"] for c in out] == list(range(1, 31))
+    assert len(out) == 20 and [c["rank"] for c in out] == list(range(1, 21))
     assert all(a["score"] >= b["score"] for a, b in zip(out, out[1:]))
     for e in ev:
         mine = [c for c in out if c["event"] == e]
@@ -504,3 +504,18 @@ def test_stats_cover_one_match_day():
     assert match_day(ev, now) == ({"soir": ev["soir"]}, "2026-12-09")      # 23 h 30 UTC : déjà le 10 à Paris
     assert match_day(ev, datetime(2026, 12, 9, 20, 30)) == ({"minuit": ev["minuit"]}, "2026-12-10")
     assert match_day(ev, datetime(2026, 12, 10, 0, 0))[1] == "2026-12-11" and match_day({}, now) == ({}, None)
+
+
+def test_stats_top_mixes_types_and_fills_to_twenty():
+    from valuebet.stats_picks import top
+    team = [{"event": f"e{i % 6}", "type": ("résultat" if i < 12 else "buts") + " · x", "value_low": 0.10 - i / 100, "solid": i < 9, "label": f"t{i}", "wild": False}
+            for i in range(25)]
+    players = [{"event": f"e{i % 6}", "verdict": "rentable" if i < 2 else "limite" if i < 6 else "cher", "value_low": 0.08 - i / 50, "label": "Buteur", "src": "fdo"}
+               for i in range(8)]
+    L = top(team, players)
+    assert len(L) == 20 and [c["rank"] for c in L] == list(range(1, 21))
+    assert sum(c["type"].startswith("résultat") for c in L) <= 8 and any(c["of"] == "player" for c in L) and all(c.get("verdict") != "cher" for c in L)
+    first_weak = next(i for i, c in enumerate(L) if not c["solid"])
+    assert first_weak >= 8 and not any(c["solid"] for c in L[first_weak:])                     # les sûrs d'abord
+    assert next(c for c in L if c["of"] == "player")["src"] == "fdo"                           # la source des stats du joueur reste lisible
+    assert max(sum(c["event"] == e for c in L) for e in {c["event"] for c in L}) <= 5

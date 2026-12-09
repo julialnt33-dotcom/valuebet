@@ -894,14 +894,72 @@ def settle(con, scores: dict) -> int:
     return n
 
 
+TRY_STAKE, TRY_PER_DAY, TRY_FLOOR = 0.005, 5, 0.92
+TRY_STOP_N, TRY_STOP_ROI = 40, -0.10
+
+
+def try_record(con) -> dict:
+    """Bilan des paris « À tenter » réglés, à mise égale. Ils s'arrêtent seuls s'ils perdent trop (voir `tries`)."""
+    rows = db.rows(con, "SELECT odds, result FROM c_picks WHERE kind='tenter' AND result IN ('gagné','perdu','remboursé')")
+    g = sum((r["odds"] - 1) if r["result"] == "gagné" else -1 if r["result"] == "perdu" else 0 for r in rows)
+    n = len(rows)
+    out = {"réglés": n, "gagnés": sum(r["result"] == "gagné" for r in rows), "rendement": round(g / n, 4) if n else None}
+    out["arrêt"] = n >= TRY_STOP_N and g / n < TRY_STOP_ROI
+    return out
+
+
+def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict], dict]:
+    """Paris « À tenter » : sûrs selon nos statistiques (avantage prudent suffisant) et que Pinnacle ne contredit pas trop
+    (sa chance donne au moins 92 % de la mise en retour, soit une perte de 8 % au plus à ses yeux). Constat du 9 décembre :
+    les paris Stats que Pinnacle donnait perdants de plus de 5 % ont fini à l'équilibre (+0,9 % sur 46 paris). Leur avantage n'est pas confirmé par le marché : mise fixe de
+    0,5 % de bankroll, 5 nouveaux par jour au plus, notifiés, suivis à part. Demande de l'utilisateur du 9 décembre 2026,
+    après des jours sans pari « À jouer ». Constat ce jour-là : les paris de l'onglet Stats gagnaient autant que prévu
+    (46 % pour 47 %, rendement +1,8 % sur 41 paris). Ils s'arrêtent seuls après 40 paris si le rendement passe sous −10 %."""
+    st = try_record(con)
+    if st["arrêt"]:
+        return [], st
+    day0 = datetime.now(_paris()).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
+    used = db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE kind='tenter' AND created_at >= ?", (day0.isoformat(),))[0]["n"]
+    out = []
+    for c in top:
+        if c["of"] != "team" or not c["solid"] or c.get("wild") or not c.get("pinnacle") or (c["event"], c["label"]) in played:
+            continue
+        if c["odds"] * c["pinnacle"] < TRY_FLOOR or datetime.fromisoformat(c["start"]) <= now + timedelta(minutes=5):
+            continue
+        known = db.rows(con, "SELECT book FROM c_picks WHERE event=? AND label=?", (c["event"], c["label"]))
+        if known:
+            if any(k["book"] == c["book"] for k in known):
+                out.append(dict(c, stake_pct=TRY_STAKE))          # déjà proposé : reste affiché
+            continue
+        if used >= TRY_PER_DAY:
+            continue
+        con.execute("INSERT OR IGNORE INTO c_picks(created_at, event, match, league, start, market, label, book, odds, prob, value, stake_pct,"
+                    " confidence, boost, kind, notified, period, line, outcome) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (now.isoformat(), c["event"], c["match"], c["league"], c["start"], c["market"], c["label"], c["book"], c["odds"], c["prob"],
+                     c["value"], TRY_STAKE, "à tenter", 0, "tenter", 1, c["period"], c["line"], c["outcome"]))
+        used += 1
+        out.append(dict(c, stake_pct=TRY_STAKE))
+        start = datetime.fromisoformat(c["start"]).replace(tzinfo=timezone.utc).astimezone(_paris())
+        bankroll = float(os.environ.get("BANKROLL", 0) or 0)
+        body = "\n".join([f"{c['match']} ({LEAGUES.get(c['league'], {}).get('name', c['league'])}, {start:%d/%m %H:%M})", f"Pari : {c['label']}",
+                          f"Cote {c['book_name']} : {_fr(c['odds'])} (ne pas jouer sous {_fr(1.03 / c['prob'])})",
+                          f"Mise : 0,5 % de ta bankroll" + (f", soit {_fr(TRY_STAKE * bankroll)} €" if bankroll else ""),
+                          f"Nos stats : {_fr(c['prob'] * 100, 0)} % de chances, avantage {_fr(c['value'] * 100, 1)} %. Pinnacle : {_fr(c['pinnacle'] * 100, 0)} %.",
+                          "Avantage non confirmé par le marché : petite mise seulement."])
+        notify(f"À tenter sur {c['book_name']} : 0,5 % de ta bankroll", body, con=con, tag=f"{c['event']}|{c['label']}|{c['book']}"[:60],
+               kind="pari", book=c["book"], stake=TRY_STAKE)
+    con.commit()
+    return out, st
+
+
 def summary(con) -> dict:
-    rows = db.rows(con, "SELECT * FROM c_picks WHERE result IN ('gagné','perdu','remboursé')")
+    rows = db.rows(con, "SELECT * FROM c_picks WHERE result IN ('gagné','perdu','remboursé') AND COALESCE(kind,'') <> 'tenter'")
     staked = sum(r["stake_pct"] for r in rows)
     profit = sum(r["profit_pct"] or 0 for r in rows)
     return {"paris": len(rows), "gagnés": sum(r["result"] == "gagné" for r in rows),
             "perdus": sum(r["result"] == "perdu" for r in rows), "bénéfice_pct_bankroll": round(profit * 100, 2),
             "rendement": round(profit / staked, 4) if staked else None,
-            "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL")[0]["n"]}
+            "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL AND COALESCE(kind,'') <> 'tenter'")[0]["n"]}
 
 
 def results(con, now: datetime, days: int = 21) -> dict:
@@ -932,12 +990,13 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 600) -> list[dict]:
     won = {"gagné": 1, "perdu": 0, "remboursé": 0.5}
     for r in q("c_picks", "SELECT * FROM c_picks WHERE 1"):
         out.append({"t": "play", "d": r["start"], "m": r["match"], "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
-                    "p": r["prob"], "r": won.get(r["result"]), "s": r["stake_pct"], **({"nv": 1} if r["result"] == "non vérifiable" else {})})
+                    "p": r["prob"], "r": won.get(r["result"]), "s": r["stake_pct"], **({"nv": 1} if r["result"] == "non vérifiable" else {}),
+                    **({"try": 1} if r["kind"] == "tenter" else {})})
     for r in q("c_boosts", "SELECT * FROM c_boosts WHERE notified=1"):
         out.append({"t": "play", "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
                     "p": r["prob"], "r": r["result"], "s": r["stake_pct"], "boost": 1, **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
     pl = {(r["event"], r["market"], r["outcome"]): r["result"] for r in db.rows(con, "SELECT event, market, outcome, result FROM c_joueurs WHERE result IS NOT NULL")} if "c_joueurs" in have else {}
-    for r in q("c_proches", "SELECT * FROM c_proches WHERE odds IS NOT NULL"):
+    for r in q("c_proches", "SELECT * FROM c_proches WHERE odds IS NOT NULL AND 0"):         # « Les 5 » retirés le 9 décembre 2026
         res = r["result"] if r["result"] is not None else pl.get((r["event"], r["market"], r["outcome"]))       # pari joueur : réglé avec Joueurs
         out.append({"t": "top5", "d": r["start"], "m": r["match"], "l": r["label"], "b": r["book"], "o": r["odds"], "p": r["prob"], "r": res,
                     **({"j": 1} if (r["outcome"] or "").startswith("p:") else {}), **({"nv": 1} if res is None and r["settled_at"] else {})})
@@ -958,7 +1017,8 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     recent = db.rows(con, "SELECT * FROM c_picks ORDER BY id DESC LIMIT 40")
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
-            "play": pack(res["play"], 15), "small": len(res.get("small", [])), "proches": res.get("proches"), "history": recent,
+            "play": pack(res["play"], 15), "small": len(res.get("small", [])), "tenter": res.get("tenter", []), "tenter_bilan": res.get("tenter_bilan", {}),
+            "top": res.get("top", []), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
@@ -1167,16 +1227,9 @@ def run(out: Path, live: dict | None = None) -> dict:
                                              om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
                                              utcnow(), sharp_ref)
         status["étapes"]["selon les stats"] = len(res["statpicks"])
-        stats_track.record(con, res["statpicks"], utcnow())
     except Exception:
         log.exception("Onglet « selon les stats » en échec")
         res["statpicks"], stat_mps = [], om_mps
-    n_pick = defaultdict(int)
-    for c in res["statpicks"]:
-        n_pick[c["event"]] += 1
-    kind = lambda mp: None if mp is None else ("Elo" if getattr(mp, "elo_ok", True) else "Elo non validé") if hasattr(mp, "elo") else "OddsMaker"
-    res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
-                            "model": kind(om_mps.get(k)), "n": n_pick[k]} for k, e in sorted(day_events.items(), key=lambda x: x[1]["start"])]
     # outil « Évaluer une cote boostée » (grilles de scores, buteurs) et fiches statistiques des équipes
     all_mps = res.pop("_mps", {})
     try:
@@ -1210,19 +1263,24 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
+    # onglet Stats : une vingtaine de paris des matchs du jour, équipes et joueurs ensemble
+    res["top"] = stats_picks.top(res.get("statpicks") or [], res.get("joueurs") or [])
     try:
-        def model_p(r):           # chance selon nos statistiques (le même modèle que l'onglet Stats), si elles couvrent ce pari
-            mp, e = stat_mps.get(r["event"]), om_events.get(r["event"])
-            try:
-                return mp.prob(r["market"], r["period"], r["line"], r["outcome"], e["home"], e["away"]) if mp is not None and e else None
-            except Exception:
-                return None
-        res["proches"] = proches.nearest(om_quotes, om_events, utcnow(), {(b.event, b.label) for b in res["play"]}, players=res.get("joueurs") or [],
-                                         model=model_p, stats=res.get("statpicks") or [])
-        proches.record(con, res["proches"]["liste"])
+        stats_track.record(con, [c for c in res["top"] if c["of"] == "team"] + [c for c in res.get("statpicks") or [] if c.get("wild")], utcnow())
     except Exception:
-        log.exception("Liste « Les plus proches » en échec")
-        res["proches"] = None
+        log.exception("Suivi de l'onglet Stats en échec")
+    n_pick = defaultdict(int)
+    for c in res["top"]:
+        n_pick[c["event"]] += 1
+    kind = lambda mp: None if mp is None else ("Elo" if getattr(mp, "elo_ok", True) else "Elo non validé") if hasattr(mp, "elo") else "OddsMaker"
+    res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
+                            "model": kind(om_mps.get(k)), "n": n_pick[k]} for k, e in sorted(day_events.items(), key=lambda x: x[1]["start"])]
+    try:            # « À tenter » : petite mise sur les paris sûrs selon nos stats que Pinnacle ne contredit pas
+        res["tenter"], res["tenter_bilan"] = tries(con, res["top"], {(b.event, b.label) for b in res["play"]}, utcnow())
+        status["étapes"]["à tenter"] = len(res["tenter"])
+    except Exception:
+        log.exception("Paris « À tenter » en échec")
+        res["tenter"], res["tenter_bilan"] = [], {}
     status["étapes"]["pronostics suivis (nouveaux)"] = learning.record(con, res["stats"] + res["errors"], res["play"], utcnow())
     status["étapes"]["notifications"] = record_picks(con, res["play"])
     try:

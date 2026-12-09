@@ -35,7 +35,8 @@ STALE_H = 8
 # moins sur le résultat ; les paris sans historique de cotes restent plus prudents).
 SIGMA = {"buts": 0.15, "résultat": 0.18, "handicaps et écarts": 0.20, "scores et combinés": 0.25,
          "déroulé du match": 0.22, "tirs": 0.25}
-TOP = 30                   # nombre de paris classés dans l'onglet
+TOP = 20                   # nombre de paris classés dans l'onglet (demande de l'utilisateur, 9 décembre 2026 : une vingtaine)
+MAX_PER_FAMILY = 8         # pas plus de 8 paris d'une même famille (résultat, buts, handicaps…) : des paris de tous types
 MAX_PER_MATCH = 5          # plusieurs paris par match, sans laisser un seul match remplir la liste
 MAX_WILD_PER_MATCH = 2
 ELO_EXTRA = 0.05           # modèle Elo (coupes d'Europe) moins précis qu'OddsMaker : marge d'erreur élargie
@@ -124,8 +125,9 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
         sigma = SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (ELO_EXTRA if is_elo else 0.0)
         p_low = _sig(_logit(p_adj) - sigma)
         value, value_low = q.odds * p_adj - 1, q.odds * p_low - 1
-        if value_low < need(q.odds) or value > WILD_MAX:
+        if value <= 0 or value > WILD_MAX:
             continue
+        solid = value_low >= need(q.odds)        # sinon : avantage probable mais incertain, sert seulement à compléter la liste
         ref = sharp_ref(sel) if sharp_ref else None
         cands.append({
             "same": (q.event, round(float(p), 6)), "wild": bool(value > MAX_EDGE), "market": q.market, "period": q.period, "line": q.line, "outcome": q.outcome,
@@ -139,12 +141,15 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             "market_agrees": bool(q.odds * ref > 1.0) if ref else None,      # bool : un booléen numpy deviendrait du texte
             "score": _growth(p_low, q.odds),
             "stale": now - datetime.fromisoformat(q.fetched_at) > timedelta(hours=STALE_H),
+            "solid": solid,
         })
 
     cands.sort(key=lambda c: -c["score"])
     cands = _unique(cands)
-    solid, wild = [c for c in cands if not c["wild"]], [c for c in cands if c["wild"]]
-    out = _choose(solid, limit, MAX_PER_MATCH)
+    wild = [c for c in cands if c["wild"] and c["solid"]]
+    solid = [c for c in cands if c["solid"] and not c["wild"]]
+    weak = sorted((c for c in cands if not c["solid"] and not c["wild"]), key=lambda c: -c["value_low"])
+    out = _choose(solid + weak, limit, MAX_PER_MATCH, MAX_PER_FAMILY)       # les sûrs d'abord, complétés par les probables
     for i, c in enumerate(out, 1):
         c["rank"] = i
     return out + _choose(wild, 15, MAX_WILD_PER_MATCH)      # écarts > 35 % : liste à part, suivie pour vérification
@@ -169,15 +174,39 @@ def _unique(cands: list[dict]) -> list[dict]:
     return out
 
 
-def _choose(cands: list[dict], limit: int, per_match: int) -> list[dict]:
-    """Premiers de la liste triée, un par idée et `per_match` au plus par match."""
-    out, n, seen = [], defaultdict(int), set()
+def _choose(cands: list[dict], limit: int, per_match: int, per_family: int = 99) -> list[dict]:
+    """Premiers de la liste triée, un par idée, `per_match` au plus par match et `per_family` par famille de paris."""
+    out, n, f, seen = [], defaultdict(int), defaultdict(int), set()
     for c in cands:
-        if n[c["event"]] >= per_match or _idea(c) in seen:
+        fam = c["type"].split(" · ")[0]
+        if n[c["event"]] >= per_match or f[fam] >= per_family or _idea(c) in seen:
             continue
         seen.add(_idea(c))
         n[c["event"]] += 1
+        f[fam] += 1
         out.append(c)
         if len(out) >= limit:
             break
+    return out
+
+
+def top(team: list[dict], players: list[dict], limit: int = TOP) -> list[dict]:
+    """Le classement de l'onglet Stats : paris d'équipe et paris joueurs ensemble, classés sur l'avantage prudent (la chance
+    ramenée au bas de sa fourchette). Les paris sûrs d'abord, puis les probables pour atteindre une vingtaine, jamais un
+    pari que nos statistiques jugent perdant. 5 au plus par match et 8 par famille, pour avoir des paris de tous types."""
+    items = [dict(c, of="team") for c in team if not c.get("wild")]
+    items += [dict(p, of="player", solid=p["verdict"] == "rentable", type="buteurs et passeurs") for p in players if p.get("verdict") in ("rentable", "limite")]
+    items.sort(key=lambda c: (not c["solid"], -c["value_low"]))
+    out, n, f = [], defaultdict(int), defaultdict(int)
+    for c in items:
+        fam = c["type"].split(" · ")[0]
+        if n[c["event"]] >= MAX_PER_MATCH or f[fam] >= MAX_PER_FAMILY:
+            continue
+        n[c["event"]] += 1
+        f[fam] += 1
+        out.append(c)
+        if len(out) >= limit:
+            break
+    for i, c in enumerate(out, 1):
+        c["rank"] = i
     return out

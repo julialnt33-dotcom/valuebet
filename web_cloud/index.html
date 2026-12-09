@@ -381,7 +381,7 @@ function rowPick(c){
   const agree = c.market_agrees==null ? "" : `<span class="t ${c.market_agrees?"up":"down"}">${c.market_agrees?"Pinnacle aussi y voit de la valeur":"Pinnacle n'y voit pas de valeur"} (cote juste ${num(1/c.pinnacle)})</span>`;
   return `<div class="row${c.rank?" rk":""}" tabindex="0" ${fa(c, c.match+" "+frLabel(c.label)+" "+(LG[c.league]||""))}>${c.rank?`<div class="rank${c.rank<=3?" podium":""}" aria-label="Numéro ${c.rank}">${c.rank}</div>`:""}<div><div class="when">${pickLeague==="lg"&&c.rank?"":(LG[c.league]?LG[c.league]+"<br>":"")}${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div>
     <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
-    <div class="tags">${c.stale?`<span class="t boost">Cote relevée ${ago(c.fetched_at)} : vérifie-la avant de jouer</span>`:""}${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
+    <div class="tags">${c.stale?`<span class="t boost">Cote relevée ${ago(c.fetched_at)} : vérifie-la avant de jouer</span>`:""}${c.wild?`<span class="t boost">Avantage ${spct(c.value)}, suspect</span>`:c.solid===false?`<span class="t">Moins sûr : avantage ${spct(c.value)}</span>`:`<span class="t up">Avantage ${spct(c.value)}</span>`}<span class="t">Chance selon les stats ${pct(c.prob)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${agree}</div>
     <div class="why"><div>Même en supposant que les stats se trompent un peu (chance ramenée à ${pct(c.prob_low,1)}), l'avantage reste de ${spct(c.value_low)}.</div><div>Type de pari : ${esc(c.type)}. Cote relevée ${ago(c.fetched_at)}.</div><div>Pinnacle est affiché pour information : il n'entre pas dans le choix.</div>${c.model?`<div>Modèle : ${esc(c.model)}.</div>`:""}${did({src:"Stats",event:c.event,rk:c.label,match:c.match,label:frLabel(c.label),start:c.start,book:c.book_name,odds:c.odds})}${teamSheet(c.event,...String(c.match).split(" – "))}</div></div>`;
 }
 function coverage(){        // tous les matchs du jour sont analysés, même ceux qui n'ont aucun pari retenu
@@ -393,31 +393,36 @@ function coverage(){        // tous les matchs du jour sont analysés, même ceu
 }
 function statBlock(){
   const F = DATA.statpicks_fix||{}, lc = F.log_loss_contrôle, ALL = DATA.statpicks||[];
-  const L = ALL.filter(c=>!c.wild), W = ALL.filter(c=>c.wild);
+  const L = DATA.top || ALL.filter(c=>!c.wild), W = ALL.filter(c=>c.wild);
+  const row = c => c.of==="player" ? rowPlayer(c) : rowPick(c);
   let h = LEAD.statpicks(), how = `<p class="note">${HOW_STATS}</p>`;
   if(F.retenue) how += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
   else if(F.n) how += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
   if(ALL.some(c=>c.model==="Elo ClubElo")) how += `<p class="note">Coupes d'Europe : les clubs viennent de championnats différents, la chance vient donc du modèle Elo (niveau de chaque club d'après ClubElo). Il n'est utilisé que sur le résultat et les handicaps, entre clubs des grands championnats européens, et son bilan est tenu à part ci-dessous.</p>`;
-  h += `<div class="seg" role="group" aria-label="Que veux-tu voir ?">${[["all","Équipes"],["lg","Par championnat"],["pl","Joueurs"]].map(([k,n])=>`<button data-o="${k}" class="${pickLeague===k?"on":""}" aria-pressed="${pickLeague===k}">${n}</button>`).join("")}</div>`;
+  h += `<div class="seg" role="group" aria-label="Que veux-tu voir ?">${[["all","Top du jour"],["lg","Par championnat"],["pl","Joueurs"]].map(([k,n])=>`<button data-o="${k}" class="${pickLeague===k?"on":""}" aria-pressed="${pickLeague===k}">${n}</button>`).join("")}</div>`;
   if(pickLeague==="pl") return h.replace(LEAD.statpicks(), LEAD.players()) + filters(DATA.joueurs||[]) + playerBlock();
-  h += filters(ALL) + coverage();
+  h += filters(L) + coverage();
   const groups = {}; L.forEach(c=>(groups[c.league] ||= []).push(c));      // L est trié : le championnat du meilleur pari vient en premier
-  h += L.length ? (pickLeague==="lg" ? Object.entries(groups).map(([k,g])=>`<section class="grp"><h2 class="sec lg">${esc(LG[k]||k)}<span>${g.length} pari${g.length>1?"s":""}</span></h2><div class="list">${g.map(rowPick).join("")}</div></section>`).join("") : `<div class="list">${L.map(rowPick).join("")}</div>`)
+  h += L.length ? (pickLeague==="lg" ? Object.entries(groups).map(([k,g])=>`<section class="grp"><h2 class="sec lg">${esc(LG[k]||k)}<span>${g.length} pari${g.length>1?"s":""}</span></h2><div class="list">${g.map(row).join("")}</div></section>`).join("") : `<div class="list">${L.map(row).join("")}</div>`)
     : `<div class="empty"><h2>Rien de solide pour l'instant</h2><p>Aucune cote ne dépasse assez nettement ce que disent les statistiques. La liste se met à jour à chaque relevé des cotes.</p></div>`;
   if(W.length) h += `<details class="more"><summary>Écarts énormes, à vérifier (${W.length}), hors classement</summary><p class="note">Plus de 35 % d'avantage selon les stats. Le plus souvent, ce sont les stats qui ignorent quelque chose (blessures, effectif, niveau d'un promu). Ils sont suivis jusqu'au résultat, comme les autres : le bilan ci-dessous dira s'ils valent le coup.</p><div class="list">${W.map(rowPick).join("")}</div></details>`;
   h += `<details class="more"><summary>Comment ce classement est calculé</summary>${how}</details>`;
   return h + statBilan();
 }
-function nearBlock(){      // pour information : ni mise ni notification
-  const N=DATA.proches; if(!N||!(N.liste||[]).length) return "";
-  const few=N.positifs===0?"aucun ne paie plus":N.positifs===1?"un seul paie plus":`${num(N.positifs,0)} paient plus`;
-  return `<h2 class="sec">Les ${N.liste.length>1?num(N.liste.length,0)+" cotes les mieux payées":"cote la mieux payée"}</h2><p class="note">Du moment, entre Betclic, Winamax et Unibet, un pari par match : celles qui paient le plus par rapport à leur vraie chance, pas les plus grosses cotes. Pour information : je ne te conseille pas de les jouer. Sur ${num(N.comparés,0)} paris comparés à Pinnacle, ${few} que le risque. Un pari que nos statistiques jugent trop cher, ou contraire à l'onglet Stats, n'y figure pas. Un pari joueur n'y entre que s'il reste meilleur même quand ses statistiques se trompent un peu.</p>
-    <div class="list">${N.liste.map(c=>`<div class="row" tabindex="0"><div><div class="when">${LG[c.league]?LG[c.league]+"<br>":""}${esc(c.match)}, ${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div>
-      <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div>
-      <div class="tags"><span class="t ${c.value>0?"up":"down"}">${c.value>0?"Avantage":"Perte attendue"} ${spct(c.value)}</span><span class="t">Cote juste ${num(c.fair_odds)}</span>${c.kind==="joueur"?`<span class="t">Pari joueur</span>`:""}</div>
-      <div class="why">${c.kind==="joueur"
-        ?`<div>Chance ${pct(c.prob)} : d'après ses stats ${pct(c.p_stats)}, d'après les cotes sans marge ${pct(c.p_cotes)}. Pinnacle ne propose pas ce pari. Pour 10 € misés, tu gagnes en moyenne ${num(c.value*10)} € si ce calcul est juste${c.verdict==="limite"?", mais l'avantage disparaît si les stats se trompent un peu":""}.</div><div>Calcul fait pour un titulaire : attends la composition d'équipe. Détail dans Stats, Joueurs.</div>`
-        :`<div>Chance d'après Pinnacle, sans sa marge : ${pct(c.prob)}${c.p_model!=null?`. D'après nos statistiques : ${pct(c.p_model)}`:""}. Pour 10 € misés, tu ${c.value>0?"gagnes":"perds"} en moyenne ${num(Math.abs(c.value)*10)} €.</div><div>Cote relevée ${ago(c.fetched_at)}. Pour passer dans « À jouer », il faut au moins 3 % d'avantage, et qu'il résiste à une erreur de calcul.</div>`}<div>Ailleurs : ${elsewhere(c.others)}.</div>${did({src:"Mieux payées",event:c.event,rk:c.kind==="joueur"?c.market+"|"+c.outcome:c.label,match:c.match,label:frLabel(c.label),start:c.start,book:c.book_name,odds:c.odds})}</div></div>`).join("")}</div>`;
+function tryBlock(){       // petite mise : avantage selon nos stats, non contredit par Pinnacle, pas confirmé par le marché
+  const T=DATA.tenter||[], S=DATA.tenter_bilan||{};
+  const rec = S.réglés ? ` Déjà ${plural(S.réglés,"pari")} réglé${S.réglés>1?"s":""} : ${S.gagnés} gagné${S.gagnés>1?"s":""}, rendement ${spct(S.rendement)}.` : " Aucun encore réglé.";
+  if(S.arrêt) return `<h2 class="sec">À tenter, petite mise</h2><div class="empty slim"><h2>À l'arrêt</h2><p>Ces paris ont perdu plus de 10 % sur ${S.réglés} paris : ils ne sont plus proposés.</p></div>`;
+  if(!T.length) return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Rien pour l'instant. Ici viennent les paris où nos statistiques voient un avantage net et que Pinnacle ne contredit pas trop, avec une mise fixe de 0,5 % de ta bankroll.${rec}</p>`;
+  const one=c=>{ const eur = bankroll ? `<b>${num(c.stake_pct*bankroll)} €</b> sur ${num(bankroll,0)} €` : "Indique ta bankroll pour voir la mise en euros";
+    return `<article class="slip" tabindex="0">
+      <div class="face"><div><div class="when">${esc(c.match)}<br>${when(c.start)}</div><div class="bet">${esc(frLabel(c.label))}</div></div><div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div></div>
+      <div class="perf"></div>
+      <div class="stub"><div class="stake">0,5<small> %</small></div><div class="eur">de ta bankroll, mise fixe<br>${eur}</div>
+        <div class="facts"><span>Selon nos stats <b>${spct(c.value)}</b></span><span>Selon Pinnacle <b>${spct(c.odds*c.pinnacle-1)}</b></span><span>Chance <b>${pct(c.prob)}</b></span><span>Pas sous <b>${num(1.03/c.prob)}</b></span></div></div>
+      ${did({src:"À tenter",event:c.event,rk:c.label,match:c.match,label:frLabel(c.label),start:c.start,book:c.book_name,odds:c.odds,pct:c.stake_pct},1)}
+      <div class="why"><div>Chance selon nos stats : ${pct(c.prob)}, ${pct(c.prob_low)} en supposant qu'elles se trompent un peu. Selon Pinnacle : ${pct(c.pinnacle)}.</div><div>${esc(LG[c.league]||"")}. Type de pari : ${esc(c.type)}.</div></div></article>`; };
+  return `<h2 class="sec">À tenter, petite mise</h2><p class="note">Nos statistiques y voient un avantage net, mais Pinnacle, plus précis, ne le confirme pas (il les donne perdants de 8 % au plus) : mise fixe de 0,5 % de ta bankroll.${rec} Ils s'arrêtent seuls si le rendement passe sous −10 % après 40 paris.</p>` + T.map(one).join("");
 }
 const PV = {rentable:["up","Rentable"], limite:["boost","Limite"], cher:["down","Trop cher"]};
 function rowPlayer(c){
@@ -459,7 +464,7 @@ function dayWord(){       // les Stats ne portent que sur un jour : aujourd'hui,
 const HOW_STATS = "Chaque cote est comparée à la chance calculée d'après les statistiques des équipes (buts, tirs, forme), sans comparer les bookmakers entre eux. Plus la cote est haute, plus l'avantage exigé est grand (jamais au-delà de 15). Le rang vient de ce que le pari rapporterait à long terme à ta bankroll, en supposant que les stats se trompent un peu. Un match peut avoir jusqu'à 5 paris, mais un seul par idée : entre un handicap +1,5 et +2 sur la même équipe, seul le plus intéressant est gardé. Les paris d'un même match gagnent ou perdent souvent ensemble.";
 const LEAD = {
   play:()=>`<p class="lead">Les paris à placer maintenant, et la part de ta bankroll à miser.</p>`+hint("Comment les mises sont choisies",`Plus l'avantage est grand et sûr, plus la mise monte (2,5 % au plus par pari, 10 % par jour). Seuls les paris qui valent au moins ${num(((DATA&&DATA.min_stake)||0.01)*100,0)} % apparaissent ici, ainsi que toutes les cotes boostées jugées bonnes, même pour une mise plus petite. Chacun t'est notifié.`),
-  statpicks:()=>`<p class="lead">Les paris les plus intéressants ${dayWord()}, d'après les statistiques des équipes, du meilleur au moins bon. Étiquette rouge : Pinnacle, plus précis que nos stats, n'est pas d'accord.</p>`+hint("Comment lire ce classement","Un même match peut avoir plusieurs paris. S'il y en a moins de 30, c'est qu'aucun autre n'a d'avantage assez solide. « À jouer » reste la référence pour miser."),
+  statpicks:()=>`<p class="lead">Les paris les plus intéressants ${dayWord()}, de tous types, d'après les statistiques des équipes et des joueurs, du meilleur au moins bon.</p>`+hint("Comment lire ce classement","Les paris sûrs viennent d'abord : leur avantage tient même si nos statistiques se trompent un peu. Viennent ensuite les paris « moins sûrs » : nos stats y voient un avantage, mais trop faible pour en être certain. Aucun pari que nos stats jugent perdant n'est montré. 5 paris au plus par match et 8 par type. Étiquette rouge : Pinnacle, plus précis que nos stats, n'est pas d'accord. « À jouer » reste la référence pour miser."),
   players:()=>`<p class="lead">Buteurs et décisifs ${dayWord()} : la chance de chaque joueur d'après sa saison, comparée aux cotes de Betclic, Winamax et Unibet.</p>`,
   boost:()=>`<p class="lead">Chaque cote boostée d'Unibet et de Winamax, jugée pour toi : à jouer ou à éviter, et avec quelle mise.</p>`+hint("Comment elles sont jugées","Winamax est suivi en direct et Unibet toutes les 2 minutes. ValueBet calcule la vraie chance du pari et la compare à la cote. Pour les autres sports et championnats, il part de la cote normale du bookmaker, sa marge retirée. Un boost reste souvent moins bon que sa vraie valeur."),
   learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Voici chaque pari proposé, et s'il est passé ou non.</p>`
@@ -497,7 +502,7 @@ function render(){
         ? `<div class="empty slim"><h2>Rien à jouer pour l'instant</h2><p>Aucun pari ne mérite ${num(((DATA.min_stake)||0.01)*100,0)} % de ta bankroll. Tu seras notifié dès qu'il y en a un.${DATA.small?` ${DATA.small} pari${DATA.small>1?"s":""} plus petit${DATA.small>1?"s":""} ${DATA.small>1?"ont été écartés":"a été écarté"}.`:""}</p></div>`
         : `<div class="empty"><h2>Liste vide</h2><p>Elle se remplit au prochain relevé des cotes.</p></div>`;
     } else h += list.map(slip).join("");
-    if(view==="play") h += nearBlock() + historyBlock();
+    if(view==="play") h += tryBlock() + historyBlock();
   }
   h += `<footer>Touchez un pari pour voir le détail du calcul. ${esc(DATA.attribution||"")}<br>
     Le site réduit le hasard sans le supprimer : ne mise que ce que tu peux perdre. Aide : Joueurs Info Service, 09 74 75 13 13.
@@ -543,7 +548,7 @@ function scoreBoard(){
     <p class="note">« À jouer » est en % de bankroll, avec les mises conseillées. Les autres sont en unités (u) : 1 unité misée sur chaque pari. « Prévus » : le nombre de paris gagnés que l'outil annonçait.${few?" <b>Il y a encore trop peu de paris terminés pour conclure</b> : il en faut au moins une centaine par ligne.":""}${no.suivis?" Pour les boosts « À éviter », une perte montre que l'outil a eu raison.":""}</p>`;
 }
 // ------------------------------------------------------------ paris proposés, une fois les matchs joués
-const PT = [["play","À jouer"],["top5","Les 5 mieux payées"],["stats","Stats"],["joueurs","Joueurs"]];
+const PT = [["play","À jouer"],["stats","Stats"],["joueurs","Joueurs"]];
 let pastDay = null;
 const g10 = x => x.r===1 ? (x.o-1)*10 : x.r===0 ? -10 : 0;          // gain ou perte avec 10 € misés
 const tally = G => ({n:G.length, w:G.filter(x=>x.r===1).length, l:G.filter(x=>x.r===0).length, v:G.filter(x=>x.r===0.5).length, wait:G.filter(x=>x.r==null&&!x.nv).length, nv:G.filter(x=>x.nv).length, g:G.reduce((s,x)=>s+g10(x),0)});
@@ -555,7 +560,7 @@ function dayName(k){
 function pastRow(x){
   const lab = (x.t==="play"&&!x.boost) || (x.t==="top5"&&!x.j) || x.t==="stats" ? frLabel(x.l) : x.l;
   const [c,st] = x.r===1?["up","Passé"]:x.r===0?["down","Raté"]:x.r===0.5?["","Remboursé"]:x.nv?["wait","Non vérifiable"]:["wait","En attente"];
-  const extra = [x.boost?"cote boostée":"", x.wild?"hors classement":"", x.p?`chance calculée ${pct(x.p).replace(/ /g,"\u00a0")}`:""].filter(Boolean).join(", ");
+  const extra = [x.try?"à tenter, petite mise":"", x.boost?"cote boostée":"", x.wild?"hors classement":"", x.p?`chance calculée ${pct(x.p).replace(/ /g,"\u00a0")}`:""].filter(Boolean).join(", ");
   return `<li><div><b>${esc(lab)}</b><small>${esc(x.m)}, cote ${num(x.o)} chez ${esc(x.b)}${extra?`, ${extra}`:""}</small></div><em class="${c}">${st}${x.r===1||x.r===0||x.r===0.5?`<i>${eur(g10(x))}</i>`:""}</em></li>`;
 }
 function proposedBlock(){
@@ -564,8 +569,8 @@ function proposedBlock(){
   if(!A.length) return h+`<div class="empty"><h2>Aucun match joué</h2><p>Les premiers résultats arrivent le lendemain des matchs.</p></div>`;
   const line=(n,T,strong)=>`<tr${strong?' class="tot"':""}><td>${strong?`<b>${n}</b>`:n}</td><td class="num">${T.n}</td><td class="num up">${T.w}</td><td class="num down">${T.l}</td><td class="num" style="color:${tone(T.g)}">${T.w+T.l?`${T.g>=0.5?"+":""}${num(Math.round(T.g),0)} €`:"–"}</td></tr>`;
   const all=tally(A);
-  h+=`<table class="bil"><tr><th>Onglet</th><th>Proposés</th><th>Passés</th><th>Ratés</th><th>Avec 10&nbsp;€</th></tr>${PT.map(([k,n])=>line(k==="top5"?"Les 5":n,tally(A.filter(x=>x.t===k)))).join("")}${line("Total",all,1)}</table>
-    <p class="note">${all.wait?`${plural(all.wait,"pari")} en attente de résultat, souvent connu le lendemain du match. `:""}${all.v?`${plural(all.v,"pari")} remboursé${all.v>1?"s":""}. `:""}${all.nv?`${plural(all.nv,"pari")} non vérifiable${all.nv>1?"s":""} : match d'un autre championnat rangé par erreur avant le 9 décembre, ou résultat introuvable. `:""}« Les 5 » : les cotes les mieux payées, données pour information. Un pari peut apparaître dans deux onglets.</p>`;
+  h+=`<table class="bil"><tr><th>Onglet</th><th>Proposés</th><th>Passés</th><th>Ratés</th><th>Avec 10&nbsp;€</th></tr>${PT.map(([k,n])=>line(n,tally(A.filter(x=>x.t===k)))).join("")}${line("Total",all,1)}</table>
+    <p class="note">${all.wait?`${plural(all.wait,"pari")} en attente de résultat, souvent connu le lendemain du match. `:""}${all.v?`${plural(all.v,"pari")} remboursé${all.v>1?"s":""}. `:""}${all.nv?`${plural(all.nv,"pari")} non vérifiable${all.nv>1?"s":""} : match d'un autre championnat rangé par erreur avant le 9 décembre, ou résultat introuvable. `:""}« À jouer » comprend les cotes boostées et les paris « à tenter ». Un pari peut apparaître dans deux onglets.</p>`;
   const days=new Map(); A.forEach(x=>{ const k=dayKey(x.d); if(!days.has(k)) days.set(k,[]); days.get(k).push(x); });
   const keys=[...days.keys()], k=keys.includes(pastDay)?pastDay:keys[0], G=days.get(k), T=tally(G);
   const iso=x=>{ const d=dt(x.d); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
@@ -1101,9 +1106,9 @@ function show(){
   const c = DATA.status?.["dernières cotes"];
   applyResults();
   $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
-  $("#n-play").textContent = (DATA.play||[]).length + playBoosts().length;
+  $("#n-play").textContent = (DATA.play||[]).length + playBoosts().length + (DATA.tenter||[]).length;
   $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
-  $("#n-statpicks").textContent = (DATA.statpicks||[]).filter(c=>!c.wild).length;
+  $("#n-statpicks").textContent = (DATA.top || (DATA.statpicks||[]).filter(c=>!c.wild)).length;
   if(!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost,.filt,#sync"))) render();      // ne pas effacer une saisie
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
 }
