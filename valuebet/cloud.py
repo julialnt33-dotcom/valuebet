@@ -1026,16 +1026,28 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
                     "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": won.get(r["result"]),
                     **({"nv": 1} if r["result"] == "non vérifiable" else {})})
     for r in q("c_boosts", "SELECT * FROM c_boosts WHERE verdict IN ('jouer', 'juste', 'éviter') AND odds IS NOT NULL"):
+        # sans match rattaché (autre sport, ou jugée sur d'anciennes cotes), une cote boostée ne peut pas être réglée
+        nv = r["result"] is None and (r["settled_at"] or (r["legs"] or "[]") == "[]")
         out.append({"t": "boost", "s": r["verdict"], "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]),
-                    "o": r["odds"], "p": r["prob"], "r": r["result"], **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
+                    "o": r["odds"], "p": r["prob"], "r": r["result"], **({"nv": 1} if nv else {})})
     for r in q("c_statpicks", "SELECT * FROM c_statpicks WHERE 1"):
         out.append({"t": "stats", "s": "écarts énormes" if r["wild"] else "équipes", "d": r["start"], "m": r["match"], "l": r["label"],
                     "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"],
                     **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
+    base = db.kv_get(con, "joueurs_base") or {}
     for r in q("c_joueurs", "SELECT * FROM c_joueurs WHERE value > 0"):     # ceux qui payaient plus que le risque
         kind, _, who = (r["label"] or "").partition(" : ")
+        res, nv, start = r["result"], False, datetime.fromisoformat(r["start"])
+        if res is None and r["settled_at"]:
+            # réglé sans résultat : le joueur n'a pas joué (pari remboursé), sauf abandon après 8 jours sans données
+            if datetime.fromisoformat(r["settled_at"]) - start < timedelta(days=8):
+                res = 0.5
+            else:
+                nv = True
+        elif res is None and r["league"] != "soccer_epl" and str(r["id"]) not in base and now - start > timedelta(hours=14):
+            nv = True                   # compteurs d'avant-match jamais relevés (football-data.org) : impossible à régler
         out.append({"t": "stats", "s": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
-                    "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"]})
+                    "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res, **({"nv": 1} if nv else {})})
     return sorted(out, key=lambda x: x["d"], reverse=True)
 
 
