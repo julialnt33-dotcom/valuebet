@@ -246,3 +246,19 @@ def test_notifications_are_kept_and_notified_tries_stay_visible(tmp_path, monkey
     assert [t["event"] for t in T if t.get("still") is False] == ["f1"] and T[-1]["checked"] is True
     T, _ = cloud.tries(con, [], {("f1", "Résultat : 1")}, now)        # passé dans À jouer : pas en double
     assert T == []
+
+
+def test_past_bets_that_can_never_be_settled_are_not_pending(tmp_path):
+    from valuebet import joueurs, stats_track
+    con = db.connect(str(tmp_path / "nv.db"))
+    con.executescript(cloud.SCHEMA), boosts.prepare(con), con.executescript(stats_track.SCHEMA), con.executescript(joueurs.SCHEMA)
+    now, old = datetime(2026, 12, 10, 12), "2026-12-08T20:00:00"
+    ins = "INSERT INTO c_joueurs(event, match, league, start, market, outcome, label, book, odds, prob, value, result, settled_at) VALUES(?,?,?,?,'ANYTIME_GOALSCORER',?,?,'betclic',3,0.4,0.1,?,?)"
+    con.execute(ins, ("a", "A – B", "soccer_epl", old, "p:1", "Buteur : X", None, "2026-12-09T03:00:00"))          # n'a pas joué : remboursé
+    con.execute(ins, ("b", "C – D", "soccer_uefa_champs_league", old, "p:2", "Buteur : Y", None, None))              # pas de compteurs d'avant-match
+    con.execute(ins, ("c", "E – F", "soccer_uefa_champs_league", old, "p:3", "Buteur : Z", None, None))
+    db.kv_set(con, "joueurs_base", {"3": [5, 1, 0]})                                                               # celui-ci attend son résultat
+    con.execute("INSERT INTO c_boosts(book, title, text, odds, start, verdict, legs) VALUES('winamax','Tennis','Sinner gagne',2,?,'éviter','[]')", (old,))
+    P = {x["m"]: x for x in cloud.past_bets(con, now)}
+    assert P["A – B"]["r"] == 0.5 and P["C – D"].get("nv") == 1 and P["E – F"]["r"] is None and not P["E – F"].get("nv")
+    assert P["Tennis"].get("nv") == 1
