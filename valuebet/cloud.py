@@ -1010,10 +1010,11 @@ def results(con, now: datetime, days: int = 21) -> dict:
     return {"paris": paris, "boosts": bo}
 
 
-def past_bets(con, now: datetime, days: int = 30, cap: int = 600) -> list[dict]:
-    """Tous les paris proposés dont le match est joué, onglet par onglet, du plus récent au plus ancien, résultat connu ou non.
-    t : onglet (play = À jouer, top5 = les 5 cotes les mieux payées, stats, joueurs) ; r : 1 passé, 0 raté, 0,5 remboursé,
-    None en attente ; nv : résultat impossible à vérifier ; p : chance calculée."""
+def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]:
+    """Tous les paris proposés dont le match est joué, par catégorie, du plus récent au plus ancien, résultat connu ou non.
+    t : catégorie (tenter = À tenter, play = À jouer, stats = Stats, boost = cotes boostées) ; s : sous-catégorie
+    (Stats : équipes, joueurs, écarts énormes ; cotes boostées : jouer, juste, éviter, le verdict de l'outil) ;
+    r : 1 passé, 0 raté, 0,5 remboursé, None en attente ; nv : résultat impossible à vérifier ; p : chance calculée."""
     since, names = (now - timedelta(days=days)).isoformat(), boosts.NAMES
     have = {r["name"] for r in db.rows(con, "SELECT name FROM sqlite_master WHERE type='table'")}
     out = []
@@ -1021,23 +1022,19 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 600) -> list[dict]:
                                (since, (now - timedelta(hours=2)).isoformat(), cap)) if t in have else []     # match terminé
     won = {"gagné": 1, "perdu": 0, "remboursé": 0.5}
     for r in q("c_picks", "SELECT * FROM c_picks WHERE 1"):
-        out.append({"t": "play", "d": r["start"], "m": r["match"], "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
-                    "p": r["prob"], "r": won.get(r["result"]), "s": r["stake_pct"], **({"nv": 1} if r["result"] == "non vérifiable" else {}),
-                    **({"try": 1} if r["kind"] == "tenter" else {})})
-    for r in q("c_boosts", "SELECT * FROM c_boosts WHERE notified=1"):
-        out.append({"t": "play", "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
-                    "p": r["prob"], "r": r["result"], "s": r["stake_pct"], "boost": 1, **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
-    pl = {(r["event"], r["market"], r["outcome"]): r["result"] for r in db.rows(con, "SELECT event, market, outcome, result FROM c_joueurs WHERE result IS NOT NULL")} if "c_joueurs" in have else {}
-    for r in q("c_proches", "SELECT * FROM c_proches WHERE odds IS NOT NULL AND 0"):         # « Les 5 » retirés le 9 décembre 2026
-        res = r["result"] if r["result"] is not None else pl.get((r["event"], r["market"], r["outcome"]))       # pari joueur : réglé avec Joueurs
-        out.append({"t": "top5", "d": r["start"], "m": r["match"], "l": r["label"], "b": r["book"], "o": r["odds"], "p": r["prob"], "r": res,
-                    **({"j": 1} if (r["outcome"] or "").startswith("p:") else {}), **({"nv": 1} if res is None and r["settled_at"] else {})})
+        out.append({"t": "tenter" if r["kind"] == "tenter" else "play", "d": r["start"], "m": r["match"], "l": r["label"],
+                    "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": won.get(r["result"]),
+                    **({"nv": 1} if r["result"] == "non vérifiable" else {})})
+    for r in q("c_boosts", "SELECT * FROM c_boosts WHERE verdict IN ('jouer', 'juste', 'éviter') AND odds IS NOT NULL"):
+        out.append({"t": "boost", "s": r["verdict"], "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]),
+                    "o": r["odds"], "p": r["prob"], "r": r["result"], **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
     for r in q("c_statpicks", "SELECT * FROM c_statpicks WHERE 1"):
-        out.append({"t": "stats", "d": r["start"], "m": r["match"], "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"],
-                    "p": r["prob"], "r": r["result"], **({"wild": 1} if r["wild"] else {}), **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
+        out.append({"t": "stats", "s": "écarts énormes" if r["wild"] else "équipes", "d": r["start"], "m": r["match"], "l": r["label"],
+                    "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"],
+                    **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
     for r in q("c_joueurs", "SELECT * FROM c_joueurs WHERE value > 0"):     # ceux qui payaient plus que le risque
         kind, _, who = (r["label"] or "").partition(" : ")
-        out.append({"t": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
+        out.append({"t": "stats", "s": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
                     "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"]})
     return sorted(out, key=lambda x: x["d"], reverse=True)
 

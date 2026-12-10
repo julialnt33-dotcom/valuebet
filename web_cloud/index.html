@@ -147,6 +147,7 @@ td.num .when{font-stretch:100%;font-weight:500;font-size:13px}
 .dsum b:first-letter{text-transform:uppercase}
 .dsum span{display:block;color:color-mix(in srgb,var(--ink) 72%,#fff);font-size:15px;margin-top:3px}
 .dsum strong{font:800 30px/1 var(--body);font-stretch:78%;white-space:nowrap}
+.dsum span span{display:inline;margin:0;font-size:inherit}.dsum .up{color:var(--turf);font-weight:700}.dsum .down{color:var(--red);font-weight:700}.dsum .void{color:#5F656B;font-weight:700}
 .pbl{list-style:none;margin:0;padding:0;background:var(--paper);color:var(--ink);border-radius:16px;overflow:hidden;--mute:color-mix(in srgb,var(--ink) 72%,#fff);--line:color-mix(in srgb,var(--ink) 13%,#fff)}
 .pbl li{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;padding:12px 16px;border-top:1.5px solid var(--line)}
 .pbl li:first-child{border-top:0}
@@ -155,6 +156,26 @@ td.num .when{font-stretch:100%;font-weight:500;font-size:13px}
 .pbl em{font-style:normal;font-weight:700;font-size:14.5px;text-align:right;white-space:nowrap}
 .pbl em i{display:block;font:800 18px/1.2 var(--body);font-stretch:80%;font-style:normal;margin-top:2px}
 .pbl .up{color:var(--turf)}.pbl .down{color:var(--red)}.pbl .wait{color:var(--mute)}
+.pbl li.win{background:#EAF7EF;box-shadow:inset 5px 0 0 var(--turf)}.pbl li.win em{color:var(--turf)}
+.pbl li.lose{background:#FDECEA;box-shadow:inset 5px 0 0 var(--red)}.pbl li.lose em{color:var(--red)}
+.pbl li.void{background:#F0F1F2;box-shadow:inset 5px 0 0 #8A9096}.pbl li.void em{color:#5F656B}
+.pbl li.wait em{color:var(--mute)}
+details.pmore>summary{cursor:pointer;font-weight:700;padding:10px 2px}
+.cat{background:var(--paper);color:var(--ink);border-radius:18px;padding:16px 16px 12px;margin:0 0 16px;--mute:color-mix(in srgb,var(--ink) 72%,#fff);--line:color-mix(in srgb,var(--ink) 15%,#fff)}
+.cat .cathead{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.cat h3{font:700 20px/1.2 var(--body);margin:0}
+.cat strong{font:800 26px/1 var(--body);font-stretch:78%;white-space:nowrap}
+.cat p{margin:6px 0 10px;font-size:15px;line-height:1.4;color:var(--mute)}
+.cat p.small{font-size:13.5px;margin:8px 0 0}
+.cat .up{color:var(--turf);font-weight:700}.cat .down{color:var(--red);font-weight:700}.cat .void{color:#5F656B;font-weight:700}
+.cat table.sub{width:100%;border-collapse:collapse;background:none;border-radius:0;margin:0 0 10px;font-size:14.5px}
+.cat table.sub th{text-align:left;font-weight:700;padding:7px 8px 7px 0;white-space:nowrap;background:none;color:var(--ink);font-size:14.5px;text-transform:none;letter-spacing:0}
+.cat table.sub td{padding:7px 0;border-top:1px solid var(--line);color:var(--mute)}.cat table.sub tr:first-child td{border-top:0}
+.cat table.sub th{border-top:1px solid var(--line)}.cat table.sub tr:first-child th{border-top:0}
+.cat table.sub td.num{text-align:right;padding-left:8px}.cat table.sub td.num strong{font-size:18px}
+.cat .chart{padding:6px 0 0;border-radius:0}
+.cat .leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13.5px;color:var(--mute);margin:2px 0 4px}
+.cat .leg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin:0 6px 3px 0;vertical-align:middle}
 table.bil td.num{font-size:17px}
 table.bil td:first-child{overflow-wrap:normal;white-space:nowrap}
 @media (max-width:380px){table.bil th,table.bil td{padding:9px 6px}table.bil th{font-size:11.5px}table.bil td.num{font-size:15.5px}}
@@ -555,6 +576,7 @@ function render(){
   document.querySelectorAll("details.fold").forEach(d=>d.ontoggle=()=>{ OPEN[d.dataset.k]=d.open; });
   document.querySelectorAll("#main .seg button[data-o]").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
   document.querySelectorAll("[data-pd]").forEach(x=>x.onclick=()=>{ pastDay=x.dataset.pd; render(); });
+  bindBankCharts();
   document.querySelectorAll(".slip,.row:not(.mb):not(.pt),.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===el){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ setBank(+b.value||0); render(); };
 }
@@ -590,37 +612,92 @@ function scoreBoard(){
     <p class="note">« À jouer » est en % de bankroll, avec les mises conseillées. Les autres sont en unités (u) : 1 unité misée sur chaque pari. « Prévus » : le nombre de paris gagnés que l'outil annonçait.${few?" <b>Il y a encore trop peu de paris terminés pour conclure</b> : il en faut au moins une centaine par ligne.":""}${no.suivis?" Pour les boosts « À éviter », une perte montre que l'outil a eu raison.":""}</p>`;
 }
 // ------------------------------------------------------------ paris proposés, une fois les matchs joués
-const PT = [["play","À jouer"],["stats","Stats"],["joueurs","Joueurs"]];
-let pastDay = null;
+// Par catégorie (À tenter, À jouer, Stats, Cotes boostées) : ce qui est passé ou non, et la bankroll avec 10 € sur chaque pari.
+const CATS = [
+  {k:"tenter", n:"À tenter"},
+  {k:"play", n:"À jouer"},
+  {k:"stats", n:"Stats", subs:[["équipes","Équipes"],["joueurs","Joueurs"],["écarts énormes","Écarts énormes"]]},
+  {k:"boost", n:"Cotes boostées", subs:[["jouer","À jouer"],["juste","Trop juste"],["éviter","À éviter"]]}];
+const SERIE = ["#257de0","#f47230","#00b894"];          // couleurs des courbes (vérifiées pour les daltoniens)
+const SUBN = {"équipes":"équipes","joueurs":"joueurs","écarts énormes":"écart énorme","jouer":"jugée à jouer","juste":"jugée trop juste","éviter":"jugée à éviter"};
+let pastDay = null, CHARTS = {};
 const g10 = x => x.r===1 ? (x.o-1)*10 : x.r===0 ? -10 : 0;          // gain ou perte avec 10 € misés
 const tally = G => ({n:G.length, w:G.filter(x=>x.r===1).length, l:G.filter(x=>x.r===0).length, v:G.filter(x=>x.r===0.5).length, wait:G.filter(x=>x.r==null&&!x.nv).length, nv:G.filter(x=>x.nv).length, g:G.reduce((s,x)=>s+g10(x),0)});
 const plural = (n,w) => `${n} ${w}${n>1?"s":""}`;
+const isoDay = s => { const d=dt(s); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 function dayName(k){
   const d=dt(k+"T12:00:00"), t=new Date(), y=new Date(); y.setDate(t.getDate()-1);
   return d.toDateString()===t.toDateString() ? "Aujourd'hui" : d.toDateString()===y.toDateString() ? "Hier" : d.toLocaleDateString("fr-FR",{weekday:"short",day:"numeric",month:"short"});
 }
+const counts = T => `<span class="up">${plural(T.w,"passé")}</span>, <span class="down">${plural(T.l,"raté")}</span>${T.v?`, <span class="void">${T.v} remboursé${T.v>1?"s":""}</span>`:""}`;
+const money = T => T.w+T.l+T.v ? `<strong style="color:${tone(T.g)}">${eur(T.g)}</strong>` : `<strong>–</strong>`;
 function pastRow(x){
-  const lab = (x.t==="play"&&!x.boost) || (x.t==="top5"&&!x.j) || x.t==="stats" ? frLabel(x.l) : x.l;
-  const [c,st] = x.r===1?["up","Passé"]:x.r===0?["down","Raté"]:x.r===0.5?["","Remboursé"]:x.nv?["wait","Non vérifiable"]:["wait","En attente"];
-  const extra = [x.try?"à tenter, petite mise":"", x.boost?"cote boostée":"", x.wild?"hors classement":"", x.p?`chance calculée ${pct(x.p).replace(/ /g,"\u00a0")}`:""].filter(Boolean).join(", ");
-  return `<li><div><b>${esc(lab)}</b><small>${esc(x.m)}, cote ${num(x.o)} chez ${esc(x.b)}${extra?`, ${extra}`:""}</small></div><em class="${c}">${st}${x.r===1||x.r===0||x.r===0.5?`<i>${eur(g10(x))}</i>`:""}</em></li>`;
+  const lab = x.t==="boost" || x.s==="joueurs" ? x.l : frLabel(x.l);
+  const [c,st] = x.r===1?["win","Passé"]:x.r===0?["lose","Raté"]:x.r===0.5?["void","Remboursé"]:x.nv?["wait","Non vérifiable"]:["wait","En attente"];
+  const extra = [x.s?SUBN[x.s]:"", x.p?`chance calculée ${pct(x.p).replace(/ /g," ")}`:""].filter(Boolean).join(", ");
+  return `<li class="${c}"><div><b>${esc(lab)}</b><small>${esc(x.m)}, cote ${num(x.o)} chez ${esc(x.b)}${extra?`, ${extra}`:""}</small></div><em>${st}${x.r!=null?`<i>${eur(g10(x))}</i>`:""}</em></li>`;
+}
+function bankSeries(L, days, start){        // bankroll à la fin de chaque jour, 10 € par pari
+  const per=new Map(days.map(d=>[d,0])); L.forEach(x=>{ const k=isoDay(x.d); if(per.has(k)) per.set(k, per.get(k)+g10(x)); });
+  let b=start; return days.map(d=>(b+=per.get(d)));
+}
+function bankChart(id, S, days, start){
+  const W=Math.max(280,Math.min(724,$("#main").clientWidth-36)-28), H=180, l=46, r=64, t=14, bt=24, n=days.length;
+  const vals=S.flatMap(s=>s.v).concat([start]); let lo=Math.min(...vals), hi=Math.max(...vals); if(hi-lo<20){ hi+=10; lo-=10; }
+  const raw=(hi-lo)/3, e=Math.pow(10,Math.floor(Math.log10(raw))), step=[1,2,5,10].map(x=>x*e).find(x=>x>=raw), a=Math.floor(lo/step)*step, z=Math.ceil(hi/step)*step, T=[]; for(let v=a;v<=z+step/2;v+=step) T.push(v);
+  const X=i=>l+(W-l-r)*i/n, Y=v=>t+(H-t-bt)*(z-v)/(z-a);
+  const P=S.map(s=>[start,...s.v]), ends=S.map((s,k)=>({k, y:Y(P[k][n])})).sort((u,v)=>u.y-v.y);
+  for(let k=1;k<ends.length;k++) if(ends[k].y-ends[k-1].y<15) ends[k].y=ends[k-1].y+15;          // étiquettes de fin sans chevauchement
+  const lab=d=>dt(d+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short"});
+  CHARTS[id]={S,P,days,start,W,l,r,n,Y};
+  return `${S.length>1?`<div class="leg">${S.map((s,k)=>`<span><i style="background:${SERIE[k]}"></i>${esc(s.name)}</span>`).join("")}</div>`:""}
+    <div class="chart" id="${id}"><svg viewBox="0 0 ${W} ${H}" height="${H}" tabindex="0" role="img" aria-label="Bankroll avec 10 € par pari : ${S.map((s,k)=>`${s.name} ${num(P[k][n],0)} €`).join(", ")}">
+    ${T.map(v=>`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${Math.abs(v-start)<1e-9?"color-mix(in srgb,var(--ink) 45%,#fff)":"var(--line)"}"/><text x="${l-8}" y="${Y(v)+4}" text-anchor="end">${num(v,0)}</text>`).join("")}
+    ${S.map((s,k)=>`<path d="${P[k].map((v,i)=>`${i?"L":"M"}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join("")}" fill="none" stroke="${SERIE[k]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`).join("")}
+    ${S.map((s,k)=>`<circle cx="${X(n)}" cy="${Y(P[k][n])}" r="4" fill="${SERIE[k]}" stroke="var(--paper)" stroke-width="2"/>`).join("")}
+    ${ends.map(o=>`<text class="val" x="${X(n)+8}" y="${o.y+5}">${num(P[o.k][n],0)} €</text>`).join("")}
+    <line class="cx" y1="${t}" y2="${H-bt}" stroke="var(--ink)" stroke-width="1" visibility="hidden"/>
+    <text x="${l}" y="${H-5}">${lab(days[0])}</text><text x="${W-r}" y="${H-5}" text-anchor="end">${lab(days[n-1])}</text></svg><div class="tip" hidden></div></div>`;
+}
+function bindBankCharts(){
+  document.querySelectorAll("#main .chart[id^='bk-']").forEach(box=>{
+    const C=CHARTS[box.id]; if(!C) return; const svg=box.querySelector("svg"), tip=box.querySelector(".tip"), cx=box.querySelector(".cx"); let at=C.n;
+    const go=i=>{ at=Math.max(0,Math.min(C.n,i)); const x=C.l+(C.W-C.l-C.r)*at/C.n; cx.setAttribute("x1",x); cx.setAttribute("x2",x); cx.setAttribute("visibility","visible");
+      tip.replaceChildren(); const h=document.createElement("b"); h.textContent = at ? dt(C.days[at-1]+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"}) : "Départ"; tip.append(h);
+      C.S.forEach((s,k)=>{ const d=document.createElement("div"), v=C.P[k][at]; d.textContent=`${C.S.length>1?s.name+" : ":""}${num(v,0)} € (${eur(v-C.start)})`; tip.append(d); });
+      tip.hidden=false; const px=x*svg.clientWidth/C.W+14, w=tip.offsetWidth; tip.style.left=Math.max(6,Math.min(box.clientWidth-w-6, px>box.clientWidth/2 ? px-w-12 : px+12))+"px"; tip.style.top="14px"; };
+    const off=()=>{ tip.hidden=true; cx.setAttribute("visibility","hidden"); at=C.n; };
+    svg.onpointermove=svg.onpointerdown=e=>{ const q=svg.getBoundingClientRect(); go(Math.round(((e.clientX-q.left)*C.W/q.width-C.l)/(C.W-C.l-C.r)*C.n)); };
+    svg.onpointerleave=off; svg.onblur=off; svg.onfocus=()=>{ if(svg.matches(":focus-visible")) go(C.n); };
+    svg.onkeydown=e=>{ if(e.key==="ArrowLeft"||e.key==="ArrowRight"){ e.preventDefault(); go(at+(e.key==="ArrowLeft"?-1:1)); } };
+  });
+}
+function catCard(c, A, days, start){
+  const L=A.filter(x=>x.t===c.k), T=tally(L);
+  let h=`<section class="cat"><div class="cathead"><h3>${c.n}</h3>${money(T)}</div>`;
+  if(!L.length) return h+`<p>Aucun pari proposé sur ces 30 jours.</p></section>`;
+  h+=`<p>${plural(T.n,"pari")} proposé${T.n>1?"s":""} : ${counts(T)}${T.wait?`, ${T.wait} en attente`:""}${T.nv?`, ${T.nv} non vérifiable${T.nv>1?"s":""}`:""}.</p>`;
+  const subs=(c.subs||[]).filter(([k])=>L.some(x=>x.s===k));
+  if(subs.length) h+=`<table class="sub">${subs.map(([k,n])=>{ const S=tally(L.filter(x=>x.s===k)); return `<tr><th>${n}</th><td>${counts(S)}${S.wait?`, ${S.wait} en attente`:""}</td><td class="num">${money(S)}</td></tr>`; }).join("")}</table>`;
+  const S = subs.length ? subs.map(([k,n])=>({name:n, v:bankSeries(L.filter(x=>x.s===k), days, start)})) : [{name:c.n, v:bankSeries(L, days, start)}];
+  h+=bankChart("bk-"+c.k, S, days, start);
+  if(c.k==="boost" && subs.some(([k])=>k==="éviter")) h+=`<p class="small">Une courbe « À éviter » qui baisse montre que l'outil a eu raison de les déconseiller.</p>`;
+  return h+`</section>`;
 }
 function proposedBlock(){
-  const A=DATA.passes||[];
-  let h=`<h2 class="sec">Le bilan des 30 derniers jours</h2><p class="note">Tous les paris proposés dont le match est joué, onglet par onglet, comme si tu avais misé 10 € sur chacun.</p>`;
+  const A=DATA.passes||[], start=bankroll||100; CHARTS={};
+  let h=`<h2 class="sec">Le bilan des 30 derniers jours</h2><p class="note">Chaque pari proposé dont le match est joué, par catégorie, comme si tu avais misé 10 € sur chacun. Les courbes partent de ${bankroll?`ta bankroll (${num(bankroll,0)} €)`:`100 € (indique ta bankroll dans « À jouer » pour partir de la tienne)`}.</p>`;
   if(!A.length) return h+`<div class="empty"><h2>Aucun match joué</h2><p>Les premiers résultats arrivent le lendemain des matchs.</p></div>`;
-  const line=(n,T,strong)=>`<tr${strong?' class="tot"':""}><td>${strong?`<b>${n}</b>`:n}</td><td class="num">${T.n}</td><td class="num up">${T.w}</td><td class="num down">${T.l}</td><td class="num" style="color:${tone(T.g)}">${T.w+T.l?`${T.g>=0.5?"+":""}${num(Math.round(T.g),0)} €`:"–"}</td></tr>`;
-  const all=tally(A);
-  h+=`<table class="bil"><tr><th>Onglet</th><th>Proposés</th><th>Passés</th><th>Ratés</th><th>Avec 10&nbsp;€</th></tr>${PT.map(([k,n])=>line(n,tally(A.filter(x=>x.t===k)))).join("")}${line("Total",all,1)}</table>
-    <p class="note">${all.wait?`${plural(all.wait,"pari")} en attente de résultat, souvent connu le lendemain du match. `:""}${all.v?`${plural(all.v,"pari")} remboursé${all.v>1?"s":""}. `:""}${all.nv?`${plural(all.nv,"pari")} non vérifiable${all.nv>1?"s":""} : match d'un autre championnat rangé par erreur avant le 9 décembre, ou résultat introuvable. `:""}« À jouer » comprend les cotes boostées et les paris « à tenter ». Un pari peut apparaître dans deux onglets.</p>`;
-  const days=new Map(); A.forEach(x=>{ const k=dayKey(x.d); if(!days.has(k)) days.set(k,[]); days.get(k).push(x); });
-  const keys=[...days.keys()], k=keys.includes(pastDay)?pastDay:keys[0], G=days.get(k), T=tally(G);
-  const iso=x=>{ const d=dt(x.d); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
-  h+=`<h2 class="sec">Jour par jour</h2><div class="chips" role="group" aria-label="Choisir le jour">${keys.map(x=>`<button data-pd="${x}" class="${x===k?"on":""}" aria-pressed="${x===k}">${dayName(iso(days.get(x)[0]))}</button>`).join("")}</div>
-    <div class="dsum"><div><b>${dt(G[0].d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</b><span>${plural(T.n,"pari")} proposé${T.n>1?"s":""} : ${plural(T.w,"passé")}, ${plural(T.l,"raté")}${T.wait?`, ${T.wait} en attente`:""}${T.nv?`, ${T.nv} non vérifiable${T.nv>1?"s":""}`:""}${T.v?`, ${T.v} remboursé${T.v>1?"s":""}`:""}</span></div><strong style="color:${tone(T.g)}">${T.w+T.l?eur(T.g):"–"}</strong></div>`;
-  for(const [t,n] of PT){ const L=G.filter(x=>x.t===t); if(!L.length) continue; const S=tally(L);
-    h+=`<h3 class="day">${n}<span>${S.w+S.l?`${S.w} passé${S.w>1?"s":""} sur ${S.w+S.l}, <b style="color:${S.g>0.004?"var(--turf-bg)":S.g<-0.004?"#FFB4A8":"inherit"}">${eur(S.g)}</b>`:"en attente"}</span></h3><ul class="pbl">${L.map(pastRow).join("")}</ul>`; }
-  return h;
+  const days=[...new Set(A.map(x=>isoDay(x.d)))].sort();
+  h+=CATS.map(c=>catCard(c, A, days, start)).join("");
+  const by=new Map(); A.forEach(x=>{ const k=isoDay(x.d); if(!by.has(k)) by.set(k,[]); by.get(k).push(x); });
+  const keys=[...by.keys()].sort().reverse(), k=keys.includes(pastDay)?pastDay:keys[0], G=by.get(k), T=tally(G);
+  h+=`<h2 class="sec">Jour par jour</h2><div class="chips" role="group" aria-label="Choisir le jour">${keys.map(x=>`<button data-pd="${x}" class="${x===k?"on":""}" aria-pressed="${x===k}">${dayName(x)}</button>`).join("")}</div>
+    <div class="dsum"><div><b>${dt(k+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</b><span>${plural(T.n,"pari")} proposé${T.n>1?"s":""} : ${counts(T)}${T.wait?`, ${T.wait} en attente`:""}</span></div>${money(T)}</div>`;
+  for(const c of CATS){ const L=G.filter(x=>x.t===c.k); if(!L.length) continue; const S=tally(L);
+    const rows=L.map(pastRow), more=rows.length>15 ? `<details class="pmore"><summary>Voir les ${rows.length-15} autres</summary><ul class="pbl">${rows.slice(15).join("")}</ul></details>` : "";
+    h+=`<h3 class="day">${c.n}<span>${S.w+S.l+S.v?`${S.w} passé${S.w>1?"s":""} sur ${S.w+S.l+S.v}, <b>${eur(S.g)}</b>`:"en attente"}</span></h3><ul class="pbl">${rows.slice(0,15).join("")}</ul>${more}`; }
+  return h+`<p class="note" style="margin-top:16px">En vert les paris passés, en rouge les ratés, en gris les remboursés. Non vérifiable : match d'un autre championnat rangé par erreur avant le 9 décembre, ou résultat introuvable.</p>`;
 }
 function learnBlock(){
   return LEAD.learn() + proposedBlock() + `<div style="height:26px"></div>` + fold("appris", "Ce que l'outil a appris, et ses réglages", learnDetails());
@@ -1155,7 +1232,7 @@ function show(){
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
 }
 document.querySelectorAll("nav button").forEach(x=>x.onclick=()=>{ view=x.dataset.v; try{localStorage.setItem("v",view)}catch(e){}; history.replaceState(null,"","#"+view); render(); window.scrollTo(0,0); });
-let lastW=innerWidth; addEventListener("resize",()=>{ if(innerWidth!==lastW){ lastW=innerWidth; if($("#curve")) render(); } });
+let lastW=innerWidth; addEventListener("resize",()=>{ if(innerWidth!==lastW){ lastW=innerWidth; if($("#curve")||$(".chart[id^='bk-']")) render(); } });
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) load(); });
 load(); setInterval(load, 120000);
 </script>
