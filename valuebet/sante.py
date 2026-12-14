@@ -101,6 +101,19 @@ def pending(con, now: datetime) -> list[str]:
         if b["t"] == "stats" and b.get("s") != "écarts énormes":
             per[b["d"][:10]]["reconstitués" if b.get("a") else "Top gardé"] += 1
     out += [f"Stats du {d} : {dict(c)}" for d, c in sorted(per.items())[-5:]]
+    days = defaultdict(Counter)
+    for b in bets:
+        days[b["d"][:10]][b["t"] + ("/" + b["s"] if b.get("s") else "") + (" nv" if b.get("nv") else "")] += 1
+    out += [f"Jour {d} : {sum(c.values())} paris {dict(sorted(c.items()))}" for d, c in sorted(days.items())[-4:]]
+    have = _tables(con)
+    since = (now - timedelta(days=30)).isoformat()
+    if "c_statpicks" in have:
+        out.append(f"Stats non vérifiables (équipes) par marché : {dict(Counter(r['league'][7:] + ' ' + str(r['market']) + ' ' + str(r['period']) for r in db.rows(con, 'SELECT league, market, period FROM c_statpicks WHERE result IS NULL AND settled_at IS NOT NULL AND start >= ?', (since,))))}")
+        out.append(f"Stats réglés (équipes) par marché : {dict(Counter(str(r['market']) for r in db.rows(con, 'SELECT market FROM c_statpicks WHERE result IS NOT NULL AND start >= ?', (since,))))}")
+    if "c_picks" in have:
+        out.append(f"À jouer / à tenter non vérifiables : {dict(Counter(str(r['kind']) + ' ' + str(r['league']) for r in db.rows(con, 'SELECT kind, league FROM c_picks WHERE result = ? AND start >= ?', ('non vérifiable', since))))}")
+    if "c_boosts" in have:
+        out.append(f"Cotes boostées par jugement : {dict(Counter(str(r['verdict']) + (' sans match' if (r['legs'] or '[]') == '[]' else ' avec match') + (' réglée' if r['result'] is not None else '') for r in db.rows(con, 'SELECT verdict, legs, result FROM c_boosts WHERE start >= ?', (since,))))}")
     have = _tables(con)
     old = (now - timedelta(hours=LATE[1])).isoformat()
     for table, cond in (("c_statpicks", "settled_at IS NULL"), ("c_joueurs", "settled_at IS NULL AND value > 0"),
