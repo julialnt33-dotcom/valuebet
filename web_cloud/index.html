@@ -556,7 +556,7 @@ function render(){
   else if(view==="statpicks"){ h += statBlock(); }
   else if(view==="boost"){ h += boostBlock(); }
   else {
-    const list = DATA[view]||[], bl = view==="play" ? playBoosts() : [];
+    const list = DATA[view]||[], bl = [];          // les cotes boostées restent dans leur onglet
     h += LEAD[view]();
     if(view==="play") h += lastNotif() + `<label class="bank">Ma bankroll <input id="bkr" type="number" inputmode="decimal" min="0" step="10" value="${bankroll||""}" placeholder="500"> €</label>` + mineStrip();
     h += bl.map(b=>boostCard(b,"Cote boostée")).join("");
@@ -607,8 +607,7 @@ function scoreBoard(){
   return `<h2 class="sec" style="margin-top:24px">Le bilan, onglet par onglet</h2><table><tr><th>Onglet</th><th>Gagnés</th><th>Prévus</th><th>Résultat</th></tr>
     ${row("À jouer",S.paris||0,S.en_attente||0,S["gagnés"]||0,null,gain(S["bénéfice_pct_bankroll"]||0,"%"))}
     ${row("Stats",st.réglés,st.suivis-st.réglés,st.gagnés,st.prévus,gain(st.bénéfice_unités,"u"))}
-    ${row("Boosts « À jouer »",bo.réglés,bo.suivis-bo.réglés,bo.gagnés,bo.prévus,gain(bo.bénéfice_unités,"u"))}
-    ${no.suivis?row("Boosts « À éviter »",no.réglés,no.suivis-no.réglés,no.gagnés,no.prévus,gain(no.bénéfice_unités,"u")):""}</table>
+</table>
     <p class="note">« À jouer » est en % de bankroll, avec les mises conseillées. Les autres sont en unités (u) : 1 unité misée sur chaque pari. « Prévus » : le nombre de paris gagnés que l'outil annonçait.${few?" <b>Il y a encore trop peu de paris terminés pour conclure</b> : il en faut au moins une centaine par ligne.":""}${no.suivis?" Pour les boosts « À éviter », une perte montre que l'outil a eu raison.":""}</p>`;
 }
 // ------------------------------------------------------------ paris proposés, une fois les matchs joués
@@ -616,8 +615,7 @@ function scoreBoard(){
 const CATS = [
   {k:"tenter", n:"À tenter"},
   {k:"play", n:"À jouer"},
-  {k:"stats", n:"Stats", subs:[["équipes","Équipes"],["joueurs","Joueurs"],["écarts énormes","Écarts énormes"]]},
-  {k:"boost", n:"Cotes boostées", subs:[["jouer","À jouer"],["juste","Trop juste"],["éviter","À éviter"]]}];
+  {k:"stats", n:"Stats", subs:[["équipes","Équipes"],["joueurs","Joueurs"]]}];        // sans les cotes boostées (14 décembre)
 const SUBN = {"équipes":"équipes","joueurs":"joueurs","écarts énormes":"écart énorme","jouer":"jugée à jouer","juste":"jugée trop juste","éviter":"jugée à éviter"};
 let pastDay = null;
 let STAKE = (()=>{ try{ return +localStorage.getItem("pstake") || 5; }catch(e){ return 5; } })();   // mise par pari choisie dans Progrès
@@ -839,7 +837,6 @@ function boostBlock(){
   if(O.length) h += `<h2 class="sec">${J.length?"Les autres":"Pourquoi elles ne valent pas le coup"}</h2>` + O.map(b=>boostCard(b)).join("");
   if(N.length) h += `<details class="more"><summary>Pas analysées (${N.length})</summary><p class="note">Ces boosts n'affichent pas leur cote normale et portent sur un pari que ValueBet ne sait pas calculer : rien de fiable à en dire.</p><div class="list">${N.map(b=>`<div class="row" style="cursor:default"><div><div class="when">${esc(b.title)}</div><div class="bet">${esc(b.text)}</div></div><div class="odd"><b>${num(b.odds)}</b>${bk(b.book_name)}</div><div class="tags"><span class="t">${esc(b.why||"")}</span></div></div>`).join("")}</div></details>`;
   h += `<details class="more" id="manual"${toolOpen?" open":""}><summary>Tester une cote boostée toi-même (Betclic ou autre)</summary><p class="note">Betclic ne laisse pas lire ses boosts automatiquement. Choisis le match, compose le pari tel qu'il est affiché (une ou plusieurs conditions) et tape la cote boostée.</p>${boostTool()}</details>`;
-  h += boostBilan();
   return h + `<p class="note">Boosts lus sur les pages publiques de Winamax et d'Unibet, avec l'aide de <a href="https://www.coteur.com/cotes-boostees" target="_blank" rel="noopener">Coteur.com</a>.</p>`;
 }
 function boostFamilies(){
@@ -1187,7 +1184,7 @@ function show(){
   const c = DATA.status?.["dernières cotes"];
   applyResults();
   $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
-  $("#n-play").textContent = (DATA.play||[]).length + playBoosts().length + (DATA.tenter||[]).filter(c=>c.still!==false).length;
+  $("#n-play").textContent = (DATA.play||[]).length + (DATA.tenter||[]).filter(c=>c.still!==false).length;
   $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
   $("#n-statpicks").textContent = (DATA.top || (DATA.statpicks||[]).filter(c=>!c.wild)).length;
   if(!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost,.filt,#sync"))) render();      // ne pas effacer une saisie
