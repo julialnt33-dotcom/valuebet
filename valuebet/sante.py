@@ -96,6 +96,11 @@ def pending(con, now: datetime) -> list[str]:
     done = Counter(b["t"] for b in bets if b.get("r") is not None)
     nv = Counter(b["t"] for b in bets if b.get("nv"))
     out = [f"{t} : réglés {done[t]}, non vérifiables {nv[t]}, en attente {dict(late[t]) or 0}" for t in sorted({b['t'] for b in bets})]
+    per = defaultdict(Counter)
+    for b in bets:
+        if b["t"] == "stats" and b.get("s") != "écarts énormes":
+            per[b["d"][:10]]["reconstitués" if b.get("a") else "Top gardé"] += 1
+    out += [f"Stats du {d} : {dict(c)}" for d, c in sorted(per.items())[-5:]]
     have = _tables(con)
     old = (now - timedelta(hours=LATE[1])).isoformat()
     for table, cond in (("c_statpicks", "settled_at IS NULL"), ("c_joueurs", "settled_at IS NULL AND value > 0"),

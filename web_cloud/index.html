@@ -577,6 +577,7 @@ function render(){
   document.querySelectorAll("#main .seg button[data-o]").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
   document.querySelectorAll("[data-pd]").forEach(x=>x.onclick=()=>{ pastDay=x.dataset.pd; render(); });
   bindBankCharts();
+  const ps=$("#pstake"); if(ps) ps.onchange=()=>{ STAKE=Math.max(0.5,+ps.value||5); try{localStorage.setItem("pstake",STAKE)}catch(e){}; render(); };
   document.querySelectorAll(".slip,.row:not(.mb):not(.pt),.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===el){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ setBank(+b.value||0); render(); };
 }
@@ -612,7 +613,7 @@ function scoreBoard(){
     <p class="note">« À jouer » est en % de bankroll, avec les mises conseillées. Les autres sont en unités (u) : 1 unité misée sur chaque pari. « Prévus » : le nombre de paris gagnés que l'outil annonçait.${few?" <b>Il y a encore trop peu de paris terminés pour conclure</b> : il en faut au moins une centaine par ligne.":""}${no.suivis?" Pour les boosts « À éviter », une perte montre que l'outil a eu raison.":""}</p>`;
 }
 // ------------------------------------------------------------ paris proposés, une fois les matchs joués
-// Par catégorie (À tenter, À jouer, Stats, Cotes boostées) : ce qui est passé ou non, et la bankroll avec 10 € sur chaque pari.
+// Par catégorie (À tenter, À jouer, Stats, Cotes boostées) : ce qui est passé ou non, et la bankroll avec la mise choisie sur chaque pari.
 const CATS = [
   {k:"tenter", n:"À tenter"},
   {k:"play", n:"À jouer"},
@@ -621,8 +622,9 @@ const CATS = [
 const SERIE = ["#257de0","#f47230","#00b894"];          // couleurs des courbes (vérifiées pour les daltoniens)
 const SUBN = {"équipes":"équipes","joueurs":"joueurs","écarts énormes":"écart énorme","jouer":"jugée à jouer","juste":"jugée trop juste","éviter":"jugée à éviter"};
 let pastDay = null, CHARTS = {};
-const g10 = x => x.r===1 ? (x.o-1)*10 : x.r===0 ? -10 : 0;          // gain ou perte avec 10 € misés
-const tally = G => ({n:G.length, w:G.filter(x=>x.r===1).length, l:G.filter(x=>x.r===0).length, v:G.filter(x=>x.r===0.5).length, wait:G.filter(x=>x.r==null&&!x.nv).length, nv:G.filter(x=>x.nv).length, g:G.reduce((s,x)=>s+g10(x),0)});
+let STAKE = (()=>{ try{ return +localStorage.getItem("pstake") || 5; }catch(e){ return 5; } })();   // mise par pari choisie dans Progrès
+const pgain = x => x.r===1 ? (x.o-1)*STAKE : x.r===0 ? -STAKE : 0;     // gain ou perte avec la mise choisie
+const tally = G => ({n:G.length, w:G.filter(x=>x.r===1).length, l:G.filter(x=>x.r===0).length, v:G.filter(x=>x.r===0.5).length, wait:G.filter(x=>x.r==null&&!x.nv).length, nv:G.filter(x=>x.nv).length, g:G.reduce((s,x)=>s+pgain(x),0)});
 const plural = (n,w) => `${n} ${w}${n>1?"s":""}`;
 const isoDay = s => { const d=dt(s); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 function dayName(k){
@@ -635,10 +637,10 @@ function pastRow(x){
   const lab = x.t==="boost" || x.s==="joueurs" ? x.l : frLabel(x.l);
   const [c,st] = x.r===1?["win","Passé"]:x.r===0?["lose","Raté"]:x.r===0.5?["void","Remboursé"]:x.nv?["wait","Non vérifiable"]:["wait","En attente"];
   const extra = [x.s?SUBN[x.s]:"", x.p?`chance calculée ${pct(x.p).replace(/ /g," ")}`:""].filter(Boolean).join(", ");
-  return `<li class="${c}"><div><b>${esc(lab)}</b><small>${esc(x.m)}, cote ${num(x.o)} chez ${esc(x.b)}${extra?`, ${extra}`:""}</small></div><em>${st}${x.r!=null?`<i>${eur(g10(x))}</i>`:""}</em></li>`;
+  return `<li class="${c}"><div><b>${x.k?`${x.k}. `:""}${esc(lab)}</b><small>${esc(x.m)}, cote ${num(x.o)} chez ${esc(x.b)}${extra?`, ${extra}`:""}</small></div><em>${st}${x.r!=null?`<i>${eur(pgain(x))}</i>`:""}</em></li>`;
 }
-function bankSeries(L, days, start){        // bankroll à la fin de chaque jour, 10 € par pari
-  const per=new Map(days.map(d=>[d,0])); L.forEach(x=>{ const k=isoDay(x.d); if(per.has(k)) per.set(k, per.get(k)+g10(x)); });
+function bankSeries(L, days, start){        // bankroll à la fin de chaque jour, mise choisie par pari
+  const per=new Map(days.map(d=>[d,0])); L.forEach(x=>{ const k=isoDay(x.d); if(per.has(k)) per.set(k, per.get(k)+pgain(x)); });
   let b=start; return days.map(d=>(b+=per.get(d)));
 }
 function bankChart(id, S, days, start){
@@ -651,7 +653,7 @@ function bankChart(id, S, days, start){
   const lab=d=>dt(d+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short"});
   CHARTS[id]={S,P,days,start,W,l,r,n,Y};
   return `${S.length>1?`<div class="leg">${S.map((s,k)=>`<span><i style="background:${SERIE[k]}"></i>${esc(s.name)}</span>`).join("")}</div>`:""}
-    <div class="chart" id="${id}"><svg viewBox="0 0 ${W} ${H}" height="${H}" tabindex="0" role="img" aria-label="Bankroll avec 10 € par pari : ${S.map((s,k)=>`${s.name} ${num(P[k][n],0)} €`).join(", ")}">
+    <div class="chart" id="${id}"><svg viewBox="0 0 ${W} ${H}" height="${H}" tabindex="0" role="img" aria-label="Bankroll avec ${num(STAKE,0)} € par pari : ${S.map((s,k)=>`${s.name} ${num(P[k][n],0)} €`).join(", ")}">
     ${T.map(v=>`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${Math.abs(v-start)<1e-9?"color-mix(in srgb,var(--ink) 45%,#fff)":"var(--line)"}"/><text x="${l-8}" y="${Y(v)+4}" text-anchor="end">${num(v,0)}</text>`).join("")}
     ${S.map((s,k)=>`<path d="${P[k].map((v,i)=>`${i?"L":"M"}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join("")}" fill="none" stroke="${SERIE[k]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`).join("")}
     ${S.map((s,k)=>`<circle cx="${X(n)}" cy="${Y(P[k][n])}" r="4" fill="${SERIE[k]}" stroke="var(--paper)" stroke-width="2"/>`).join("")}
@@ -686,17 +688,21 @@ function catCard(c, A, days, start){
 }
 function proposedBlock(){
   const A=DATA.passes||[], start=bankroll||100; CHARTS={};
-  let h=`<h2 class="sec">Le bilan des 30 derniers jours</h2><p class="note">Chaque pari proposé dont le match est joué, par catégorie, comme si tu avais misé 10 € sur chacun. Les courbes partent de ${bankroll?`ta bankroll (${num(bankroll,0)} €)`:`100 € (indique ta bankroll dans « À jouer » pour partir de la tienne)`}.</p>`;
+  let h=`<h2 class="sec">Le bilan des 30 derniers jours</h2><label class="bank">Mise par pari <input id="pstake" type="number" inputmode="decimal" min="1" step="1" value="${STAKE}"> €</label>
+    <p class="note">Chaque pari proposé dont le match est joué, par catégorie, comme si tu avais misé ${num(STAKE,0)} € sur chacun. Les courbes partent de ${bankroll?`ta bankroll (${num(bankroll,0)} €)`:`100 € (indique ta bankroll dans « À jouer » pour partir de la tienne)`}.</p>`;
   if(!A.length) return h+`<div class="empty"><h2>Aucun match joué</h2><p>Les premiers résultats arrivent le lendemain des matchs.</p></div>`;
   const days=[...new Set(A.map(x=>isoDay(x.d)))].sort();
   h+=CATS.map(c=>catCard(c, A, days, start)).join("");
   const by=new Map(); A.forEach(x=>{ const k=isoDay(x.d); if(!by.has(k)) by.set(k,[]); by.get(k).push(x); });
-  const keys=[...by.keys()].sort().reverse(), k=keys.includes(pastDay)?pastDay:keys[0], G=by.get(k), T=tally(G);
+  const keys=[...by.keys()].sort().reverse(), k=keys.includes(pastDay)?pastDay:(keys.find(d=>by.get(d).some(x=>x.r!=null))||keys[0]), G=by.get(k), T=tally(G);
   h+=`<h2 class="sec">Jour par jour</h2><div class="chips" role="group" aria-label="Choisir le jour">${keys.map(x=>`<button data-pd="${x}" class="${x===k?"on":""}" aria-pressed="${x===k}">${dayName(x)}</button>`).join("")}</div>
     <div class="dsum"><div><b>${dt(k+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</b><span>${plural(T.n,"pari")} proposé${T.n>1?"s":""} : ${counts(T)}${T.wait?`, ${T.wait} en attente`:""}</span></div>${money(T)}</div>`;
   for(const c of CATS){ const L=G.filter(x=>x.t===c.k); if(!L.length) continue; const S=tally(L);
-    const rows=L.map(pastRow), more=rows.length>15 ? `<details class="pmore"><summary>Voir les ${rows.length-15} autres</summary><ul class="pbl">${rows.slice(15).join("")}</ul></details>` : "";
-    h+=`<h3 class="day">${c.n}<span>${S.w+S.l+S.v?`${S.w} passé${S.w>1?"s":""} sur ${S.w+S.l+S.v}, <b>${eur(S.g)}</b>`:"en attente"}</span></h3><ul class="pbl">${rows.slice(0,15).join("")}</ul>${more}`; }
+    if(c.k==="stats") L.sort((a,b)=>(a.k||99)-(b.k||99) || (a.s==="écarts énormes")-(b.s==="écarts énormes"));
+    const cut = c.k==="stats" ? 30 : 15, rows=L.map(pastRow), more=rows.length>cut ? `<details class="pmore"><summary>Voir les ${rows.length-cut} autres</summary><ul class="pbl">${rows.slice(cut).join("")}</ul></details>` : "";
+    const note = c.k==="stats" ? (L.some(x=>x.a) ? `<p class="note" style="margin:-2px 0 8px">Jour d'avant le 14 décembre : liste reconstituée (paris d'équipe passés par le Top, joueurs jugés rentables ou limites), dans l'ordre de l'avantage.</p>`
+      : `<p class="note" style="margin:-2px 0 8px">Le Top du jour tel qu'il était affiché, dans son ordre.</p>`) : "";
+    h+=`<h3 class="day">${c.n}<span>${S.w+S.l+S.v?`${S.w} passé${S.w>1?"s":""} sur ${S.w+S.l+S.v}, <b>${eur(S.g)}</b>`:"en attente"}</span></h3>${note}<ul class="pbl">${rows.slice(0,cut).join("")}</ul>${more}`; }
   return h+`<p class="note" style="margin-top:16px">En vert les paris passés, en rouge les ratés, en gris les remboursés. Non vérifiable : match d'un autre championnat rangé par erreur avant le 9 décembre, ou résultat introuvable.</p>`;
 }
 function learnBlock(){
