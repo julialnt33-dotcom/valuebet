@@ -288,3 +288,17 @@ def test_stats_top_is_kept_as_shown_and_listed_in_order(tmp_path):
     got = sorted((x["k"], x["m"], x["o"], x["r"]) for x in P)
     assert got == [(1, "D – X", 2.0, 1), (2, "A – X", 2.0, 1), (3, "B – X", 2.2, 0)]      # C retiré avant son match ; ordre du Top
     assert not any(x.get("a") for x in P)
+
+
+def test_earlier_days_rebuilt_like_the_top(tmp_path):
+    from valuebet import joueurs, stats_track
+    con = db.connect(str(tmp_path / "old.db"))
+    con.executescript(cloud.SCHEMA), boosts.prepare(con), con.executescript(stats_track.SCHEMA), con.executescript(joueurs.SCHEMA)
+    for i in range(12):                                   # 12 matchs, 4 paris chacun : 48 paris passés par le Top dans la journée
+        for j, (m, o) in enumerate([("MATCH_RESULT", "HOME"), ("TOTALS", "OVER"), ("BTTS", "YES"), ("DOUBLE_CHANCE", "HOME_DRAW")]):
+            con.execute("INSERT INTO c_statpicks(event, label, book, match, league, start, market, period, line, outcome, odds, prob, value, wild, result, settled_at)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)", (f"e{i}", f"pari {j}", "betclic", f"M{i} – X", "soccer_france_ligue_one",
+                        "2026-12-13T15:00:00", m, "FULL_TIME", "2.5" if m == "TOTALS" else "", o, 2.0 + j / 10, 0.55, 0.1 + i / 100, i % 2, "2026-12-13T23:00:00"))
+    P = [x for x in cloud.past_bets(con, datetime(2026, 12, 14, 12)) if x["t"] == "stats"]
+    assert 0 < len(P) <= 20 and sorted(x["k"] for x in P) == list(range(1, len(P) + 1)) and all(x.get("a") for x in P)
+    assert max(sum(x["m"] == m for x in P) for m in {x["m"] for x in P}) <= 5

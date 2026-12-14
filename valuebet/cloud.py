@@ -794,10 +794,8 @@ def final_scores(con, events: set[str]) -> dict:
             except Exception:
                 frames[code] = None
         df = frames[code]
-        if df is None or df.empty:
-            continue
         day = datetime.fromisoformat(e["start"]).date()
-        for _, r in df.iterrows():
+        for _, r in (df.iterrows() if df is not None and not df.empty else []):
             if abs((r["date"].date() - day).days) <= 1 and same_team(str(r["home"]), e["home"]) \
                     and same_team(str(r["away"]), e["away"]):
                 try:
@@ -807,6 +805,14 @@ def final_scores(con, events: set[str]) -> dict:
                 except (TypeError, ValueError):
                     pass
                 break
+        # football-data.co.uk n'est mis à jour que deux fois par semaine (Ligue 2 et matchs du dimanche soir restaient « en
+        # attente » plusieurs jours) : score final de secours par The Odds API, au plus toutes les 12 h par compétition,
+        # tant qu'il reste des crédits (la mi-temps attend le fichier)
+        started = utcnow() - datetime.fromisoformat(e["start"])
+        if eid not in out and timedelta(hours=3) < started < timedelta(days=3) and (db.kv_get(con, "oddsapi_remaining") or 0) > 150:
+            sc = _oa_score(con, e, every_h=12)
+            if sc:
+                out[eid] = sc
     return out
 
 
@@ -854,7 +860,7 @@ def _fdo_score(con, e) -> tuple | None:
     return None
 
 
-def _oa_score(con, e) -> tuple | None:
+def _oa_score(con, e, every_h: int = 6) -> tuple | None:
     """Score final d'un match sans fichier football-data (Ligue des champions) : endpoint « scores » de The Odds API
     (2 crédits, 3 derniers jours), interrogé au plus une fois toutes les 6 h par compétition."""
     key = os.environ.get("ODDS_API_KEY")
@@ -862,7 +868,7 @@ def _oa_score(con, e) -> tuple | None:
         return None
     lg = e["league"]
     cache = db.kv_get(con, f"oa_scores:{lg}") or {}
-    if cache.get("at", "") < (utcnow() - timedelta(hours=6)).isoformat():
+    if cache.get("at", "") < (utcnow() - timedelta(hours=every_h)).isoformat():
         try:
             r = requests.get(f"https://api.the-odds-api.com/v4/sports/{lg}/scores", timeout=30,
                              params={"apiKey": key, "daysFrom": 3, "dateFormat": "iso"})
@@ -1010,16 +1016,27 @@ def results(con, now: datetime, days: int = 21) -> dict:
     return {"paris": paris, "boosts": bo}
 
 
-def _verdict(r) -> str | None:
-    """Verdict d'un pari joueur gardé (`c_joueurs`), recalculé comme dans `joueurs` : cher, limite ou rentable."""
+def _verdict(r) -> tuple[str | None, float]:
+    """Verdict et avantage prudent d'un pari joueur gardé (`c_joueurs`), recalculés comme dans `joueurs`."""
     from .joueurs import SIGMA, _logit, _sig
     if not r["prob"] or r["value"] is None or not r["odds"]:
-        return None
-    if r["value"] <= 0:
-        return "cher"
+        return None, -9.0
     gap = abs(_logit(r["p_stats"]) - _logit(r["p_cotes"])) if r["p_stats"] and r["p_cotes"] else 0.2
-    low = _sig(_logit(r["prob"]) - SIGMA.get(r["src"], 0.22) - min(0.2, 0.25 * gap))
-    return "rentable" if low * r["odds"] - 1 > 0 else "limite"
+    vl = _sig(_logit(r["prob"]) - SIGMA.get(r["src"], 0.22) - min(0.2, 0.25 * gap)) * r["odds"] - 1
+    return ("cher" if r["value"] <= 0 else "rentable" if vl > 0 else "limite"), vl
+
+
+def _team_low(r) -> tuple[str, float, bool]:
+    """Famille, avantage prudent et « sûr » d'un pari d'équipe gardé (`c_statpicks`), recalculés comme dans `stats_picks`."""
+    from .oddsmaker.tracker import group
+    try:
+        g = group(r["market"], r["period"] or "FULL_TIME")
+    except Exception:
+        g = "autres"
+    elo = r["league"] in ("soccer_uefa_champs_league", "soccer_uefa_europa_league")
+    sigma = stats_picks.SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (stats_picks.ELO_EXTRA if elo else 0.0)
+    vl = r["odds"] * stats_picks._sig(stats_picks._logit(r["prob"]) - sigma) - 1
+    return g, vl, vl >= stats_picks.need(r["odds"])
 
 
 def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]:
@@ -1073,29 +1090,33 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
         days[r["day"]].append(({"t": "stats", "s": "joueurs" if r["of"] == "player" else "équipes", "d": r["start"], "m": r["match"],
                                 "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res,
                                 **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
-    old = defaultdict(list)                                          # jours d'avant le Top gardé : reconstitués
+    old_team, old_players = defaultdict(list), defaultdict(list)     # jours d'avant le Top gardé : reconstitués
     for r in team.values():
         if r["wild"]:
             out.append({"t": "stats", "s": "écarts énormes", "d": r["start"], "m": r["match"], "l": r["label"],
                         "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"],
                         **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
-        elif first is None or r["start"] < first:
-            old[stats_track.paris_day(r["start"])].append(({"t": "stats", "s": "équipes", "d": r["start"], "m": r["match"], "l": r["label"],
-                "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"], "a": 1,
-                **({"nv": 1} if r["result"] is None and r["settled_at"] else {})}, -(r["value"] or 0)))
-    picked = defaultdict(int)
-    for r in sorted(players.values(), key=lambda r: (_verdict(r) != "rentable", -(r["value"] or 0))):
-        if (first is not None and r["start"] >= first) or _verdict(r) not in ("rentable", "limite"):
+        elif (first is None or r["start"] < first) and r["prob"] and r["odds"]:
+            g, vl, solid = _team_low(r)
+            old_team[stats_track.paris_day(r["start"])].append({"event": r["event"], "type": g, "value_low": vl, "solid": solid, "row": r})
+    for r in players.values():
+        if (first is not None and r["start"] >= first) or not r["odds"]:
             continue
-        d = stats_track.paris_day(r["start"])
-        if picked[d] >= 8:
-            continue
-        picked[d] += 1
-        res, nv = player_result(r)
-        kind, _, who = (r["label"] or "").partition(" : ")
-        old[d].append(({"t": "stats", "s": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
-                        "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res, "a": 1, **({"nv": 1} if nv else {})},
-                       -(r["value"] or 0)))
+        verdict, vl = _verdict(r)
+        if verdict in ("rentable", "limite"):
+            old_players[stats_track.paris_day(r["start"])].append({"event": r["event"], "verdict": verdict, "value_low": vl, "row": r})
+    old = defaultdict(list)
+    for d in set(old_team) | set(old_players):
+        for k, c in enumerate(stats_picks.top(old_team[d], old_players[d]), 1):
+            r = c["row"]
+            if c["of"] == "player":
+                res, nv = player_result(r)
+                kind, _, who = (r["label"] or "").partition(" : ")
+                lab, sub = (f"{who}, {kind.lower()}" if who else r["label"]), "joueurs"
+            else:
+                res, nv, lab, sub = r["result"], r["result"] is None and bool(r["settled_at"]), r["label"], "équipes"
+            old[d].append(({"t": "stats", "s": sub, "d": r["start"], "m": r["match"], "l": lab, "b": names.get(r["book"], r["book"]),
+                            "o": r["odds"], "p": r["prob"], "r": res, "a": 1, **({"nv": 1} if nv else {})}, k))
     for d, L in list(days.items()) + list(old.items()):
         for k, (x, _) in enumerate(sorted(L, key=lambda y: y[1]), 1):
             out.append({**x, "k": k})                                # place dans le classement du jour
