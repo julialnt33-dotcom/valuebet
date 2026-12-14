@@ -34,7 +34,8 @@ body[data-v=combos]{--base:#4F218F;--ink:#391466;--soft:#F0E8FF}
 .legs li{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:8px 0;border-top:1.5px solid var(--line)}
 .legs li:first-child{border-top:0;padding-top:2px}
 .legs b{font:700 17px/1.25 var(--body)}.legs span{grid-column:1;color:var(--mute);font-size:14px;line-height:1.3}
-.legs em{grid-row:1/3;grid-column:2;align-self:center;font:800 20px/1 var(--body);font-stretch:80%;font-style:normal}
+.legs em{grid-row:1/4;grid-column:2;align-self:center;font:800 20px/1 var(--body);font-stretch:80%;font-style:normal}
+.legs i{grid-column:1;font-style:normal;font-size:13.5px;line-height:1.3;color:var(--mute)}.legs i.old{color:#9A4A00;font-weight:600}
 .mm{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:14px 16px;border-top:1.5px solid var(--line)}
 .mm:first-child{border-top:0}.mm b{font-weight:700;font-size:16px;line-height:1.3}.mm small{display:block;color:var(--mute);font-size:14px;line-height:1.35;margin-top:3px}
 .mm .num{text-align:right;font-size:14px;color:var(--mute);line-height:1.35}.mm .num b{display:block;color:var(--ink);font:800 21px/1.1 var(--body);font-stretch:80%}
@@ -476,23 +477,38 @@ if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("messa
   if(e.data && e.data.type==="notif") readLocalNotifs().then(()=>{ if(DATA && !locked) render(); });
 });
 // ------------------------------------------------------------ combinés et My Match
+function legLine(l){
+  const h=l.fetched_at?(Date.now()-dt(l.fetched_at))/3.6e6:0;
+  return `<li><b>${esc(frLabel(l.label))}</b><span>${esc(l.match)}, ${when(l.start)}</span><i${h>=6?' class="old"':""}>pas sous ${num(l.min_odds)}${h>=6?` · cote relevée ${ago(l.fetched_at)}, vérifie-la`:""}</i><em>${num(l.odds)}</em></li>`;
+}
 function comboBlock(){
   const C=DATA.combines||[], M=DATA.mymatch||[];
   let h="";
-  if(!C.length) h+=`<div class="empty"><h2>Pas de combiné intéressant pour l'instant</h2><p>Il faut au moins deux paris sûrs, sur deux matchs différents, chez le même bookmaker. Sinon, un combiné ne fait que multiplier la marge du bookmaker.</p></div>`;
+  const I=DATA.combines_info||{};
+  if(!C.length) h+=`<div class="empty"><h2>Pas de combiné intéressant pour l'instant</h2><p>Il faut au moins deux paris sûrs, sur deux matchs différents, chez le même bookmaker. Sinon, un combiné ne fait que multiplier la marge du bookmaker.${I.matchs!=null?` Sur les ${plural(I.matchs,"match")} des prochains jours, ${I.matchs_sûrs?`seul${I.matchs_sûrs>1?"s":""} ${plural(I.matchs_sûrs,"match")} en ${I.matchs_sûrs>1?"ont":"a"}`:"aucun n'en a"}.`:""}</p></div>`;
   h+=C.map(c=>{ const n=c.legs.length, eur = bankroll ? `<b>${num(c.stake_pct*bankroll)} €</b> sur ${num(bankroll,0)} €` : "Indique ta bankroll dans « À jouer » pour voir la mise en euros";
     return `<article class="slip" tabindex="0">
       <div class="face"><div><div class="when">${c.big?"Grosse cote : combiné":"Combiné"} de ${n} sélections chez ${esc(c.book_name)}<br>à placer avant ${when(c.first_start)}</div>
-        <ol class="legs">${c.legs.map(l=>`<li><b>${esc(frLabel(l.label))}</b><span>${esc(l.match)}, ${when(l.start)}</span><em>${num(l.odds)}</em></li>`).join("")}</ol></div>
+        <ol class="legs">${c.legs.map(legLine).join("")}</ol></div>
         <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div></div>
       <div class="perf"></div>
       <div class="stub"><div class="stake">${num(c.stake_pct*100,1)}<small> %</small></div><div class="eur">de ta bankroll<br>${eur}</div>
         <div class="facts"><span>Chance de passer <b>${pct(c.prob)}</b></span><span>Avantage prudent <b>${spct(c.value_low)}</b></span><span>Pas sous <b>${num(c.min_odds)}</b></span><span>Selon Pinnacle <b>${c.pinnacle_value!=null?spct(c.pinnacle_value):"–"}</b></span></div></div>
-      <div class="why"><div>Chaque sélection est un pari sûr de l'onglet Stats, sur un match différent. Chance selon nos stats : ${pct(c.prob)}, ${pct(c.prob_low)} en supposant qu'elles se trompent un peu. Si la cote totale descend sous ${num(c.min_odds)}, ne le joue plus.</div>
-        <div>${c.legs.map(l=>`${esc(frLabel(l.label))} : chance ${pct(l.prob)}${l.pinnacle?`, Pinnacle ${pct(l.pinnacle)}`:""}`).join(". ")}.</div></div></article>`; }).join("");
+      <div class="why"><div>Chaque sélection est un pari sûr de l'onglet Stats, sur un match différent. Chance selon nos stats : ${pct(c.prob)}, ${pct(c.prob_low)} en supposant qu'elles se trompent un peu. Si la cote totale descend sous ${num(c.min_odds)}, ou une sélection sous son minimum, ne le joue plus.</div>
+        ${(c.also||[]).length?`<div>Le même combiné ailleurs : ${c.also.map(a=>`${esc(a.book_name)} à ${num(a.odds)}`).join(", ")}.</div>`:""}
+        <div>${c.legs.map(l=>`${esc(frLabel(l.label))} : chance ${pct(l.prob)}${l.pinnacle?`, Pinnacle ${pct(l.pinnacle)}`:""}`).join(". ")}.</div>
+        <div>Le combiné se règle après le dernier match, ${when(c.last_start||c.first_start)}.</div></div></article>`; }).join("");
   h+=`<h2 class="sec">My Match à vérifier dans l'appli</h2><p class="note">Plusieurs paris sur un même match. Les bookmakers calculent leur cote à la demande, je ne peux pas la lire : compose-le dans l'appli, et joue-le seulement si la cote affichée atteint le minimum indiqué.</p>`;
-  h+= M.length ? `<div class="list">${M.map(x=>`<div class="mm"><div><b>${esc(x.label)}</b><small>${esc(x.match)}, ${when(x.start)}. Chance ${pct(x.prob)}, cote juste ${num(x.fair)}${x.offer?`. ${esc(x.offer.book_name)} le vend à ${num(x.offer.odds)} : ${x.offer.good?"bon pari":"trop juste"}`:""}</small></div><div class="num">joue-le à<b>${num(x.min_odds)}</b>ou plus</div></div>`).join("")}</div>`
-    : `<div class="empty slim"><p>Pas de match du jour à chiffrer pour l'instant.</p></div>`;
+  const MS=M.filter(x=>x.from_stats), MI=M.filter(x=>!x.from_stats);
+  h+=MS.map(x=>`<article class="slip" tabindex="0">
+      <div class="face"><div><div class="when">My Match fait avec des paris sûrs<br>${esc(x.match)}, ${when(x.start)}</div>
+        <ol class="legs">${x.legs.map(l=>`<li><b>${esc(frLabel(l.label))}</b><span>seul : ${num(l.odds)} chez ${esc(x.book_name)}, chance ${pct(l.prob)}</span></li>`).join("")}</ol></div>
+        <div class="odd"><small style="display:block;font-size:13px;color:var(--mute);text-align:right">joue-le dès</small><b>${num(x.min_odds)}</b>${bk(x.book_name)}</div></div>
+      <div class="perf"></div>
+      <div class="stub" style="grid-template-columns:1fr"><div class="facts" style="margin-top:0"><span>Chance que tout passe <b>${pct(x.prob)}</b></span><span>Cote juste <b>${num(x.fair)}</b></span><span>Joue-le à <b>${num(x.min_odds)}</b> ou plus</span></div></div>
+      <div class="why"><div>Chacun de ces paris, seul, paie plus que sa vraie chance chez ${esc(x.book_name)} : un My Match calculé à partir de ses cotes devrait garder cet avantage. Ils sont liés (${x.lift>1?`ensemble, ils passent ${num(x.lift,1).replace(",0","")} fois plus souvent que s'ils étaient indépendants`:"ils ne vont pas dans le même sens"}), donc leur chance commune est calculée score par score : ${pct(x.prob)}, ${pct(x.prob_low)} si nos stats se trompent un peu. Compose-le dans l'appli ${esc(x.book_name)} et joue-le seulement si la cote atteint ${num(x.min_odds)}.</div></div></article>`).join("");
+  h+= MI.length ? `<div class="list">${MI.map(x=>`<div class="mm"><div><b>${esc(x.label)}</b><small>${esc(x.match)}, ${when(x.start)}. Chance ${pct(x.prob)}, cote juste ${num(x.fair)}${x.offer?`. ${esc(x.offer.book_name)} le vend à ${num(x.offer.odds)} : ${x.offer.good?"bon pari":"trop juste"}`:""}</small></div><div class="num">joue-le à<b>${num(x.min_odds)}</b>ou plus</div></div>`).join("")}</div>`
+    : MS.length ? "" : `<div class="empty slim"><p>Pas de match à chiffrer pour l'instant.</p></div>`;
   return h+`<button class="go" id="mm-tool">Évaluer un autre My Match</button><p class="note">Ouvre l'outil de l'onglet Cotes boostées : compose ton pari, entre la cote affichée, il te dit s'il vaut le coup.</p>`;
 }
 function tryBlock(){       // petite mise : avantage selon nos stats, non contredit par Pinnacle, pas confirmé par le marché
@@ -550,6 +566,12 @@ function statBilan(){
   return `<h2 class="sec">Bilan de l'onglet</h2><p class="note">Chaque pari affiché ici est suivi jusqu'au résultat, à mise égale (1 unité par pari). « Prévus » : le nombre de paris gagnés que les stats annonçaient.</p>
   <table><tr><th>Paris</th><th>Suivis</th><th>Gagnés</th><th>Prévus</th><th>Bénéfice</th></tr>${rows}</table>`;
 }
+function comboDays(){      // onglet Combinés : les prochains jours de match
+  const J=(DATA.combines_info||{}).jours||[]; if(!J.length) return "des prochains jours de match";
+  const t=new Date(), k=x=>x.toDateString(), f=j=>{ const d=new Date(j+"T12:00:00"), tm=new Date(t); tm.setDate(t.getDate()+1);
+    return k(d)===k(t)?"aujourd'hui":k(d)===k(tm)?"demain":d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric"}); };
+  const L=J.map(f); return "pour "+(L.length>1?L.slice(0,-1).join(", ")+" et "+L[L.length-1]:L[0]);
+}
 function dayWord(){       // les Stats ne portent que sur un jour : aujourd'hui, ou le prochain jour de match
   const j=DATA.statpicks_jour; if(!j) return "des prochains matchs";
   const d=new Date(j+"T12:00:00"), t=new Date(), k=x=>x.toDateString(), tm=new Date(t); tm.setDate(t.getDate()+1);
@@ -562,8 +584,8 @@ const LEAD = {
   players:()=>`<p class="lead">Buteurs et décisifs ${dayWord()} : la chance de chaque joueur d'après sa saison, comparée aux cotes de Betclic, Winamax et Unibet.</p>`,
   boost:()=>`<p class="lead">Chaque cote boostée d'Unibet et de Winamax, jugée pour toi : à jouer ou à éviter, et avec quelle mise.</p>`+hint("Comment elles sont jugées","Winamax est suivi en direct et Unibet toutes les 2 minutes. ValueBet calcule la vraie chance du pari et la compare à la cote. Pour les autres sports et championnats, il part de la cote normale du bookmaker, sa marge retirée. Un boost reste souvent moins bon que sa vraie valeur."),
   learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Voici chaque pari proposé, et s'il est passé ou non.</p>`,
-  combos:()=>`<p class="lead">Les combinés les plus intéressants ${dayWord()}, faits avec les paris sûrs de l'onglet Stats.</p>`+hint("Comment ils sont choisis",
-    "Un combiné multiplie les cotes, mais aussi la marge du bookmaker : il ne vaut le coup que si chaque sélection a un avantage. Chaque sélection vient donc des paris « sûrs » de Stats (sur 240 paris réglés, ils ont rapporté +37 % à mise égale, les autres ont perdu 22 %), une par match, toutes chez le même bookmaker. Les combinés sont classés sur ce qu'ils font gagner à ta bankroll à long terme : le gain espéré pesé contre le risque de tout perdre. C'est pour ça qu'ils ont souvent 2 ou 3 sélections. Mise : un quart de la mise de Kelly, 1 % de ta bankroll au plus.")
+  combos:()=>`<p class="lead">Les combinés et My Match les plus intéressants ${comboDays()}, faits avec les paris sûrs de l'onglet Stats.</p>`+hint("Comment ils sont choisis",
+    "Un combiné multiplie les cotes, mais aussi la marge du bookmaker : il ne vaut le coup que si chaque sélection a un avantage. Chaque sélection vient donc des paris « sûrs » de Stats (sur 240 paris réglés, ils ont rapporté +37 % à mise égale, les autres ont perdu 22 %), une par match, toutes chez le même bookmaker. Les combinés sont classés sur ce qu'ils font gagner à ta bankroll à long terme : le gain espéré pesé contre le risque de tout perdre. C'est pour ça qu'ils ont souvent 2 ou 3 sélections. Mise : un quart de la mise de Kelly, 1 % de ta bankroll au plus.<br><br>Ils portent sur les 3 prochains jours de match, pour qu'il y en ait même quand le jour est creux. Une cote relevée il y a longtemps a pu bouger : sous chaque sélection, la cote en dessous de laquelle elle n'est plus sûre. Si une seule passe dessous, ne joue pas le combiné.<br><br>Quand plusieurs paris sûrs tombent sur le même match, ils ne peuvent pas aller dans un combiné : ils deviennent un My Match, dont la vraie chance est calculée score par score (deux paris liés ne se multiplient pas). Les bonus combinés des bookmakers ne sont pas comptés : ils commencent à 3 à 5 sélections, sont en partie tirés au sort ou payés en paris gratuits. S'il s'applique, c'est un petit plus.")
 };
 
 const TITLE = {play:"À jouer", statpicks:"Stats", combos:"Combinés", boost:"Cotes boostées", learn:"Progrès"};
@@ -1221,7 +1243,7 @@ function show(){
   $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
   $("#n-play").textContent = (DATA.play||[]).length + (DATA.tenter||[]).filter(c=>c.still!==false).length;
   $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
-  $("#n-combos").textContent = (DATA.combines||[]).length;
+  $("#n-combos").textContent = (DATA.combines||[]).length + (DATA.mymatch||[]).filter(x=>x.from_stats).length;
   $("#n-statpicks").textContent = (DATA.top || (DATA.statpicks||[]).filter(c=>!c.wild)).length;
   if(!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost,.filt,#sync"))) render();      // ne pas effacer une saisie
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});

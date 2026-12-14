@@ -93,14 +93,17 @@ def test_mymatch_from_sure_stats_bets_uses_the_true_joint_chance():
     mp = _mp()
     ev = {"m1": {"home": "Lens", "away": "Nice", "league": "soccer_france_ligue_one", "start": NOW + timedelta(hours=8)}}
     ph, po = mp.prob("MATCH_RESULT", "FULL_TIME", "", "HOME"), mp.prob("OVER_UNDER", "FULL_TIME", "2.5", "OVER")
+    p15 = mp.prob("OVER_UNDER", "FULL_TIME", "1.5", "OVER")
     cands = [_sl("m1", "Lens", "MATCH_RESULT", "HOME", odds=round(1.12 / ph, 2), p=ph, low=ph - 0.02),
              _sl("m1", "Plus de 2,5 buts", "OVER_UNDER", "OVER", "2.5", odds=round(1.12 / po, 2), p=po, low=po - 0.02),
-             _sl("m1", "Plus de 1,5 buts", "OVER_UNDER", "OVER", "1.5", odds=1.6, p=0.7, low=0.68),          # même type que +2,5 : jamais ensemble
+             _sl("m1", "Plus de 1,5 buts", "OVER_UNDER", "OVER", "1.5", odds=round(1.1 / p15, 2), p=p15, low=p15 - 0.02),   # même type que +2,5
              _sl("m1", "Handicap", "ASIAN_HANDICAP", "HOME", "-1.0", odds=3.0, p=0.4, low=0.38)]           # pas dans les My Match
     out = combines.stats_mymatch(cands, ev, {"m1": mp}, NOW)
     assert out and out[0]["from_stats"] and out[0]["book"] == "betclic"
-    x = next(x for x in out if {l["label"] for l in x["legs"]} == {"Lens", "Plus de 2,5 buts"})
-    assert abs(x["prob"] - combines.joint(mp, cands[:2])) < 1e-3 and x["lift"] > 1.0 and x["min_odds"] > x["fair"]
+    x = next(x for x in out if "Lens" in {l["label"] for l in x["legs"]})
+    legs = [c for c in cands if c["label"] in {l["label"] for l in x["legs"]}]
+    assert abs(x["prob"] - combines.joint(mp, legs)) < 1e-3 and x["lift"] > 1.0 and x["min_odds"] > x["fair"]
+    assert len([y for y in out if {l["market"] for l in y["legs"]} == {"MATCH_RESULT", "OVER_UNDER"}]) == 1     # +1,5 ou +2,5 : une seule fois
     assert all("Handicap" not in x["label"] and not {"Plus de 1,5 buts", "Plus de 2,5 buts"} <= {l["label"] for l in x["legs"]} for x in out)
     json.dumps(out)
 

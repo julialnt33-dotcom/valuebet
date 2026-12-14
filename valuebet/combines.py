@@ -343,7 +343,7 @@ def stats_mymatch(cands: list[dict], events: dict, mps: dict, now: datetime) -> 
     found.sort(key=lambda x: -x[0])
     out, seen, per_match = [], set(), defaultdict(int)
     for g, book, eid, legs, p, low, singles in found:
-        key = frozenset(c["label"] for c in legs)
+        key = frozenset((mm_kind(c), c.get("outcome")) for c in legs)      # même idée à une autre ligne ou un autre bookmaker : déjà vue
         if (eid, key) in seen or per_match[eid] >= MM_PER_MATCH:
             continue
         seen.add((eid, key))
