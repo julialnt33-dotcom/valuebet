@@ -126,6 +126,36 @@ def pending(con, now: datetime) -> list[str]:
     return out or ["aucun pari passé"]
 
 
+def calibration(con, now: datetime) -> list[str]:
+    """Rendement réel des paris Stats (équipes) à mise égale, selon l'avis de Pinnacle et la solidité du modèle (totaux seulement)."""
+    if "c_statpicks" not in _tables(con):
+        return ["pas de paris Stats"]
+    rows = db.rows(con, "SELECT * FROM c_statpicks WHERE result IS NOT NULL AND wild = 0 AND start >= ?", ((now - timedelta(days=30)).isoformat(),))
+    def line(name, L):
+        if not L:
+            return f"{name} : 0"
+        ret = sum((r["odds"] - 1) if r["result"] == 1 else 0 if r["result"] == 0.5 else -1 for r in L)
+        return (f"{name} : {len(L)} paris, gagnés {sum(r['result'] == 1 for r in L)}, prévus {sum(r['prob'] for r in L):.1f}, "
+                f"rendement {ret / len(L) * 100:+.1f} %, cote moyenne {sum(r['odds'] for r in L) / len(L):.2f}")
+    out = [line("tous", rows)]
+    pin = lambda r: r["odds"] * r["pinnacle"] if r["pinnacle"] else None
+    for name, f in (("Pinnacle ≥ 1,00", lambda x: x is not None and x >= 1.0), ("Pinnacle 0,97 à 1,00", lambda x: x is not None and 0.97 <= x < 1.0),
+                    ("Pinnacle 0,92 à 0,97", lambda x: x is not None and 0.92 <= x < 0.97), ("Pinnacle < 0,92", lambda x: x is not None and x < 0.92),
+                    ("sans Pinnacle", lambda x: x is None)):
+        out.append(line(name, [r for r in rows if f(pin(r))]))
+    try:
+        solid = [r for r in rows if r["prob"] and cloud._team_low(r)[2]]
+        out.append(line("modèle sûr", solid))
+        out.append(line("modèle moins sûr", [r for r in rows if r not in solid]))
+    except Exception as e:
+        out.append(f"sûr/moins sûr : {type(e).__name__}")
+    fam = defaultdict(list)
+    for r in rows:
+        fam[str(r["market"])].append(r)
+    out += [line(f"marché {k}", v) for k, v in sorted(fam.items(), key=lambda x: -len(x[1]))[:8]]
+    return out
+
+
 def notifications(con, now: datetime) -> list[str]:
     """Notifications des 12 dernières heures : type, heure de Paris, bookmaker, délai avant le match (sans le pari)."""
     from zoneinfo import ZoneInfo
@@ -187,7 +217,7 @@ def today(con, now: datetime) -> list[str]:
 
 def report(con, now: datetime) -> list[str]:
     lines = []
-    for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications),
+    for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications), ("Rendement réel des paris Stats", calibration),
                         ("Paris du jour", today)):
         lines.append(f"== {title}")
         try:
