@@ -91,6 +91,19 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
     sont le même pari plus ou moins prudent, on garde la variante la plus intéressante. Une liste de moins de 30 paris
     n'est jamais complétée par des paris sans avantage solide. `sharp_ref(sel)` donne, si possible, la probabilité Pinnacle
     (directe ou reconstituée) d'un pari, affichée pour information."""
+    cands = _unique(sorted(candidates(quotes, events, mps, applier, now, sharp_ref), key=lambda c: -c["score"]))
+    wild = [c for c in cands if c["wild"] and c["solid"]]
+    solid = [c for c in cands if c["solid"] and not c["wild"]]
+    weak = sorted((c for c in cands if not c["solid"] and not c["wild"]), key=lambda c: -c["value_low"])
+    out = _choose(solid + weak, limit, MAX_PER_MATCH, MAX_PER_FAMILY)       # les sûrs d'abord, complétés par les probables
+    for i, c in enumerate(out, 1):
+        c["rank"] = i
+    return out + _choose(wild, 15, MAX_WILD_PER_MATCH)      # écarts > 35 % : liste à part, suivie pour vérification
+
+
+def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_ref=None, per_book: bool = False) -> list[dict]:
+    """Tous les paris des matchs du jour avec un avantage selon nos statistiques (chance, chance prudente, « sûr »),
+    à la meilleure cote, ou à la cote de chaque bookmaker si `per_book` (combinés)."""
     best = {}
     for q in quotes:
         if q.book not in TARGETS or q.odds <= 1.05 or q.odds > MAX_ODDS:
@@ -106,7 +119,7 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             continue
         if q.market in UNSETTLEABLE:          # ordre des buts inconnu : pari impossible à vérifier, jamais proposé
             continue
-        k = q.sel
+        k = (q.sel, q.book) if per_book else q.sel          # par bookmaker : pour les combinés, joués chez un seul
         if k not in best or q.odds > best[k].odds:
             best[k] = q
 
@@ -147,15 +160,7 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             "solid": solid,
         })
 
-    cands.sort(key=lambda c: -c["score"])
-    cands = _unique(cands)
-    wild = [c for c in cands if c["wild"] and c["solid"]]
-    solid = [c for c in cands if c["solid"] and not c["wild"]]
-    weak = sorted((c for c in cands if not c["solid"] and not c["wild"]), key=lambda c: -c["value_low"])
-    out = _choose(solid + weak, limit, MAX_PER_MATCH, MAX_PER_FAMILY)       # les sûrs d'abord, complétés par les probables
-    for i, c in enumerate(out, 1):
-        c["rank"] = i
-    return out + _choose(wild, 15, MAX_WILD_PER_MATCH)      # écarts > 35 % : liste à part, suivie pour vérification
+    return cands
 
 
 def _idea(c: dict) -> tuple:

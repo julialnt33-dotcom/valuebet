@@ -207,12 +207,20 @@ def today(con, now: datetime) -> list[str]:
     top = stats_picks.top(sp, pl)
     play = [b for b in res["play"] if b.stake_pct >= cloud.PLAY_MIN_STAKE]
     tries, _ = cloud.tries(con, top, {(b.event, b.label) for b in play}, now)
+    from valuebet import combines
+    per_book = stats_picks.candidates(om_quotes, day_events, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
+                                      now, sharp_ref, per_book=True)
+    combos = combines.build(per_book, now)
+    mm = combines.mymatch(day_events, om_imps, all_mps, om_quotes, now)
+    combo_lines = [f"combinés : {len(combos)} ; sélections sûres par bookmaker {dict(Counter(c['book'] for c in per_book if c['solid'] and not c['wild']))}",
+                   *(f"  {c['book']} : {len(c['legs'])} sélections, cote {c['odds']}, chance {c['prob']:.2f}, avantage prudent {c['value_low']:+.2f}, mise {c['stake_pct']:.4f}{' (grosse cote)' if c['big'] else ''}" for c in combos),
+                   f"My Match : {len(mm)} idées, dont {sum(1 for x in mm if x['offer'])} vendues par un bookmaker"]
     return [f"jour de match {jour} : {len(day_events)} matchs {dict(Counter(e['league'] for e in day_events.values()))}",
             f"Stats, top du jour : {len(top)} paris dont {sum(c['solid'] for c in top)} sûrs, "
             f"types {dict(Counter(c['type'].split(' · ')[0] for c in top))}, sur {len({c['event'] for c in top})} matchs",
             f"détail des types : {dict(Counter(c['type'].split(' · ')[0] + ' / ' + str(c.get('market')) for c in top))}",
             f"joueurs : {dict(Counter(p['verdict'] for p in pl))}",
-            f"À jouer : {len(play)} | À tenter : {len(tries)} | cotes boostées en cours : {len(res.get('boosts') or [])}"]
+            f"À jouer : {len(play)} | À tenter : {len(tries)} | cotes boostées en cours : {len(res.get('boosts') or [])}", *combo_lines]
 
 
 def report(con, now: datetime) -> list[str]:

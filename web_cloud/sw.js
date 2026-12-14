@@ -3,7 +3,7 @@
 const CACHE = "valuebet-verrou-1";
 const NOTIFS = "vb-notifs";        // notifications reçues : relisibles dans « À jouer » (une notification touchée disparaît)
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./badge.png",
-  "./shrikhand.woff2", "./bricolage.woff2", "./fond-play-m.webp", "./fond-statpicks-m.webp", "./fond-boost-m.webp", "./fond-learn-m.webp"];
+  "./shrikhand.woff2", "./bricolage.woff2", "./fond-play-m.webp", "./fond-statpicks-m.webp", "./fond-combos-m.webp", "./fond-boost-m.webp", "./fond-learn-m.webp"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -29,6 +29,16 @@
 }
 body[data-v=statpicks]{--base:#20308F;--ink:#141F66;--soft:#E8EDFF}
 body[data-v=boost]{--base:#84194A;--ink:#4D0B2C;--soft:#FDEBF0}
+body[data-v=combos]{--base:#4F218F;--ink:#391466;--soft:#F0E8FF}
+.legs{list-style:none;margin:8px 0 0;padding:0}
+.legs li{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:8px 0;border-top:1.5px solid var(--line)}
+.legs li:first-child{border-top:0;padding-top:2px}
+.legs b{font:700 17px/1.25 var(--body)}.legs span{grid-column:1;color:var(--mute);font-size:14px;line-height:1.3}
+.legs em{grid-row:1/3;grid-column:2;align-self:center;font:800 20px/1 var(--body);font-stretch:80%;font-style:normal}
+.mm{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:14px 16px;border-top:1.5px solid var(--line)}
+.mm:first-child{border-top:0}.mm b{font-weight:700;font-size:16px;line-height:1.3}.mm small{display:block;color:var(--mute);font-size:14px;line-height:1.35;margin-top:3px}
+.mm .num{text-align:right;font-size:14px;color:var(--mute);line-height:1.35}.mm .num b{display:block;color:var(--ink);font:800 21px/1.1 var(--body);font-stretch:80%}
+.go{display:block;width:100%;margin:12px 0 0;padding:14px;border:0;border-radius:14px;background:var(--light);color:#1d1d1d;font:700 16px var(--body);cursor:pointer}
 body[data-v=learn]{--base:#8A3810;--ink:#4A1A05;--soft:#FFF0E0}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -336,13 +346,14 @@ footer summary{cursor:pointer;padding:6px 0}
 </style>
 </head>
 <body data-v="play">
-<div class="bg" data-p="play"></div><div class="bg" data-p="statpicks"></div><div class="bg" data-p="boost"></div><div class="bg" data-p="learn"></div>
+<div class="bg" data-p="play"></div><div class="bg" data-p="statpicks"></div><div class="bg" data-p="combos"></div><div class="bg" data-p="boost"></div><div class="bg" data-p="learn"></div>
 <header>
   <div class="top"><p class="brand">ValueBet</p>
     <nav aria-label="Onglets">
       <button data-v="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="10.5" r="7.5"/><path d="m12 7.2 3 2.2-1.1 3.5h-3.8L9 9.4z" fill="currentColor"/><path d="M5 21.5h14"/></svg><span>À jouer</span><span class="n" id="n-play">–</span></button>
       <button data-v="statpicks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M12 5v14M2.5 9.5H6v5H2.5M21.5 9.5H18v5h3.5"/><circle cx="12" cy="12" r="2.6"/></svg><span>Stats</span><span class="n" id="n-statpicks">–</span></button>
-      <button data-v="boost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5c.6 3.6 5.5 5.6 5.5 11a5.5 5.5 0 0 1-11 0c0-2 .9-3.4 2-4.5.2 1.6.9 2.4 1.8 2.8C9.900 8.500 10.500 5 12 2.500Z"/><path d="M9 21.500h6"/></svg><span>Cotes boostées</span><span class="n" id="n-boost">–</span></button>
+      <button data-v="combos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="18" height="17" rx="2.5"/><path d="M7 8.5h7M7 12h10M7 15.5h5"/><path d="M17 8.5h0"/></svg><span>Combinés</span><span class="n" id="n-combos">–</span></button>
+      <button data-v="boost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5c.6 3.6 5.5 5.6 5.5 11a5.5 5.5 0 0 1-11 0c0-2 .9-3.4 2-4.5.2 1.6.9 2.4 1.8 2.8C9.900 8.500 10.500 5 12 2.500Z"/><path d="M9 21.500h6"/></svg><span>Boosts</span><span class="n" id="n-boost">–</span></button>
       <button data-v="learn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V11a9 9 0 0 1 18 0v10"/><path d="M8 21v-8.500a4 4 0 0 1 8 0V21M2 21h20"/></svg><span>Progrès</span></button>
     </nav>
     <button class="bell" id="bell" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button></div>
@@ -359,7 +370,7 @@ const spct = (x,d=1) => x==null ? "–" : (x>0?"+":"")+(x*100).toFixed(d).replac
 const dt = s => new Date(s.endsWith("Z")?s:s+"Z");
 const when = s => { const d=dt(s); return d.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})+", "+d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); };
 const ago = s => { const m=Math.round((Date.now()-dt(s))/60000); return m<1?"à l'instant":m<60?`il y a ${m} min`:`il y a ${Math.round(m/60)} h`; };
-const VIEWS=["play","statpicks","boost","learn"];
+const VIEWS=["play","statpicks","combos","boost","learn"];
 const OLD={om:"learn",errors:"boost",stats:"play"}, fromHash=()=>{ const v=location.hash.slice(1); return OLD[v]||(VIEWS.includes(v)?v:null); };      // anciens onglets
 let DATA=null, view=fromHash() || (()=>{try{const v=localStorage.getItem("v");return OLD[v]||(VIEWS.includes(v)?v:"play")}catch(e){return "play"}})();      // onglet supprimé : retour à « À jouer »
 let showPanel=false;
@@ -464,6 +475,26 @@ function notifsBlock(){
 if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e=>{
   if(e.data && e.data.type==="notif") readLocalNotifs().then(()=>{ if(DATA && !locked) render(); });
 });
+// ------------------------------------------------------------ combinés et My Match
+function comboBlock(){
+  const C=DATA.combines||[], M=DATA.mymatch||[];
+  let h="";
+  if(!C.length) h+=`<div class="empty"><h2>Pas de combiné intéressant pour l'instant</h2><p>Il faut au moins deux paris sûrs, sur deux matchs différents, chez le même bookmaker. Sinon, un combiné ne fait que multiplier la marge du bookmaker.</p></div>`;
+  h+=C.map(c=>{ const n=c.legs.length, eur = bankroll ? `<b>${num(c.stake_pct*bankroll)} €</b> sur ${num(bankroll,0)} €` : "Indique ta bankroll dans « À jouer » pour voir la mise en euros";
+    return `<article class="slip" tabindex="0">
+      <div class="face"><div><div class="when">${c.big?"Grosse cote : combiné":"Combiné"} de ${n} sélections chez ${esc(c.book_name)}<br>à placer avant ${when(c.first_start)}</div>
+        <ol class="legs">${c.legs.map(l=>`<li><b>${esc(frLabel(l.label))}</b><span>${esc(l.match)}, ${when(l.start)}</span><em>${num(l.odds)}</em></li>`).join("")}</ol></div>
+        <div class="odd"><b>${num(c.odds)}</b>${bk(c.book_name)}</div></div>
+      <div class="perf"></div>
+      <div class="stub"><div class="stake">${num(c.stake_pct*100,1)}<small> %</small></div><div class="eur">de ta bankroll<br>${eur}</div>
+        <div class="facts"><span>Chance de passer <b>${pct(c.prob)}</b></span><span>Avantage prudent <b>${spct(c.value_low)}</b></span><span>Pas sous <b>${num(c.min_odds)}</b></span><span>Selon Pinnacle <b>${c.pinnacle_value!=null?spct(c.pinnacle_value):"–"}</b></span></div></div>
+      <div class="why"><div>Chaque sélection est un pari sûr de l'onglet Stats, sur un match différent. Chance selon nos stats : ${pct(c.prob)}, ${pct(c.prob_low)} en supposant qu'elles se trompent un peu. Si la cote totale descend sous ${num(c.min_odds)}, ne le joue plus.</div>
+        <div>${c.legs.map(l=>`${esc(frLabel(l.label))} : chance ${pct(l.prob)}${l.pinnacle?`, Pinnacle ${pct(l.pinnacle)}`:""}`).join(". ")}.</div></div></article>`; }).join("");
+  h+=`<h2 class="sec">My Match à vérifier dans l'appli</h2><p class="note">Plusieurs paris sur un même match. Les bookmakers calculent leur cote à la demande, je ne peux pas la lire : compose-le dans l'appli, et joue-le seulement si la cote affichée atteint le minimum indiqué.</p>`;
+  h+= M.length ? `<div class="list">${M.map(x=>`<div class="mm"><div><b>${esc(x.label)}</b><small>${esc(x.match)}, ${when(x.start)}. Chance ${pct(x.prob)}, cote juste ${num(x.fair)}${x.offer?`. ${esc(x.offer.book_name)} le vend à ${num(x.offer.odds)} : ${x.offer.good?"bon pari":"trop juste"}`:""}</small></div><div class="num">joue-le à<b>${num(x.min_odds)}</b>ou plus</div></div>`).join("")}</div>`
+    : `<div class="empty slim"><p>Pas de match du jour à chiffrer pour l'instant.</p></div>`;
+  return h+`<button class="go" id="mm-tool">Évaluer un autre My Match</button><p class="note">Ouvre l'outil de l'onglet Cotes boostées : compose ton pari, entre la cote affichée, il te dit s'il vaut le coup.</p>`;
+}
 function tryBlock(){       // petite mise : avantage selon nos stats, non contredit par Pinnacle, pas confirmé par le marché
   const T=DATA.tenter||[], S=DATA.tenter_bilan||{};
   const rec = S.réglés ? ` Déjà ${plural(S.réglés,"pari")} réglé${S.réglés>1?"s":""} : ${S.gagnés} gagné${S.gagnés>1?"s":""}, rendement ${spct(S.rendement)}.` : " Aucun encore réglé.";
@@ -530,10 +561,12 @@ const LEAD = {
   statpicks:()=>`<p class="lead">Les paris les plus intéressants ${dayWord()}, de tous types, d'après les statistiques des équipes et des joueurs, du meilleur au moins bon.</p>`+hint("Comment lire ce classement","Les paris sûrs viennent d'abord : leur avantage tient même si nos statistiques se trompent un peu. Viennent ensuite les paris « moins sûrs » : nos stats y voient un avantage, mais trop faible pour en être certain. Aucun pari que nos stats jugent perdant n'est montré. 5 paris au plus par match et 8 par type. Étiquette rouge : Pinnacle, plus précis que nos stats, n'est pas d'accord. « À jouer » reste la référence pour miser."),
   players:()=>`<p class="lead">Buteurs et décisifs ${dayWord()} : la chance de chaque joueur d'après sa saison, comparée aux cotes de Betclic, Winamax et Unibet.</p>`,
   boost:()=>`<p class="lead">Chaque cote boostée d'Unibet et de Winamax, jugée pour toi : à jouer ou à éviter, et avec quelle mise.</p>`+hint("Comment elles sont jugées","Winamax est suivi en direct et Unibet toutes les 2 minutes. ValueBet calcule la vraie chance du pari et la compare à la cote. Pour les autres sports et championnats, il part de la cote normale du bookmaker, sa marge retirée. Un boost reste souvent moins bon que sa vraie valeur."),
-  learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Voici chaque pari proposé, et s'il est passé ou non.</p>`
+  learn:()=>`<p class="lead">Est-ce que ValueBet voit juste ? Voici chaque pari proposé, et s'il est passé ou non.</p>`,
+  combos:()=>`<p class="lead">Les combinés les plus intéressants ${dayWord()}, faits avec les paris sûrs de l'onglet Stats.</p>`+hint("Comment ils sont choisis",
+    "Un combiné multiplie les cotes, mais aussi la marge du bookmaker : il ne vaut le coup que si chaque sélection a un avantage. Chaque sélection vient donc des paris « sûrs » de Stats (sur 240 paris réglés, ils ont rapporté +37 % à mise égale, les autres ont perdu 22 %), une par match, toutes chez le même bookmaker. Les combinés sont classés sur ce qu'ils font gagner à ta bankroll à long terme : le gain espéré pesé contre le risque de tout perdre. C'est pour ça qu'ils ont souvent 2 ou 3 sélections. Mise : un quart de la mise de Kelly, 1 % de ta bankroll au plus.")
 };
 
-const TITLE = {play:"À jouer", statpicks:"Stats", boost:"Cotes boostées", learn:"Progrès"};
+const TITLE = {play:"À jouer", statpicks:"Stats", combos:"Combinés", boost:"Cotes boostées", learn:"Progrès"};
 const wide = matchMedia("(min-width:760px)"), poster = v => `url(fond-${v}${wide.matches?"":"-m"}.webp)`;
 let painted="";
 let locked=false, sealed=false, box=null;      // verrou : voir plus bas
@@ -555,6 +588,7 @@ function render(){
   if(view==="learn"){ h += learnTabs(); }
   else if(view==="statpicks"){ h += statBlock(); }
   else if(view==="boost"){ h += boostBlock(); }
+  else if(view==="combos"){ h += LEAD.combos() + comboBlock(); }
   else {
     const list = DATA[view]||[], bl = [];          // les cotes boostées restent dans leur onglet
     h += LEAD[view]();
@@ -576,6 +610,7 @@ function render(){
   document.querySelectorAll("details.fold").forEach(d=>d.ontoggle=()=>{ OPEN[d.dataset.k]=d.open; });
   document.querySelectorAll("#main .seg button[data-o]").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
   document.querySelectorAll("[data-pd]").forEach(x=>x.onclick=()=>{ pastDay=x.dataset.pd; render(); });
+  const mt=$("#mm-tool"); if(mt) mt.onclick=()=>{ toolOpen=true; view="boost"; try{localStorage.setItem("v",view)}catch(e){}; history.replaceState(null,"","#boost"); render(); setTimeout(()=>{ const m=$("#manual"); if(m) m.scrollIntoView({behavior:"smooth"}); },50); };
   const ps=$("#pstake"); if(ps) ps.onchange=()=>{ STAKE=Math.max(0.5,+ps.value||5); try{localStorage.setItem("pstake",STAKE)}catch(e){}; render(); };
   document.querySelectorAll(".slip,.row:not(.mb):not(.pt),.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===el){ e.preventDefault(); t(); } }; });
   const b=$("#bkr"); if(b) b.onchange=()=>{ setBank(+b.value||0); render(); };
@@ -1186,6 +1221,7 @@ function show(){
   $("#upd").textContent = `Mis à jour ${ago(DATA.generated_at)}${c?`, cotes relevées ${ago(c)}`:""}`;
   $("#n-play").textContent = (DATA.play||[]).length + (DATA.tenter||[]).filter(c=>c.still!==false).length;
   $("#n-boost").textContent = (DATA.boosts||[]).filter(b=>b.verdict!=="non analysé").length;
+  $("#n-combos").textContent = (DATA.combines||[]).length;
   $("#n-statpicks").textContent = (DATA.top || (DATA.statpicks||[]).filter(c=>!c.wild)).length;
   if(!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#boost,.filt,#sync"))) render();      // ne pas effacer une saisie
   if(pushState==="inconnu") refreshPush().then(()=>{ if(pushState!=="actif" && !LS("panelSeen")){ showPanel=true; LS("panelSeen","1"); render(); } }).catch(()=>{});
