@@ -101,9 +101,11 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
     return out + _choose(wild, 15, MAX_WILD_PER_MATCH)      # écarts > 35 % : liste à part, suivie pour vérification
 
 
-def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_ref=None, per_book: bool = False) -> list[dict]:
+def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_ref=None, per_book: bool = False,
+               max_age_h: float = MAX_AGE_H) -> list[dict]:
     """Tous les paris des matchs du jour avec un avantage selon nos statistiques (chance, chance prudente, « sûr »),
-    à la meilleure cote, ou à la cote de chaque bookmaker si `per_book` (combinés)."""
+    à la meilleure cote, ou à la cote de chaque bookmaker si `per_book` (combinés, avec `max_age_h` pour les matchs
+    des jours suivants)."""
     best = {}
     for q in quotes:
         if q.book not in TARGETS or q.odds <= 1.05 or q.odds > MAX_ODDS:
@@ -113,7 +115,7 @@ def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sh
         if e is None or mp is None or e["start"] <= now + timedelta(minutes=5):
             continue
         try:
-            if now - datetime.fromisoformat(q.fetched_at) > timedelta(hours=MAX_AGE_H):
+            if now - datetime.fromisoformat(q.fetched_at) > timedelta(hours=max_age_h):
                 continue
         except (TypeError, ValueError):
             continue

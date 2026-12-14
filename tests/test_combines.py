@@ -53,3 +53,64 @@ def test_combos_are_recorded_and_settled(tmp_path):
     assert combines.settle(con, {"A": (2, 0, 1, 0), "B": (1, 1, 0, 0)}, NOW) == 1
     r = db.rows(con, "SELECT result, payout FROM c_combos")[0]
     assert r["result"] == 0.0 and r["payout"] == 0.0
+
+
+# ------------------------------------------------------------------ version 2 (14 décembre, soir)
+def _mp(lh=1.6, la=1.0, share=0.45):
+    from valuebet.oddsmaker.markets import MatchProbs
+    from valuebet.oddsmaker.model import half_matrix
+    r1, r2 = (lh * share, la * share), (lh * (1 - share), la * (1 - share))
+    return MatchProbs(half_matrix(*r1, 0.0), half_matrix(*r2, 0.0), r1, r2)
+
+
+def test_horizon_takes_the_next_three_match_days_within_a_week():
+    ev = {k: {"home": k, "away": "X", "league": "soccer_epl", "start": NOW + timedelta(days=d, hours=8)} for k, d in
+          (("lun", 0), ("ven", 4), ("sam", 5), ("dim", 6), ("loin", 9))}
+    ev["fini"] = {"home": "f", "away": "X", "league": "soccer_epl", "start": NOW - timedelta(hours=1)}
+    assert set(combines.horizon(ev, NOW)) == {"lun", "ven", "sam"}
+
+
+def test_joint_chance_of_bets_on_one_match_matches_the_score_grid():
+    mp = _mp()
+    home = {"market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "HOME"}
+    over = {"market": "OVER_UNDER", "period": "FULL_TIME", "line": "2.5", "outcome": "OVER"}
+    ht = {"market": "MATCH_RESULT", "period": "FIRST_HALF", "line": "", "outcome": "HOME"}
+    ft = mp.ft
+    direct = sum(ft[i, j] for i in range(ft.shape[0]) for j in range(ft.shape[1]) if i > j and i + j >= 3)
+    assert abs(combines.joint(mp, [home, over]) - direct) < 1e-6
+    assert abs(combines.joint(mp, [home]) - mp.prob("MATCH_RESULT", "FULL_TIME", "", "HOME")) < 1e-6
+    both = combines.joint(mp, [home, ht])            # gagne la 1re mi-temps et le match : bien plus que le produit
+    assert both > mp.prob("MATCH_RESULT", "FULL_TIME", "", "HOME") * mp.prob("MATCH_RESULT", "FIRST_HALF", "", "HOME") * 1.2
+
+
+def _sl(ev, label, market, outcome, line="", odds=2.2, p=0.5, low=0.48, book="betclic", period="FULL_TIME"):
+    c = leg(ev, book=book, odds=odds, p=p, low=low, label=label)
+    c.update(market=market, outcome=outcome, line=line, period=period)
+    return c
+
+
+def test_mymatch_from_sure_stats_bets_uses_the_true_joint_chance():
+    mp = _mp()
+    ev = {"m1": {"home": "Lens", "away": "Nice", "league": "soccer_france_ligue_one", "start": NOW + timedelta(hours=8)}}
+    ph, po = mp.prob("MATCH_RESULT", "FULL_TIME", "", "HOME"), mp.prob("OVER_UNDER", "FULL_TIME", "2.5", "OVER")
+    cands = [_sl("m1", "Lens", "MATCH_RESULT", "HOME", odds=round(1.12 / ph, 2), p=ph, low=ph - 0.02),
+             _sl("m1", "Plus de 2,5 buts", "OVER_UNDER", "OVER", "2.5", odds=round(1.12 / po, 2), p=po, low=po - 0.02),
+             _sl("m1", "Plus de 1,5 buts", "OVER_UNDER", "OVER", "1.5", odds=1.6, p=0.7, low=0.68),          # même type que +2,5 : jamais ensemble
+             _sl("m1", "Handicap", "ASIAN_HANDICAP", "HOME", "-1.0", odds=3.0, p=0.4, low=0.38)]           # pas dans les My Match
+    out = combines.stats_mymatch(cands, ev, {"m1": mp}, NOW)
+    assert out and out[0]["from_stats"] and out[0]["book"] == "betclic"
+    x = next(x for x in out if {l["label"] for l in x["legs"]} == {"Lens", "Plus de 2,5 buts"})
+    assert abs(x["prob"] - combines.joint(mp, cands[:2])) < 1e-3 and x["lift"] > 1.0 and x["min_odds"] > x["fair"]
+    assert all("Handicap" not in x["label"] and not {"Plus de 1,5 buts", "Plus de 2,5 buts"} <= {l["label"] for l in x["legs"]} for x in out)
+    json.dumps(out)
+
+
+def test_combos_stay_varied_and_show_leg_checks_and_other_books():
+    cands = [leg(e, label=l, odds=2.0 + i / 50, p=0.56, low=0.54) for e in "AB" for i, l in enumerate(("Résultat : 1", "Plus de 2,5", "Les deux marquent", "Double chance"))]
+    cands += [leg("A", book="winamax", odds=1.95, label="Double chance"), leg("B", book="winamax", odds=1.98, label="Double chance")]
+    out = combines.build(cands, NOW)
+    assert 0 < len(out) <= combines.SAME_SET              # toujours les 2 mêmes matchs : 2 combinés au plus
+    for c in out:
+        assert all(l["min_odds"] > 1.0 and l["min_odds"] <= l["odds"] for l in c["legs"])
+    first = next(c for c in out if {l["label"] for l in c["legs"]} == {"Double chance"})      # la meilleure cote de chaque match
+    assert first["also"] and first["also"][0]["book"] == "winamax" and abs(first["also"][0]["odds"] - 1.95 * 1.98) < 0.01
