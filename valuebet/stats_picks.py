@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from .board_engine import SHARP, TARGETS
+from .learning import UNSETTLEABLE
 from .oddsmaker.tracker import group
 
 MAX_ODDS = 15.0
@@ -102,6 +103,8 @@ def picks(quotes: list, events: dict, mps: dict, applier, now: datetime, sharp_r
             if now - datetime.fromisoformat(q.fetched_at) > timedelta(hours=MAX_AGE_H):
                 continue
         except (TypeError, ValueError):
+            continue
+        if q.market in UNSETTLEABLE:          # ordre des buts inconnu : pari impossible à vérifier, jamais proposé
             continue
         k = q.sel
         if k not in best or q.odds > best[k].odds:

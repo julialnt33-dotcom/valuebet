@@ -469,7 +469,8 @@ def playable_boosts(con, now: datetime) -> list[dict]:
     day0 = datetime.now(_paris()).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None).isoformat()
     used = sum(r["stake_pct"] or 0 for t in ("c_picks WHERE notified=1 AND created_at", "c_boosts WHERE notified=1 AND first_at")
                for r in db.rows(con, f"SELECT stake_pct FROM {t} >= ?", (day0,)))
-    good = [r for r in boosts.active(con, now) if r["verdict"] == "jouer" and r["start"]]
+    good = [r for r in boosts.active(con, now) if r["verdict"] == "jouer" and r["start"]
+            and (not boosts.NEEDS_MATCH or (r["legs"] or "[]") != "[]")]     # seulement si le résultat pourra être vérifié
     out = [r for r in good if r["notified"]]
     for r in sorted((r for r in good if not r["notified"]), key=lambda r: -r["stake_pct"]):
         if used + r["stake_pct"] <= 0.10:
@@ -895,6 +896,24 @@ def _oa_score(con, e, every_h: int = 6) -> tuple | None:
     return None
 
 
+def reopen_unverified(con, now: datetime) -> int:
+    """Une fois, le 14 décembre : remet en attente les paris des 10 derniers jours classés « non vérifiables » à tort
+    (handicaps et écarts de buts sans score de mi-temps, mi-temps pas encore publiée). Les paris sur des matchs hors
+    championnat (`membres.purge`) le restent : leur résultat est introuvable."""
+    since, n = (now - timedelta(days=10)).isoformat(), 0
+    n += con.execute("UPDATE c_statpicks SET settled_at=NULL WHERE result IS NULL AND settled_at IS NOT NULL AND start >= ?", (since,)).rowcount
+    cache = {}
+    for p in db.rows(con, "SELECT c_picks.id, c_events.league, c_events.home, c_events.away FROM c_picks JOIN c_events ON c_events.id = c_picks.event"
+                          " WHERE c_picks.result = 'non vérifiable' AND c_picks.start >= ?", (since,)):
+        if p["league"] not in cache:
+            cache[p["league"]] = membres.teams(con, p["league"], now)
+        T = cache[p["league"]]
+        if T is None or membres.belongs(p, T):     # liste d'équipes inconnue (coupes) : `purge` n'a rien classé
+            n += con.execute("UPDATE c_picks SET result=NULL, settled_at=NULL, profit_pct=NULL WHERE id=?", (p["id"],)).rowcount
+    con.commit()
+    return n
+
+
 def settle(con, scores: dict) -> int:
     """Règle les paris conseillés terminés quand le pari se déduit du score (final ou mi-temps)."""
     n = 0
@@ -906,6 +925,9 @@ def settle(con, scores: dict) -> int:
                 con.execute("UPDATE c_picks SET result='non vérifiable', settled_at=? WHERE id=?", (utcnow().isoformat(), p["id"]))
             continue
         r = learning.outcome_result(p["market"], p["period"] or "FULL_TIME", p["line"] or "", p["outcome"] or "", sc)
+        if r is None and learning.needs_halves(p["market"], p["period"]) and (len(sc) < 4 or sc[2] is None) \
+                and datetime.fromisoformat(p["start"]) > utcnow() - timedelta(days=10):
+            continue                    # score de mi-temps pas encore publié : on attend
         if r is None:
             res, profit = "non vérifiable", None
         elif r == 1.0:
@@ -1120,7 +1142,9 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
     for d, L in list(days.items()) + list(old.items()):
         for k, (x, _) in enumerate(sorted(L, key=lambda y: y[1]), 1):
             out.append({**x, "k": k})                                # place dans le classement du jour
-    return sorted(out, key=lambda x: x["d"], reverse=True)
+    # demande de l'utilisateur (14 décembre) : seulement les paris qu'on peut vérifier, et pas les « écarts énormes »
+    # (hors du Top de Stats) ; les paris impossibles à vérifier ne sont plus proposés
+    return sorted((x for x in out if not x.get("nv") and x.get("s") != "écarts énormes"), key=lambda x: x["d"], reverse=True)
 
 
 def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, vapid_pub: str | None = None,
@@ -1289,6 +1313,12 @@ def run(out: Path, live: dict | None = None) -> dict:
     except Exception:
         log.exception("Contrôle des championnats en échec")
     # 5. apprentissage : clôture et règlement des pronostics suivis, puis ce qui en est tiré
+    try:
+        if not db.kv_get(con, "reouverture_nv_1"):
+            status["étapes"]["paris non vérifiables réexaminés"] = reopen_unverified(con, utcnow())
+            db.kv_set(con, "reouverture_nv_1", utcnow().isoformat())
+    except Exception:
+        log.exception("Réexamen des paris non vérifiables en échec")
     learning.close(con, utcnow())
     pending = {r["event"] for r in db.rows(
         con, "SELECT event FROM c_track WHERE settled_at IS NULL AND start < ? UNION SELECT event FROM c_picks"
@@ -1376,7 +1406,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         log.exception("Fiches équipes en échec")
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
-    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE]
+    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE]
     # onglet Stats : une vingtaine de paris des matchs du jour, équipes et joueurs ensemble
     res["top"] = stats_picks.top(res.get("statpicks") or [], res.get("joueurs") or [])
     try:

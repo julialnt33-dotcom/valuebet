@@ -135,7 +135,7 @@ def test_full_cycle_judged_notified_once_and_settled(tmp_path, monkeypatch):
     n = boosts.update(con, b, EV, q, {}, {"e1": Imp()}, NOW)
     assert n == {"lus": 3, "analysés": 2, "à jouer": 1}
     out = boosts.export(con, NOW)
-    assert [x["verdict"] for x in out] == ["jouer", "éviter", "non analysé"]
+    assert [x["verdict"] for x in out] == ["jouer", "éviter"]                       # « Benevento gagne » : match inconnu, invérifiable
     assert out[0]["stake_pct"] > 0.01 and out[0]["max"] == 25
     assert out[1]["others"] == {"Betclic": 2.68} and out[1]["old"] == 2.5          # une cote normale ailleurs bat le boost
     json.dumps(out)
@@ -145,7 +145,7 @@ def test_full_cycle_judged_notified_once_and_settled(tmp_path, monkeypatch):
     play = cloud.playable_boosts(con, NOW)
     assert cloud.notify_boosts(con, play) == 1 and cloud.notify_boosts(con, cloud.playable_boosts(con, NOW)) == 0
     assert len(cloud.playable_boosts(con, NOW)) == 1                                  # reste dans « À jouer » après la notification
-    assert [x["play"] for x in boosts.export(con, NOW, {r["id"] for r in play})] == [True, False, False]
+    assert [x["play"] for x in boosts.export(con, NOW, {r["id"] for r in play})] == [True, False]
     con.execute("UPDATE c_boosts SET notified=0, stake_pct=0.11 WHERE verdict='jouer'")
     assert cloud.playable_boosts(con, NOW) == []                                      # plafond de 10 % par jour
     assert "Unibet" in sent[0][0] and "25 € au plus" in sent[0][1]

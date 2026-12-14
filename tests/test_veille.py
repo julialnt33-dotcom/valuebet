@@ -118,7 +118,14 @@ def nba(odds, old, book="winamax"):
     return {"book": book, "title": "NBA", "text": "Boston gagne par au moins 5 points d'écart", "odds": odds, "old": old, "max": 20, "start": start}
 
 
-def test_any_sport_is_judged_from_the_old_price(site):
+def test_unverifiable_boosts_are_not_proposed(site):
+    out, sent = site                                   # autre sport : résultat invérifiable, ni affiché ni notifié
+    cloud.quick_boosts(out, {"winamax": [nba(3.9, 2.21)]})
+    assert json.loads((out / "data.json").read_text())["boosts"] == [] and sent == []
+
+
+def test_any_sport_is_judged_from_the_old_price(site, monkeypatch):
+    monkeypatch.setattr(boosts, "NEEDS_MATCH", False)     # jugement sur l'ancienne cote, toujours calculé (gardé pour plus tard)
     out, sent = site
     page = lambda: json.loads((out / "data.json").read_text())["boosts"][0]
     cloud.quick_boosts(out, {"winamax": [nba(2.65, 2.21)]})
@@ -133,6 +140,7 @@ def test_any_sport_is_judged_from_the_old_price(site):
 
 
 def test_one_warning_when_a_good_boost_is_cut_or_removed(site, monkeypatch):
+    monkeypatch.setattr(boosts, "NEEDS_MATCH", False)     # avertissements testés avec un boost d'un autre sport
     out, sent = site
     monkeypatch.setattr(cloud, "GONE_S", 0)
     cloud.quick_boosts(out, {"winamax": [nba(3.9, 2.21)]})

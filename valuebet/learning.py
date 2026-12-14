@@ -196,6 +196,15 @@ def close(con, now: datetime) -> int:
     return n
 
 
+# Ordre des buts inconnu (seuls les scores sont publiés) : souvent impossible à régler, donc jamais proposé.
+UNSETTLEABLE = ("FIRST_TEAM_TO_SCORE", "LAST_TEAM_TO_SCORE")
+
+
+def needs_halves(market: str, period: str) -> bool:
+    """Pari qui se règle avec le score de chaque mi-temps (et pas seulement le score final)."""
+    return (period or "FULL_TIME") != "FULL_TIME" or any(k in (market or "") for k in ("HALF", "HALVES", "FIRST_TEAM", "LAST_TEAM"))
+
+
 def outcome_result(market: str, period: str, line: str, outcome: str, sc: tuple) -> float | None:
     """1 gagné, 0 perdu, 0,5 remboursé, None si le pari ne se déduit pas du score."""
     r = _outcome_basic(market, period, line, outcome, sc)
@@ -203,6 +212,10 @@ def outcome_result(market: str, period: str, line: str, outcome: str, sc: tuple)
         # paris de déroulé (mi-temps/fin de match, 1re équipe à marquer, handicaps…) : règlement d'OddsMaker
         from .oddsmaker.tracker import result
         r = result(market, period, line, outcome, {"fh": sc[0], "fa": sc[1], "hh": sc[2], "ha": sc[3]})
+    elif r is None and sc and sc[0] is not None and not needs_halves(market, period):
+        # score final seul (The Odds API, football-data.org) : handicaps, écart de buts… se règlent sans la mi-temps
+        from .oddsmaker.tracker import result
+        r = result(market, "FULL_TIME", line, outcome, {"fh": sc[0], "fa": sc[1], "hh": sc[0], "ha": sc[1]})
     return r
 
 

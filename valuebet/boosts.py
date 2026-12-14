@@ -702,12 +702,19 @@ def active(con, now: datetime) -> list[dict]:
                    ((now - timedelta(hours=2)).isoformat(), now.isoformat()))
 
 
+# Demande de l'utilisateur (14 décembre) : ne proposer que des paris dont on peut vérifier le résultat. Une cote boostée
+# sans match de football reconnu (autre sport, pari pas compris) n'est plus affichée ni notifiée.
+NEEDS_MATCH = True
+
+
 def export(con, now: datetime, play: set = frozenset()) -> list[dict]:
     """`play` : boosts également affichés dans l'onglet « À jouer »."""
     order = {"jouer": 0, "vérifier": 1, "juste": 2, "éviter": 3, "non analysé": 4}
     out = []
     for r in active(con, now):
         legs = json.loads(r["legs"] or "[]")
+        if NEEDS_MATCH and not legs:    # autre sport, match non reconnu : résultat invérifiable, donc pas proposée
+            continue
         out.append({**{k: r[k] for k in ("id", "book", "title", "text", "odds", "old", "start", "why", "prob", "prob_low", "value",
                                          "value_low", "stake_pct", "verdict", "seen_at")},
                     "play": r["id"] in play, "max": r["max_stake"], "book_name": NAMES.get(r["book"], r["book"]), "n_matchs": len(legs),

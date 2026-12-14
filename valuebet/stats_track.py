@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import db
-from .learning import outcome_result
+from .learning import needs_halves, outcome_result
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_statpicks (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, label TEXT, book TEXT,
@@ -73,9 +73,11 @@ def settle(con, scores: dict, now: datetime) -> int:
             if datetime.fromisoformat(r["start"]) < now - timedelta(days=10):
                 con.execute("UPDATE c_statpicks SET settled_at=? WHERE id=?", (now.isoformat(), r["id"]))
             continue
-        con.execute("UPDATE c_statpicks SET result=?, settled_at=? WHERE id=?",
-                    (outcome_result(r["market"], r["period"] or "FULL_TIME", r["line"] or "", r["outcome"] or "", sc),
-                     now.isoformat(), r["id"]))
+        res = outcome_result(r["market"], r["period"] or "FULL_TIME", r["line"] or "", r["outcome"] or "", sc)
+        if res is None and needs_halves(r["market"], r["period"]) and (len(sc) < 4 or sc[2] is None) \
+                and datetime.fromisoformat(r["start"]) > now - timedelta(days=10):
+            continue                    # score de mi-temps pas encore publié (football-data.co.uk) : on attend
+        con.execute("UPDATE c_statpicks SET result=?, settled_at=? WHERE id=?", (res, now.isoformat(), r["id"]))
         n += 1
     return n
 
