@@ -223,10 +223,98 @@ def today(con, now: datetime) -> list[str]:
             f"À jouer : {len(play)} | À tenter : {len(tries)} | cotes boostées en cours : {len(res.get('boosts') or [])}", *combo_lines]
 
 
+def combo_diag(con, now: datetime) -> list[str]:
+    """Combinés : sélections sûres et combinés possibles selon l'horizon (jours de match) et l'âge maximal des cotes (totaux seulement)."""
+    from zoneinfo import ZoneInfo
+    from valuebet import board_engine, combines, implied, learning, membres, stats_picks
+    from valuebet.oddsmaker import service as om, stretch as om_stretch, tracker as om_tracker
+    out = []
+    if "c_statpicks" in _tables(con):           # historique : jours avec au moins 2 paris sûrs sur 2 matchs différents
+        rows = db.rows(con, "SELECT * FROM c_statpicks WHERE wild = 0 AND start >= ?", ((now - timedelta(days=30)).isoformat(),))
+        per = defaultdict(lambda: defaultdict(set))
+        for r in rows:
+            try:
+                if r["prob"] and cloud._team_low(r)[2]:
+                    d = datetime.fromisoformat(r["start"]).replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Paris")).date().isoformat()
+                    per[d][r["book"]].add(r["event"])
+            except Exception:
+                pass
+        days = sorted({datetime.fromisoformat(r["start"]).replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Paris")).date().isoformat() for r in rows})
+        out.append("historique, matchs avec un pari sûr par jour et par bookmaker : " +
+                   " ; ".join(f"{d} {dict((b, len(v)) for b, v in per[d].items()) or '{}'}" for d in days))
+        # combinés du jour même réglés : toutes les paires de paris sûrs d'un même jour chez un même bookmaker
+        sol = [r for r in rows if r["result"] is not None and r["prob"] and cloud._team_low(r)[2]]
+        by = defaultdict(list)
+        for r in sol:
+            d = datetime.fromisoformat(r["start"]).replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Paris")).date().isoformat()
+            by[(d, r["book"])].append(r)
+        import itertools, math
+        for n in (2, 3):
+            st, ret, prev, won = 0, 0.0, 0.0, 0
+            for L in by.values():
+                for legs in itertools.combinations(L, n):
+                    if len({r["event"] for r in legs}) < n:
+                        continue
+                    st += 1
+                    res = [r["result"] for r in legs]
+                    pay = 0.0 if any(x == 0 for x in res) else math.prod(r["odds"] if x == 1 else 1.0 for r, x in zip(legs, res))
+                    ret += pay - 1
+                    won += pay > 0
+                    prev += math.prod(r["prob"] for r in legs)
+            out.append(f"combinés de {n} paris sûrs réglés (même jour, même bookmaker) : {st}, passés {won}, prévus {prev:.1f}, rendement {ret / st * 100 if st else 0:+.1f} %")
+    cloud.notify = lambda *a, **k: False
+    idx = cloud.load_index(con)
+    res = cloud.compute(con, idx, learning.Learner(db.kv_get(con, "c_learning")))
+    om_events, om_mps, om_quotes, om_imps = res.pop("_om")
+    nv_ps = board_engine.no_vig([q for q in om_quotes if q.book == board_engine.SHARP])
+    sharp_ev = defaultdict(dict)
+    for sel, b in nv_ps.items():
+        sharp_ev[sel[0]][sel[1:]] = b[board_engine.SHARP]
+
+    def sharp_ref(sel):
+        p = nv_ps.get(sel, {}).get(board_engine.SHARP)
+        if p is None and sharp_ev.get(sel[0]):
+            p = implied.derived((om_imps or {}).get(sel[0]), sharp_ev[sel[0]], *sel[1:])
+        return p
+    stat_mps = om_stretch.apply(con, om_events, float((db.kv_get(con, "om_stretch") or {}).get("s") or 0.0), om_mps)
+    app = om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS)
+    paris = ZoneInfo("Europe/Paris")
+    day = lambda d: d.replace(tzinfo=timezone.utc).astimezone(paris).date()
+    left = {k: e for k, e in om_events.items() if e["start"] > now + timedelta(minutes=5)}
+    dl = sorted({day(e["start"]) for e in left.values()})
+    out.append("matchs à venir par jour : " + " ; ".join(f"{d} {sum(1 for e in left.values() if day(e['start']) == d)} (avec stats {sum(1 for k, e in left.items() if day(e['start']) == d and k in stat_mps)})" for d in dl[:6]))
+    # âge des cotes des bookmakers français par jour de match
+    for d in dl[:4]:
+        ages = defaultdict(list)
+        for q in om_quotes:
+            e = left.get(q.event)
+            if e and day(e["start"]) == d and q.book in board_engine.TARGETS:
+                try:
+                    ages[q.book].append((now - datetime.fromisoformat(q.fetched_at)).total_seconds() / 3600)
+                except Exception:
+                    pass
+        out.append(f"cotes du {d} : " + ", ".join(f"{b} {len(a)} cotes, âge médian {sorted(a)[len(a) // 2]:.0f} h, plus récente {min(a):.0f} h" for b, a in ages.items() if a))
+    for n_days in (1, 2, 3):
+        evs = {k: e for k, e in left.items() if day(e["start"]) in dl[:n_days]}
+        for age in (24, 48, 72):
+            old = stats_picks.MAX_AGE_H
+            stats_picks.MAX_AGE_H = age
+            try:
+                pb = stats_picks.candidates(om_quotes, evs, stat_mps, app, now, sharp_ref, per_book=True)
+            finally:
+                stats_picks.MAX_AGE_H = old
+            sol = [c for c in pb if c["solid"] and not c["wild"]]
+            cb = combines.build(pb, now)
+            out.append(f"horizon {n_days} jour(s), cotes de moins de {age} h : sûrs par bookmaker {dict(Counter(c['book'] for c in sol))}, "
+                       f"matchs {len({c['event'] for c in sol})}, combinés {len(cb)} " +
+                       str([(c['book'], len(c['legs']), c['odds'], round(c['value_low'], 3), c['stake_pct']) for c in cb]))
+    return out
+
+
 def report(con, now: datetime) -> list[str]:
     lines = []
     for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications), ("Rendement réel des paris Stats", calibration),
-                        ("Paris du jour", today)):
+                        ("Paris du jour", today), ("Diagnostic combinés", combo_diag)):
         lines.append(f"== {title}")
         try:
             lines += part(con, now)
