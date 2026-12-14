@@ -1010,6 +1010,18 @@ def results(con, now: datetime, days: int = 21) -> dict:
     return {"paris": paris, "boosts": bo}
 
 
+def _verdict(r) -> str | None:
+    """Verdict d'un pari joueur gardé (`c_joueurs`), recalculé comme dans `joueurs` : cher, limite ou rentable."""
+    from .joueurs import SIGMA, _logit, _sig
+    if not r["prob"] or r["value"] is None or not r["odds"]:
+        return None
+    if r["value"] <= 0:
+        return "cher"
+    gap = abs(_logit(r["p_stats"]) - _logit(r["p_cotes"])) if r["p_stats"] and r["p_cotes"] else 0.2
+    low = _sig(_logit(r["prob"]) - SIGMA.get(r["src"], 0.22) - min(0.2, 0.25 * gap))
+    return "rentable" if low * r["odds"] - 1 > 0 else "limite"
+
+
 def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]:
     """Tous les paris proposés dont le match est joué, par catégorie, du plus récent au plus ancien, résultat connu ou non.
     t : catégorie (tenter = À tenter, play = À jouer, stats = Stats, boost = cotes boostées) ; s : sous-catégorie
@@ -1030,13 +1042,11 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
         nv = r["result"] is None and (r["settled_at"] or (r["legs"] or "[]") == "[]")
         out.append({"t": "boost", "s": r["verdict"], "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]),
                     "o": r["odds"], "p": r["prob"], "r": r["result"], **({"nv": 1} if nv else {})})
-    for r in q("c_statpicks", "SELECT * FROM c_statpicks WHERE 1"):
-        out.append({"t": "stats", "s": "écarts énormes" if r["wild"] else "équipes", "d": r["start"], "m": r["match"], "l": r["label"],
-                    "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"],
-                    **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
+    # Stats : le Top du jour tel qu'il a été affiché (`c_top`, gardé depuis le 14 décembre), dans son ordre ; avant, reconstitué
+    # avec les paris d'équipe passés par le Top (`c_statpicks`) et les joueurs jugés rentables ou limites (8 au plus par jour)
     base = db.kv_get(con, "joueurs_base") or {}
-    for r in q("c_joueurs", "SELECT * FROM c_joueurs WHERE value > 0"):     # ceux qui payaient plus que le risque
-        kind, _, who = (r["label"] or "").partition(" : ")
+
+    def player_result(r):
         res, nv, start = r["result"], False, datetime.fromisoformat(r["start"])
         if res is None and r["settled_at"]:
             # réglé sans résultat : le joueur n'a pas joué (pari remboursé), sauf abandon après 8 jours sans données
@@ -1046,8 +1056,49 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
                 nv = True
         elif res is None and r["league"] != "soccer_epl" and str(r["id"]) not in base and now - start > timedelta(hours=14):
             nv = True                   # compteurs d'avant-match jamais relevés (football-data.org) : impossible à régler
-        out.append({"t": "stats", "s": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
-                    "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res, **({"nv": 1} if nv else {})})
+        return res, nv
+
+    team = {(r["event"], r["label"]): r for r in q("c_statpicks", "SELECT * FROM c_statpicks WHERE 1")}
+    players = {(r["event"], r["market"], r["outcome"]): r for r in q("c_joueurs", "SELECT * FROM c_joueurs WHERE 1")}
+    tops = q("c_top", "SELECT * FROM c_top WHERE 1")
+    first = min((r["seen_at"] for r in tops), default=None)          # début du Top gardé tel quel
+    days = defaultdict(list)
+    for r in tops:
+        if r["of"] == "player":
+            p = players.get((r["event"], r["market"], r["outcome"]))
+            res, nv = player_result(p) if p else (None, False)
+        else:
+            t = team.get((r["event"], r["label"]))
+            res, nv = (t["result"], t["result"] is None and bool(t["settled_at"])) if t else (None, False)
+        days[r["day"]].append(({"t": "stats", "s": "joueurs" if r["of"] == "player" else "équipes", "d": r["start"], "m": r["match"],
+                                "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res,
+                                **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
+    old = defaultdict(list)                                          # jours d'avant le Top gardé : reconstitués
+    for r in team.values():
+        if r["wild"]:
+            out.append({"t": "stats", "s": "écarts énormes", "d": r["start"], "m": r["match"], "l": r["label"],
+                        "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"],
+                        **({"nv": 1} if r["result"] is None and r["settled_at"] else {})})
+        elif first is None or r["start"] < first:
+            old[stats_track.paris_day(r["start"])].append(({"t": "stats", "s": "équipes", "d": r["start"], "m": r["match"], "l": r["label"],
+                "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": r["result"], "a": 1,
+                **({"nv": 1} if r["result"] is None and r["settled_at"] else {})}, -(r["value"] or 0)))
+    picked = defaultdict(int)
+    for r in sorted(players.values(), key=lambda r: (_verdict(r) != "rentable", -(r["value"] or 0))):
+        if (first is not None and r["start"] >= first) or _verdict(r) not in ("rentable", "limite"):
+            continue
+        d = stats_track.paris_day(r["start"])
+        if picked[d] >= 8:
+            continue
+        picked[d] += 1
+        res, nv = player_result(r)
+        kind, _, who = (r["label"] or "").partition(" : ")
+        old[d].append(({"t": "stats", "s": "joueurs", "d": r["start"], "m": r["match"], "l": f"{who}, {kind.lower()}" if who else r["label"],
+                        "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res, "a": 1, **({"nv": 1} if nv else {})},
+                       -(r["value"] or 0)))
+    for d, L in list(days.items()) + list(old.items()):
+        for k, (x, _) in enumerate(sorted(L, key=lambda y: y[1]), 1):
+            out.append({**x, "k": k})                                # place dans le classement du jour
     return sorted(out, key=lambda x: x["d"], reverse=True)
 
 
@@ -1309,6 +1360,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     res["top"] = stats_picks.top(res.get("statpicks") or [], res.get("joueurs") or [])
     try:
         stats_track.record(con, [c for c in res["top"] if c["of"] == "team"] + [c for c in res.get("statpicks") or [] if c.get("wild")], utcnow())
+        stats_track.snapshot(con, res["top"], utcnow())          # le Top tel qu'affiché, pour Progrès
     except Exception:
         log.exception("Suivi de l'onglet Stats en échec")
     n_pick = defaultdict(int)

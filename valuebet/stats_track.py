@@ -9,7 +9,8 @@ C'est ce bilan qui dira si les écarts > 35 % méritent d'être joués et si l'a
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from . import db
 from .learning import outcome_result
@@ -19,6 +20,36 @@ CREATE TABLE IF NOT EXISTS c_statpicks (id INTEGER PRIMARY KEY AUTOINCREMENT, ev
   match TEXT, league TEXT, start TEXT, market TEXT, period TEXT, line TEXT, outcome TEXT, odds REAL, prob REAL,
   value REAL, pinnacle REAL, wild INTEGER, first_at TEXT, result REAL, settled_at TEXT, UNIQUE(event, label, book));
 """
+
+
+TOP_SCHEMA = """
+CREATE TABLE IF NOT EXISTS c_top (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT, event TEXT, label TEXT, of TEXT, match TEXT,
+  league TEXT, start TEXT, book TEXT, odds REAL, prob REAL, value REAL, value_low REAL, solid INTEGER, market TEXT, period TEXT,
+  line TEXT, outcome TEXT, type TEXT, seen_at TEXT, UNIQUE(day, event, label));
+"""
+
+
+def paris_day(start: str) -> str:
+    return datetime.fromisoformat(start).replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Paris")).date().isoformat()
+
+
+def snapshot(con, top: list[dict], now: datetime) -> int:
+    """Le « Top du jour » de l'onglet Stats, gardé tel qu'il a été affiché pour Progrès.
+    Le Top ne montre que les matchs à venir : tant qu'un match n'a pas commencé, ses paris suivent le classement à chaque
+    passage (ajoutés, retirés, cote mise à jour) ; au coup d'envoi, ils restent tels qu'au dernier passage."""
+    con.executescript(TOP_SCHEMA)
+    cut = (now + timedelta(minutes=5)).isoformat()
+    for d in {paris_day(c["start"]) for c in top}:
+        con.execute("DELETE FROM c_top WHERE day=? AND start > ?", (d, cut))
+    for c in top:
+        label = f"{c['player']}, {c['label'].lower()}" if c.get("of") == "player" else c["label"]
+        con.execute("INSERT OR REPLACE INTO c_top(day, event, label, of, match, league, start, book, odds, prob, value, value_low, solid,"
+                    " market, period, line, outcome, type, seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (paris_day(c["start"]), c["event"], label, c.get("of", "team"), c["match"], c.get("league"), c["start"], c["book"],
+                     c["odds"], c["prob"], c.get("value"), c.get("value_low"), int(bool(c.get("solid"))), c.get("market"),
+                     c.get("period"), c.get("line"), c.get("outcome"), c.get("type"), now.isoformat()))
+    con.commit()
+    return len(top)
 
 
 def record(con, items: list, now: datetime) -> int:

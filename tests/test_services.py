@@ -262,3 +262,29 @@ def test_past_bets_that_can_never_be_settled_are_not_pending(tmp_path):
     P = {x["m"]: x for x in cloud.past_bets(con, now)}
     assert P["A – B"]["r"] == 0.5 and P["C – D"].get("nv") == 1 and P["E – F"]["r"] is None and not P["E – F"].get("nv")
     assert P["Tennis"].get("nv") == 1
+
+
+def test_stats_top_is_kept_as_shown_and_listed_in_order(tmp_path):
+    from valuebet import joueurs, stats_track
+    con = db.connect(str(tmp_path / "top.db"))
+    con.executescript(cloud.SCHEMA), boosts.prepare(con), con.executescript(stats_track.SCHEMA), con.executescript(joueurs.SCHEMA)
+    t0 = datetime(2026, 12, 13, 10)
+    early, late = "2026-12-13T14:00:00", "2026-12-13T19:00:00"
+    mk = lambda ev, lab, start, vl, solid, of="team", **k: {"event": ev, "label": lab, "match": f"{ev} – X", "league": "soccer_france_ligue_one",
+                                                          "start": start, "book": "betclic", "odds": 2.0, "prob": 0.55, "value": 0.1,
+                                                          "value_low": vl, "solid": solid, "of": of, "market": "MATCH_RESULT",
+                                                          "period": "FULL_TIME", "line": "", "outcome": "HOME", "type": "résultat", "pinnacle": 0.5,
+                                                          "wild": False, **k}
+    first = [mk("A", "Résultat : 1", early, 0.05, True), mk("B", "Résultat : 2", late, 0.02, False), mk("C", "Résultat : N", late, 0.01, False)]
+    stats_track.record(con, first, t0)
+    stats_track.snapshot(con, first, t0)
+    # 15 h : le match A a commencé ; C sort du Top, D y entre ; la cote de B a bougé
+    second = [dict(first[1], odds=2.2), mk("D", "Plus de 2,5 buts", late, 0.08, True)]
+    stats_track.record(con, second, t0 + timedelta(hours=5))
+    stats_track.snapshot(con, second, t0 + timedelta(hours=5))
+    con.execute("UPDATE c_statpicks SET result=1, settled_at='2026-12-13T23:00:00' WHERE event IN ('A','D')")
+    con.execute("UPDATE c_statpicks SET result=0, settled_at='2026-12-13T23:00:00' WHERE event='B'")
+    P = [x for x in cloud.past_bets(con, datetime(2026, 12, 14, 12)) if x["t"] == "stats"]
+    got = sorted((x["k"], x["m"], x["o"], x["r"]) for x in P)
+    assert got == [(1, "D – X", 2.0, 1), (2, "A – X", 2.0, 1), (3, "B – X", 2.2, 0)]      # C retiré avant son match ; ordre du Top
+    assert not any(x.get("a") for x in P)
