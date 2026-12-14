@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, joueurs, membres, proches, resume, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, combines, joueurs, membres, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import LEAGUES, settings
 from .sources import boost_pages, direct
@@ -1153,6 +1153,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
     data = {"generated_at": utcnow().isoformat() + "Z", "status": status, "stats": pack(res["stats"], 30),
             "errors": pack([b for b in res["errors"] if b.market_edge > 0] or res["errors"], 30),
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "tenter": res.get("tenter", []), "tenter_bilan": res.get("tenter_bilan", {}),
+            "combines": res.get("combines", []), "mymatch": res.get("mymatch", []),
             "notifs": recent_notifs(con, utcnow()),
             "top": res.get("top", []), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
@@ -1321,12 +1322,13 @@ def run(out: Path, live: dict | None = None) -> dict:
     pending = {r["event"] for r in db.rows(
         con, "SELECT event FROM c_track WHERE settled_at IS NULL AND start < ? UNION SELECT event FROM c_picks"
              " WHERE result IS NULL AND start < ? UNION SELECT event FROM c_statpicks WHERE settled_at IS NULL AND start < ?",
-        ((utcnow() - timedelta(hours=3)).isoformat(),) * 3)} | boosts.pending(con, utcnow())
+        ((utcnow() - timedelta(hours=3)).isoformat(),) * 3)} | boosts.pending(con, utcnow()) | combines.pending(con, utcnow())
     scores = final_scores(con, pending) if pending else {}
     status["étapes"]["paris réglés"] = settle(con, scores)
     status["étapes"]["pronostics vérifiés"] = learning.settle(con, scores, utcnow())
     status["étapes"]["paris Stats réglés"] = stats_track.settle(con, scores, utcnow())
     status["étapes"]["boosts réglés"] = boosts.settle(con, scores, utcnow())
+    status["étapes"]["combinés réglés"] = combines.settle(con, scores, utcnow())
     proches.settle(con, scores, utcnow())
     learning.prune(con, utcnow())
     learn = learning.fit(con)
@@ -1374,6 +1376,16 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["statpicks"], stat_mps = [], om_mps
     # outil « Évaluer une cote boostée » (grilles de scores, buteurs) et fiches statistiques des équipes
     all_mps = res.pop("_mps", {})
+    try:            # onglet « Combinés » : combinés de paris Stats sûrs, et My Match des principaux matchs du jour
+        per_book = stats_picks.candidates(om_quotes, day_events, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
+                                          utcnow(), sharp_ref, per_book=True)
+        res["combines"] = combines.build(per_book, utcnow())
+        combines.record(con, res["combines"], utcnow())
+        res["mymatch"] = combines.mymatch(day_events, om_imps, all_mps, om_quotes, utcnow())
+        status["étapes"]["combinés"] = len(res["combines"])
+    except Exception:
+        log.exception("Combinés en échec")
+        res.setdefault("combines", []), res.setdefault("mymatch", [])
     try:
         res["boost"] = boost_tool.export(om_events, om_quotes, all_mps, om_imps, utcnow())
     except Exception:
