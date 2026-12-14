@@ -39,6 +39,7 @@ FPL = "https://fantasy.premierleague.com/api/"
 FDO = "https://api.football-data.org/v4/competitions/"
 FDO_COMPS = {"FL1": "soccer_france_ligue_one", "PD": "soccer_spain_la_liga", "SA": "soccer_italy_serie_a",
              "CL": "soccer_uefa_champs_league", "BL1": None, "DED": None, "PPL": None}
+SETTLED_LEAGUES = {"soccer_epl", *(v for v in FDO_COMPS.values() if v)}
 FPL_TEAMS = {"Spurs": "Tottenham Hotspur", "Man City": "Manchester City", "Man Utd": "Manchester United", "Nott'm Forest": "Nottingham Forest",
              "Wolves": "Wolverhampton Wanderers"}
 BOOKS = {"betclic": "Betclic", "winamax": "Winamax", "unibet-fr": "Unibet"}
@@ -373,6 +374,8 @@ def settle(con, now: datetime, session=requests) -> int:
                 if r["pid"] in rounds[d]:
                     m, g, a = rounds[d][r["pid"]]
                     res, done = (won(r["market"], g, a) if m > 0 else None), True
+                elif rounds[d]:
+                    done = True                 # matchs du jour terminés, joueur absent de la feuille : pas joué, remboursé
             elif c and str(r["id"]) in base:
                 at = db.kv_get(con, f"joueurs_at:{c}")
                 if at and datetime.fromisoformat(at) - start >= timedelta(hours=12):
@@ -414,7 +417,8 @@ def run(con, quotes: list, events: dict, imps: dict, mps: dict, now: datetime) -
         log.exception("Feuilles de match en échec")
         sheets = {}
     rows = [p for c in ("PL", *FDO_COMPS) for p in db.kv_get(con, f"joueurs:{c}") or []]
-    items = picks(quotes, events, Squads(rows), imps, mps, now, sheets=sheets)
+    # seulement les championnats dont on peut vérifier le résultat des joueurs (Fantasy Premier League, football-data.org)
+    items = [c for c in picks(quotes, events, Squads(rows), imps, mps, now, sheets=sheets) if c["league"] in SETTLED_LEAGUES]
     rep["paris joueurs"] = {"classés": len(items), "rentables": sum(c["verdict"] == "rentable" for c in items), "feuilles de match": len(sheets), "nouveaux suivis": record(con, items, now),
                             "vérifiés": settle(con, now)}
     con.commit()

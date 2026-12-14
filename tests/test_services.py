@@ -127,11 +127,10 @@ def test_past_bets_listed_once_played(tmp_path):
                           "outcome": "p:x", "match": "I – J", "book_name": "Unibet", "odds": 3, "prob": 0.36}])
     P = cloud.past_bets(con, now)
     got = sorted((x["t"], x["m"], x["r"]) for x in P)
-    assert got == [("boost", "M – N", 0), ("play", "A – B", 1), ("play", "C – D", None), ("stats", "E – F", 0), ("stats", "I – J", 1),
-                   ("stats", "U – V", 1), ("tenter", "S – T", 0)]
+    # « C – D » impossible à vérifier et « U – V » écart énorme (hors du Top) : plus affichés (demande du 14 décembre)
+    assert got == [("boost", "M – N", 0), ("play", "A – B", 1), ("stats", "E – F", 0), ("stats", "I – J", 1), ("tenter", "S – T", 0)]
     sub = {x["m"]: x.get("s") for x in P}
-    assert sub["M – N"] == "éviter" and sub["E – F"] == "équipes" and sub["I – J"] == "joueurs" and sub["U – V"] == "écarts énormes"
-    assert next(x for x in P if x["m"] == "C – D").get("nv") == 1            # match joué, résultat impossible à vérifier : affiché quand même
+    assert sub["M – N"] == "éviter" and sub["E – F"] == "équipes" and sub["I – J"] == "joueurs"
     assert next(x for x in P if x["m"] == "I – J")["l"] == "Kylian Mbappé, buteur" and next(x for x in P if x["t"] == "play" and x["r"] == 1)["b"] == "Winamax"
 
 
@@ -260,8 +259,8 @@ def test_past_bets_that_can_never_be_settled_are_not_pending(tmp_path):
     db.kv_set(con, "joueurs_base", {"3": [5, 1, 0]})                                                               # celui-ci attend son résultat
     con.execute("INSERT INTO c_boosts(book, title, text, odds, start, verdict, legs) VALUES('winamax','Tennis','Sinner gagne',2,?,'éviter','[]')", (old,))
     P = {x["m"]: x for x in cloud.past_bets(con, now)}
-    assert P["A – B"]["r"] == 0.5 and P["C – D"].get("nv") == 1 and P["E – F"]["r"] is None and not P["E – F"].get("nv")
-    assert P["Tennis"].get("nv") == 1
+    assert P["A – B"]["r"] == 0.5 and "C – D" not in P and P["E – F"]["r"] is None      # invérifiables retirés, en attente gardé
+    assert "Tennis" not in P
 
 
 def test_stats_top_is_kept_as_shown_and_listed_in_order(tmp_path):
@@ -302,3 +301,14 @@ def test_earlier_days_rebuilt_like_the_top(tmp_path):
     P = [x for x in cloud.past_bets(con, datetime(2026, 12, 14, 12)) if x["t"] == "stats"]
     assert 0 < len(P) <= 20 and sorted(x["k"] for x in P) == list(range(1, len(P) + 1)) and all(x.get("a") for x in P)
     assert max(sum(x["m"] == m for x in P) for m in {x["m"] for x in P}) <= 5
+
+
+def test_handicaps_settle_from_the_final_score_and_half_time_bets_wait():
+    from valuebet import learning
+    ft = (2, 1, None, None)                                              # score final seul (The Odds API, football-data.org)
+    assert learning.outcome_result("EUROPEAN_HANDICAP", "FULL_TIME", "-1", "DRAW", ft) == 1.0
+    assert learning.outcome_result("ASIAN_HANDICAP", "FULL_TIME", "-1.5", "HOME", ft) == 0.0
+    assert learning.outcome_result("WINNING_MARGIN", "FULL_TIME", "", "HOME_1", ft) in (1.0, None)
+    assert learning.needs_halves("HALF_TIME_RESULT", "FULL_TIME") and learning.needs_halves("DRAW_NO_BET", "FIRST_HALF")
+    assert not learning.needs_halves("EUROPEAN_HANDICAP", "FULL_TIME")
+    assert learning.outcome_result("HOME_WIN_EITHER_HALF", "FULL_TIME", "", "YES", ft) is None       # attend la mi-temps
