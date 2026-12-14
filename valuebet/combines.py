@@ -15,6 +15,16 @@ Ce qui rend un combiné intéressant, ou non :
   pèse le gain espéré contre le risque de tout perdre : il préfère en général 2 ou 3 sélections, une plus grosse cote
   ne passant devant que si son avantage grossit plus vite que son risque. Mise conseillée : 1/4 de Kelly, 1 % au plus.
 
+Version 2 (14 décembre 2026, soir) : un lundi à 4 matchs, aucun pari de Stats n'était « sûr » et l'onglet restait vide.
+- Horizon : les 3 prochains jours de match (dans les 7 jours), avec des cotes relevées depuis moins de 48 h. Chaque
+  sélection affiche la cote sous laquelle elle n'est plus sûre et l'âge de sa cote : à vérifier dans l'appli.
+- Variété : les mêmes matchs ne reviennent pas plus de 2 fois, un match pas plus de 3 fois.
+- « Aussi chez » : la cote totale du même combiné chez les autres bookmakers, quand ils ont chaque sélection.
+- My Match faits avec les paris sûrs de Stats : quand plusieurs paris sûrs tombent sur un même match (impossible en
+  combiné), leur vraie chance commune est calculée sur la grille des scores des deux mi-temps (`joint`).
+- Les bonus combinés des bookmakers (Combo Booster, Multi+, Multi Max) ne sont pas comptés : ils démarrent à 3 à
+  5 sélections, sont en partie tirés au sort ou payés en paris gratuits, et leurs conditions changent.
+
 My Match (plusieurs paris sur un même match) : les bookmakers les chiffrent à la demande, leur cote n'est pas relevée.
 Pour les principaux matchs, l'outil calcule la vraie chance de quelques associations courantes (les paris liés se
 renforcent : une équipe qui gagne marque souvent plus) sur la grille des scores (Pinnacle reconstitué, sinon nos
@@ -27,8 +37,11 @@ import hashlib
 import json
 import math
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import combinations
+from zoneinfo import ZoneInfo
+
+import numpy as np
 
 from . import db
 from .board_engine import TARGETS
@@ -41,6 +54,10 @@ PER_LEG = 2            # une même sélection dans 2 combinés affichés au plus
 KELLY, MAX_STAKE = 0.25, 0.01
 BIG_ODDS = 8.0         # un combiné « grosse cote » est ajouté s'il a un avantage et n'est pas déjà dans la liste
 
+MATCH_DAYS, WITHIN_DAYS = 3, 7       # horizon : les 3 prochains jours de match, dans les 7 jours
+MAX_AGE_H = 48                       # cotes des jours suivants : relevées depuis moins de 48 h (vérifiées par l'utilisateur)
+SAME_SET, PER_EVENT = 2, 3           # variété : mêmes matchs 2 fois au plus, un match dans 3 combinés au plus
+
 LEAGUE_ORDER = ["soccer_uefa_champs_league", "soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a",
                 "soccer_france_ligue_one", "soccer_germany_bundesliga", "soccer_uefa_europa_league"]
 MAX_MYMATCH, MYMATCH_MATCHES = 6, 6
@@ -49,6 +66,15 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_combos (id TEXT PRIMARY KEY, day TEXT, book TEXT, odds REAL, prob REAL, prob_low REAL,
   stake_pct REAL, legs TEXT, first_at TEXT, last_start TEXT, result REAL, payout REAL, settled_at TEXT);
 """
+
+
+def horizon(events: dict, now: datetime, days: int = MATCH_DAYS, within: int = WITHIN_DAYS) -> dict:
+    """Matchs pas encore commencés des `days` prochains jours de match (heure de Paris), dans les `within` jours."""
+    paris = ZoneInfo("Europe/Paris")
+    day = lambda d: d.replace(tzinfo=timezone.utc).astimezone(paris).date()
+    left = {k: e for k, e in events.items() if now + timedelta(minutes=5) < e["start"] <= now + timedelta(days=within)}
+    keep = set(sorted({day(e["start"]) for e in left.values()})[:days])
+    return {k: e for k, e in left.items() if day(e["start"]) in keep}
 
 
 def growth(p: float, odds: float) -> tuple[float, float]:
@@ -64,8 +90,10 @@ def growth(p: float, odds: float) -> tuple[float, float]:
 
 
 def _leg(c: dict) -> dict:
-    return {k: c.get(k) for k in ("event", "match", "league", "start", "label", "market", "period", "line", "outcome", "odds",
-                                  "prob", "prob_low", "pinnacle", "type", "model")}
+    out = {k: c.get(k) for k in ("event", "match", "league", "start", "label", "market", "period", "line", "outcome", "odds",
+                                 "prob", "prob_low", "pinnacle", "type", "model", "fetched_at", "value_low")}
+    out["min_odds"] = min_odds(c["prob_low"])           # sous cette cote, la sélection n'est plus un pari sûr
+    return out
 
 
 def build(cands: list[dict], now: datetime) -> list[dict]:
@@ -95,22 +123,38 @@ def build(cands: list[dict], now: datetime) -> list[dict]:
                 found.append((g, f, book, legs, odds, p, low))
     found.sort(key=lambda x: -x[0])
     out, used, seen = [], defaultdict(int), set()
+    sets, per_ev = defaultdict(int), defaultdict(int)
+    quoted = defaultdict(dict)                    # (match, sélection) -> {bookmaker: cote} : le même combiné ailleurs
+    for c in cands:
+        if c["book"] in TARGETS:
+            quoted[(c["event"], c["label"])][c["book"]] = max(c["odds"], quoted[(c["event"], c["label"])].get(c["book"], 0.0))
 
     def take(x, big=False):
         g, f, book, legs, odds, p, low = x
         key = frozenset((c["event"], c["label"]) for c in legs)        # mêmes sélections chez un autre bookmaker : déjà vu
+        evs = frozenset(c["event"] for c in legs)
         if key in seen or any(used[(c["event"], c["label"])] >= PER_LEG for c in legs):
             return False
+        if sets[evs] >= SAME_SET or any(per_ev[e] >= PER_EVENT for e in evs):     # pas 6 variantes sur les 2 mêmes matchs
+            return False
         seen.add(key)
+        sets[evs] += 1
+        for e in evs:
+            per_ev[e] += 1
         for c in legs:
             used[(c["event"], c["label"])] += 1
+        also = []
+        for bk in TARGETS:
+            if bk != book and all(bk in quoted[(c["event"], c["label"])] for c in legs):
+                also.append({"book": bk, "book_name": TARGETS[bk], "odds": round(math.prod(quoted[(c["event"], c["label"])][bk] for c in legs), 2)})
         pins = [c["odds"] * c["pinnacle"] for c in legs if c.get("pinnacle")]
         cid = hashlib.sha1(json.dumps([book] + sorted(f"{c['event']}|{c['label']}" for c in legs)).encode()).hexdigest()[:12]
         out.append({"id": cid, "book": book, "book_name": TARGETS[book], "odds": round(odds, 2), "prob": round(p, 4), "prob_low": round(low, 4),
                     "value": round(p * odds - 1, 4), "value_low": round(low * odds - 1, 4), "growth": round(g, 6),
                     "stake_pct": round(min(MAX_STAKE, KELLY * f), 4), "min_odds": round(1.02 / low, 2),
                     "pinnacle_value": round(math.prod(pins) - 1, 4) if len(pins) == len(legs) else None,
-                    "first_start": min(c["start"] for c in legs), "big": big,
+                    "first_start": min(c["start"] for c in legs), "last_start": max(c["start"] for c in legs), "big": big,
+                    "also": sorted(also, key=lambda a: -a["odds"]),
                     "legs": [_leg(c) for c in sorted(legs, key=lambda c: c["start"])]})
         return True
 
@@ -162,8 +206,10 @@ def mymatch(events: dict, imps: dict, mps: dict, quotes: list, now: datetime) ->
             k = (q.event, q.market, q.outcome)
             sold[k][q.book] = max(q.odds, sold[k].get(q.book, 0.0))
     rank = {lg: i for i, lg in enumerate(LEAGUE_ORDER)}
+    paris = ZoneInfo("Europe/Paris")
+    day = lambda d: d.replace(tzinfo=timezone.utc).astimezone(paris).date()
     main = sorted(((eid, e) for eid, e in events.items() if e["start"] > now + timedelta(minutes=5) and (eid in (imps or {}) or eid in (mps or {}))),
-                  key=lambda x: (rank.get(x[1]["league"], 99), x[1]["start"]))[:MYMATCH_MATCHES]
+                  key=lambda x: (day(x[1]["start"]), rank.get(x[1]["league"], 99), x[1]["start"]))[:MYMATCH_MATCHES]
     out = []
     for eid, e in main:
         single = {}
@@ -198,6 +244,136 @@ def mymatch(events: dict, imps: dict, mps: dict, quotes: list, now: datetime) ->
         out += [x for x in best if x["lift"] > 1.02][:2]
     out.sort(key=lambda x: (-(x["offer"] or {}).get("good", False), -x["lift"]))
     return out[:MAX_MYMATCH]
+
+
+# ------------------------------------------------------------------ My Match faits avec les paris sûrs de Stats
+# Paris qu'on retrouve dans les My Match des bookmakers et qui ne peuvent pas être remboursés (lignes en ,5).
+MM_KIND = {("MATCH_RESULT", "FULL_TIME"): "résultat", ("DOUBLE_CHANCE", "FULL_TIME"): "résultat",
+           ("MATCH_RESULT", "FIRST_HALF"): "résultat 1re mi-temps", ("HALF_TIME_RESULT", "FULL_TIME"): "résultat 1re mi-temps",
+           ("HALF_TIME_RESULT", "FIRST_HALF"): "résultat 1re mi-temps",
+           ("OVER_UNDER", "FULL_TIME"): "buts", ("OVER_UNDER", "FIRST_HALF"): "buts 1re mi-temps",
+           ("HALF_TIME_OVER_UNDER", "FULL_TIME"): "buts 1re mi-temps", ("HALF_TIME_OVER_UNDER", "FIRST_HALF"): "buts 1re mi-temps",
+           ("HOME_OVER_UNDER", "FULL_TIME"): "buts domicile", ("AWAY_OVER_UNDER", "FULL_TIME"): "buts extérieur",
+           ("BOTH_TEAMS_TO_SCORE", "FULL_TIME"): "les deux marquent"}
+MM_LEGS, MM_PER_MATCH, MM_SHOW = 3, 2, 6
+
+
+def mm_kind(c: dict) -> str | None:
+    k = MM_KIND.get((c["market"], c.get("period") or "FULL_TIME"))
+    if k is None:
+        return None
+    if "OVER_UNDER" in c["market"]:
+        try:
+            if abs(float(c["line"]) % 1 - 0.5) > 1e-9:          # ligne entière : remboursable, absente des My Match
+                return None
+        except (TypeError, ValueError):
+            return None
+    return k
+
+
+def _cells(m: np.ndarray, eps: float = 1e-7) -> list[tuple[int, int, float]]:
+    return [(int(i), int(j), float(m[i, j])) for i, j in np.argwhere(m > eps)]
+
+
+def joint(mp, legs: list[dict], cache: dict | None = None) -> float | None:
+    """Vraie chance que tous ces paris d'un même match passent ensemble, sur la grille des scores des deux mi-temps
+    (règlement identique à celui de Progrès : `learning.outcome_result`)."""
+    from .learning import outcome_result
+    if not hasattr(mp, "m1") or not hasattr(mp, "m2"):
+        return None
+    cache = {} if cache is None else cache          # règlement de chaque pari selon le score, gardé d'un appel à l'autre
+    memo = [cache.setdefault((id(mp), l["market"], l.get("period") or "FULL_TIME", l.get("line") or "", l.get("outcome") or ""), {}) for l in legs]
+    first = [(l.get("period") or "FULL_TIME") == "FIRST_HALF" or l["market"].startswith("HALF_TIME") for l in legs]
+    c1, c2 = _cells(mp.m1), _cells(mp.m2)
+    win = mass = 0.0
+    for h1, a1, p1 in c1:
+        for h2, a2, p2 in c2:
+            p = p1 * p2
+            mass += p
+            sc = (h1 + h2, a1 + a2, h1, a1)
+            ok = True
+            for k, l in enumerate(legs):
+                key = (h1, a1) if first[k] else sc[:2]
+                r = memo[k].get(key)
+                if r is None:
+                    r = memo[k][key] = outcome_result(l["market"], l.get("period") or "FULL_TIME", l.get("line") or "", l.get("outcome") or "", sc)
+                if r != 1.0:
+                    ok = False
+                    break
+            if ok:
+                win += p
+    return win / mass if mass > 0 else None
+
+
+def stats_mymatch(cands: list[dict], events: dict, mps: dict, now: datetime) -> list[dict]:
+    """My Match de 2 ou 3 paris sûrs de Stats sur un même match, chez un même bookmaker (cotes de ce bookmaker).
+
+    Chaque pari, joué seul, paie plus que sa chance prudente : un My Match chiffré par le bookmaker à partir de ses propres
+    cotes garde en principe ces avantages. Sa vraie chance vient de la grille des scores (les paris liés ne se multiplient
+    pas), corrigée comme chaque pari de Stats ; la chance prudente garde la marge d'erreur de chaque pari. Le bookmaker
+    calcule sa cote à la demande : l'utilisateur la compare à la cote minimale affichée."""
+    pool = defaultdict(list)
+    for c in cands:
+        if c.get("solid") and not c.get("wild") and c["book"] in TARGETS and mm_kind(c) and c["event"] in mps:
+            pool[(c["event"], c["book"])].append(c)
+    found, cache = [], {}
+    for (eid, book), L in pool.items():
+        e, mp = events.get(eid), mps[eid]
+        if e is None or e["start"] <= now + timedelta(minutes=5):
+            continue
+        L = sorted(L, key=lambda c: -c["score"])[:8]
+        for n in range(2, MM_LEGS + 1):
+            for legs in combinations(L, n):
+                if len({mm_kind(c) for c in legs}) < n:
+                    continue
+                pj = joint(mp, legs, cache)
+                raw = [mp.prob(c["market"], c.get("period") or "FULL_TIME", c.get("line") or "", c.get("outcome") or "", e["home"], e["away"]) for c in legs]
+                if pj is None or None in raw or pj <= 0:
+                    continue
+                p = min(0.99, pj * math.prod(c["prob"] / r for c, r in zip(legs, raw)))     # corrections apprises de chaque pari
+                if p >= 0.95 * min(c["prob"] for c in legs):                                  # un pari contient l'autre : sans intérêt
+                    continue
+                low = p * math.prod(c["prob_low"] / c["prob"] for c in legs)
+                singles = math.prod(c["odds"] for c in legs)
+                est = singles * math.prod(c["prob"] for c in legs) / p        # cote d'un My Match calculé sans marge en plus
+                g, f = growth(low, est)
+                if g <= 0 or not 0.08 <= p <= 0.85:
+                    continue
+                found.append((g, book, eid, legs, p, low, singles))
+    found.sort(key=lambda x: -x[0])
+    out, seen, per_match = [], set(), defaultdict(int)
+    for g, book, eid, legs, p, low, singles in found:
+        key = frozenset((mm_kind(c), c.get("outcome")) for c in legs)      # même idée à une autre ligne ou un autre bookmaker : déjà vue
+        if (eid, key) in seen or per_match[eid] >= MM_PER_MATCH:
+            continue
+        seen.add((eid, key))
+        per_match[eid] += 1
+        e = events[eid]
+        out.append({"event": eid, "match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
+                    "book": book, "book_name": TARGETS[book], "from_stats": True,
+                    "label": " + ".join(c["label"] for c in legs), "legs": [_leg(c) for c in legs],
+                    "prob": round(p, 4), "prob_low": round(low, 4), "fair": round(1 / p, 2), "min_odds": min_odds(low),
+                    "singles": round(singles, 2), "lift": round(p / math.prod(c["prob"] for c in legs), 3), "growth": round(g, 6)})
+        if len(out) >= MM_SHOW:
+            break
+    return out
+
+
+def daily(events: dict, quotes: list, stat_mps: dict, applier, sharp_ref, imps: dict, all_mps: dict, now: datetime) -> dict:
+    """Tout l'onglet Combinés : combinés de paris sûrs, My Match faits avec les paris sûrs, et My Match courants des
+    principaux matchs, sur les prochains jours de match."""
+    from . import stats_picks
+    evs = horizon(events, now)
+    cands = stats_picks.candidates(quotes, evs, stat_mps, applier, now, sharp_ref, per_book=True, max_age_h=MAX_AGE_H)
+    combos = build(cands, now)
+    mm_stats = stats_mymatch(cands, evs, stat_mps, now)
+    taken = {x["event"] for x in mm_stats}
+    ideas = [x for x in mymatch(evs, imps, all_mps, quotes, now) if x["event"] not in taken or (x["offer"] or {}).get("good")]
+    paris = ZoneInfo("Europe/Paris")
+    days = sorted({e["start"].replace(tzinfo=timezone.utc).astimezone(paris).date().isoformat() for e in evs.values()})
+    return {"combines": combos, "mymatch": mm_stats + ideas[:max(0, MAX_MYMATCH - len(mm_stats))],
+            "combines_info": {"jours": days, "matchs": len(evs), "sûrs": len({(c["event"], c["label"]) for c in cands if c["solid"] and not c["wild"]}),
+                              "matchs_sûrs": len({c["event"] for c in cands if c["solid"] and not c["wild"]})}}
 
 
 # ------------------------------------------------------------------ suivi (pas encore dans Progrès)
