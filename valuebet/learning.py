@@ -132,7 +132,7 @@ def record(con, bets: list, picked: list, now: datetime) -> int:
     """Suit tout pronostic avec un avantage (une seule ligne par pari et par bookmaker)."""
     n = 0
     for b in bets:
-        if b.value <= 0 or b.odds > 30:
+        if b.value <= 0 or b.odds > 30 or b.boost:      # les cotes boostées ne servent pas à l'apprentissage (14 décembre)
             continue
         s = b.sources or {}
         cur = con.execute(
@@ -320,7 +320,7 @@ def _age_w(r, now: datetime) -> float:
 
 
 def fit(con) -> dict:
-    rows = db.rows(con, "SELECT * FROM c_track")
+    rows = db.rows(con, "SELECT * FROM c_track WHERE COALESCE(boost, 0) = 0")     # sans les cotes boostées
     now = datetime.utcnow()
     res = [r for r in rows if r["won"] is not None and r["prob_raw"]]
     clvs = [r for r in rows if r["clv"] is not None]

@@ -128,9 +128,10 @@ def test_past_bets_listed_once_played(tmp_path):
     P = cloud.past_bets(con, now)
     got = sorted((x["t"], x["m"], x["r"]) for x in P)
     # « C – D » impossible à vérifier et « U – V » écart énorme (hors du Top) : plus affichés (demande du 14 décembre)
-    assert got == [("boost", "M – N", 0), ("play", "A – B", 1), ("stats", "E – F", 0), ("stats", "I – J", 1), ("tenter", "S – T", 0)]
+    # cotes boostées (« M – N ») : jamais dans les résultats passés (demande du 14 décembre)
+    assert got == [("play", "A – B", 1), ("stats", "E – F", 0), ("stats", "I – J", 1), ("tenter", "S – T", 0)]
     sub = {x["m"]: x.get("s") for x in P}
-    assert sub["M – N"] == "éviter" and sub["E – F"] == "équipes" and sub["I – J"] == "joueurs"
+    assert sub["E – F"] == "équipes" and sub["I – J"] == "joueurs"
     assert next(x for x in P if x["m"] == "I – J")["l"] == "Kylian Mbappé, buteur" and next(x for x in P if x["t"] == "play" and x["r"] == 1)["b"] == "Winamax"
 
 

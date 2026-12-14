@@ -690,7 +690,8 @@ def notify(title: str, body: str, priority: str = "high", con=None, tag: str | N
     sent = False
     if con is not None and push.count(con):
         site = os.environ.get("SITE_URL")
-        sent = bool(push.send(con, title, body, url=(site + "#play") if site else None, tag=tag, kind=kind, book=book, stake=stake))
+        page = "#boost" if kind in ("boost", "baisse") else "#play"
+        sent = bool(push.send(con, title, body, url=(site + page) if site else None, tag=tag, kind=kind, book=book, stake=stake))
     url = os.environ.get("NTFY_URL")
     if not sent and url:
         try:
@@ -1013,13 +1014,13 @@ def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict],
 
 
 def summary(con) -> dict:
-    rows = db.rows(con, "SELECT * FROM c_picks WHERE result IN ('gagné','perdu','remboursé') AND COALESCE(kind,'') <> 'tenter'")
+    rows = db.rows(con, "SELECT * FROM c_picks WHERE result IN ('gagné','perdu','remboursé') AND COALESCE(kind,'') <> 'tenter' AND COALESCE(boost, 0) = 0")
     staked = sum(r["stake_pct"] for r in rows)
     profit = sum(r["profit_pct"] or 0 for r in rows)
     return {"paris": len(rows), "gagnés": sum(r["result"] == "gagné" for r in rows),
             "perdus": sum(r["result"] == "perdu" for r in rows), "bénéfice_pct_bankroll": round(profit * 100, 2),
             "rendement": round(profit / staked, 4) if staked else None,
-            "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL AND COALESCE(kind,'') <> 'tenter'")[0]["n"]}
+            "en_attente": db.rows(con, "SELECT COUNT(*) n FROM c_picks WHERE result IS NULL AND COALESCE(kind,'') <> 'tenter' AND COALESCE(boost, 0) = 0")[0]["n"]}
 
 
 def results(con, now: datetime, days: int = 21) -> dict:
@@ -1072,15 +1073,12 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
     q = lambda t, sql: db.rows(con, sql + " AND start >= ? AND start < ? ORDER BY start DESC LIMIT ?",
                                (since, (now - timedelta(hours=2)).isoformat(), cap)) if t in have else []     # match terminé
     won = {"gagné": 1, "perdu": 0, "remboursé": 0.5}
-    for r in q("c_picks", "SELECT * FROM c_picks WHERE 1"):
+    # demande de l'utilisateur (14 décembre) : les cotes boostées ne servent qu'à l'onglet Cotes boostées et à son verdict,
+    # jamais aux résultats passés, aux gains ou pertes, aux bilans ni à l'apprentissage
+    for r in q("c_picks", "SELECT * FROM c_picks WHERE COALESCE(boost, 0) = 0"):
         out.append({"t": "tenter" if r["kind"] == "tenter" else "play", "d": r["start"], "m": r["match"], "l": r["label"],
                     "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": won.get(r["result"]),
                     **({"nv": 1} if r["result"] == "non vérifiable" else {})})
-    for r in q("c_boosts", "SELECT * FROM c_boosts WHERE verdict IN ('jouer', 'juste', 'éviter') AND odds IS NOT NULL"):
-        # sans match rattaché (autre sport, ou jugée sur d'anciennes cotes), une cote boostée ne peut pas être réglée
-        nv = r["result"] is None and (r["settled_at"] or (r["legs"] or "[]") == "[]")
-        out.append({"t": "boost", "s": r["verdict"], "d": r["start"], "m": r["title"], "l": r["text"], "b": names.get(r["book"], r["book"]),
-                    "o": r["odds"], "p": r["prob"], "r": r["result"], **({"nv": 1} if nv else {})})
     # Stats : le Top du jour tel qu'il a été affiché (`c_top`, gardé depuis le 14 décembre), dans son ordre ; avant, reconstitué
     # avec les paris d'équipe passés par le Top (`c_statpicks`) et les joueurs jugés rentables ou limites (8 au plus par jour)
     base = db.kv_get(con, "joueurs_base") or {}
@@ -1406,7 +1404,8 @@ def run(out: Path, live: dict | None = None) -> dict:
         log.exception("Fiches équipes en échec")
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
-    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE]
+    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
+                   and not getattr(b, "boost", False)]      # une cote boostée n'est pas un pari « À jouer » (onglet Cotes boostées)
     # onglet Stats : une vingtaine de paris des matchs du jour, équipes et joueurs ensemble
     res["top"] = stats_picks.top(res.get("statpicks") or [], res.get("joueurs") or [])
     try:
