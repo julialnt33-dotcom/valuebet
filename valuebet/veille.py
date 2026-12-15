@@ -128,6 +128,45 @@ class Winamax:
             return None
         return got or None
 
+    def frames(self, url: str, wait_s: float = 6.0, enough=None) -> list[dict]:
+        """Ouvre `url` dans un second onglet du même navigateur (comme un visiteur) et renvoie les messages de données reçus
+        par la page (`42["m", {...}]`, plus l'état initial rendu dans la page s'il existe). L'onglet est refermé."""
+        from .sources import winamax_full
+        if self.page is None:
+            self.open()
+        got: list[dict] = []
+        feed = lambda raw: got.extend(winamax_full.payloads(raw if isinstance(raw, str) else ""))
+
+        def resp(r):
+            if "socket.io" in r.url:
+                try:
+                    feed(r.text())
+                except Exception:
+                    pass
+        p = self.page.context.new_page()
+        try:
+            p.on("websocket", lambda ws: ws.on("framereceived", feed))
+            p.on("response", resp)
+            r = p.goto(url, wait_until="domcontentloaded", timeout=45000)
+            if r is not None and r.status in (401, 403, 429):
+                raise Refused(f"refus {r.status}")
+            end = time.time() + wait_s
+            while time.time() < end:
+                p.wait_for_timeout(500)
+                if enough is not None and got and enough(got):
+                    p.wait_for_timeout(800)          # derniers messages du même envoi
+                    break
+            html = p.content()
+            if not got and re.search(r"captcha|êtes pas un robot", html[:50000], re.I):
+                raise Refused("captcha")
+            got.extend(winamax_full.preloaded(html))
+        finally:
+            try:
+                p.close()
+            except Exception:
+                pass
+        return got
+
     def wait(self, s: float) -> None:
         if self.page is not None:
             self.page.wait_for_timeout(s * 1000)
