@@ -36,7 +36,7 @@ from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
 from . import stats_picks, stats_track, elo, boost_tool, boosts, combines, joueurs, membres, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
-from .config import LEAGUES, settings
+from .config import CUPS, LEAGUES, settings
 from .sources import boost_pages, direct
 from .teams import match_team, same_team
 
@@ -69,7 +69,14 @@ LEAGUE_NAMES = {
 DAY_ONLY = {"soccer_uefa_europa_league", "soccer_spain_copa_del_rey"}
 # Coupes à élimination directe sans source de score à 90 minutes ni de mi-temps (score final par The Odds API seulement) :
 # score accepté seulement s'il est forcément celui du temps réglementaire, et pas de paris de mi-temps (invérifiables)
-KNOCKOUT_NO_REG = {"soccer_spain_copa_del_rey"}
+KNOCKOUT_NO_REG = CUPS | {"soccer_uefa_europa_league", "soccer_uefa_europa_conference_league"}
+# Compétitions lues seulement sur les pages publiques d'Unibet (tous les types de paris), sans quota : ni PulseScore ni
+# crédit The Odds API (seul son calendrier gratuit sert). Nos statistiques (OddsMaker, ou Elo pour les coupes) les jugent.
+UNIBET_ONLY = [lg for lg in LEAGUES if lg not in LEAGUE_NAMES]
+ALL_LEAGUES = list(LEAGUE_NAMES) + UNIBET_ONLY
+CUP_DAY = CUPS | {"soccer_uefa_europa_conference_league"}      # relevées le jour des matchs seulement
+UB_PAGES_PASS = int(os.environ.get("UNIBET_PAGES_PASS", 24) or 24)   # pages de match Unibet lues au plus par passage
+UB_COMP_PASS = 12                                                    # pages de compétition au plus par passage
 REG_MAX_MIN = 125
 PS_BASE = "https://api.pulsescore.net/api"
 PS_MONTHLY = int(os.environ.get("PULSESCORE_MONTHLY", 500))
@@ -228,6 +235,27 @@ def fetch_oddsapi(con, idx: EventIndex, league: str, key: str) -> str:
     return f"{len(quotes)} cotes 1N2"
 
 
+EXTRA_FD = ["E1", "SP2", "I2", "D2"]          # historiques en plus de ceux du modèle Elo (elo.FD_CODES)
+
+
+def refresh_history() -> int:
+    """Saison en cours (football-data.co.uk) de chaque championnat lu sur Unibet, une fois par jour : 1 fichier chacun.
+    Les 7 championnats principaux sont déjà rafraîchis par l'entretien des modèles."""
+    from .sources import football_data
+    main = {LEAGUES[lg]["fd"] for lg in settings.active_leagues() if LEAGUES.get(lg, {}).get("fd")}
+    codes = sorted({LEAGUES[lg]["fd"] for lg in UNIBET_ONLY if LEAGUES.get(lg, {}).get("fd")} - main)
+    for code in codes:
+        football_data.download(code, seasons=settings.history_seasons[-1:], force_current=True)
+    return len(codes)
+
+
+def save_events(con, idx: EventIndex) -> None:
+    for eid, e in idx.events.items():
+        con.execute("INSERT OR REPLACE INTO c_events(id, league, home, away, start, radar) VALUES(?,?,?,?,?,?)",
+                    (eid, e["league"], e["home"], e["away"], e["start"].isoformat(),
+                     next((r for r, i in idx.by_radar.items() if i == eid), None)))
+
+
 def _store(con, idx: EventIndex, league: str, book: str | None, quotes: list[Quote], replace: bool) -> None:
     for eid, e in idx.events.items():
         con.execute("INSERT OR REPLACE INTO c_events(id, league, home, away, start, radar) VALUES(?,?,?,?,?,?)",
@@ -261,7 +289,7 @@ def schedule(con, key: str) -> dict[str, float]:
     cache = db.kv_get(con, "c_schedule") or {}
     if cache.get("at", "") < (utcnow() - timedelta(hours=3)).isoformat() and key:
         out = {}
-        for lg in LEAGUE_NAMES:
+        for lg in ALL_LEAGUES:
             try:
                 r = requests.get(f"https://api.the-odds-api.com/v4/sports/{lg}/events", timeout=30,
                                  params={"apiKey": key, "dateFormat": "iso"})
@@ -273,7 +301,11 @@ def schedule(con, key: str) -> dict[str, float]:
         db.kv_set(con, "c_schedule", cache)
     now = utcnow()
     mins = {}
-    for lg, times in (cache.get("kickoffs") or {}).items():
+    kick = dict(cache.get("kickoffs") or {})
+    for lg in UNIBET_ONLY:            # calendrier absent chez The Odds API : celui lu sur la page Unibet de la compétition
+        if not kick.get(lg):
+            kick[lg] = db.kv_get(con, f"ub_kick:{lg}") or []
+    for lg, times in kick.items():
         fut = [(_utc(t) - now).total_seconds() / 60 for t in times if _utc(t) > now]
         if fut:
             mins[lg] = min(fut)
@@ -363,11 +395,20 @@ def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, di
             rep["unibet-fr"] = f"en pause ({paused('unibet-fr')})"
         else:
             n = 0
-            for i, lg in enumerate([x for x in wanted("unibet-fr") if x in direct.UNIBET_PAGES]):
+            try:
+                paths = unibet_paths(con, now)
+            except direct.Refused as e:
+                refuse("unibet-fr", str(e))
+                paths = {}
+            # compétitions sans calendrier connu : leur page est relue toutes les 12 h pour découvrir leurs matchs
+            unknown = [lg for lg in paths if lg not in mins and (db.kv_get(con, f"c_last:direct-unibet-fr:{lg}") or "")
+                       < (now - timedelta(hours=12)).isoformat()]
+            todo = [x for x in wanted("unibet-fr") if x in paths and (x not in CUP_DAY or mins[x] <= 14 * 60)] + unknown
+            for i, lg in enumerate(todo[:UB_COMP_PASS]):
                 if i:
                     direct.pause()
                 try:
-                    evs = direct.unibet(lg)
+                    evs = direct.unibet(lg, path=paths[lg])
                 except direct.Refused as e:
                     refuse("unibet-fr", str(e))
                     break
@@ -378,6 +419,10 @@ def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, di
                 db.kv_set(con, f"c_last:direct-unibet-fr:{lg}", utcnow().isoformat())
                 out[("unibet-fr", lg)] = evs
                 n += len(evs)
+                # matchs de la compétition (pour lire ensuite leur page complète) et son calendrier
+                db.kv_set(con, f"ub_ev:{lg}", [{k: e[k] for k in ("home", "away", "startTime", "url")} for e in evs])
+                if lg in UNIBET_ONLY:
+                    db.kv_set(con, f"ub_kick:{lg}", sorted(e["startTime"] for e in evs))
             if n:
                 rep["unibet-fr"] = f"{n} matchs"
     if token and _on("DIRECT_WINAMAX"):
@@ -407,6 +452,91 @@ def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, di
     return out, rep
 
 
+def unibet_paths(con, now: datetime) -> dict[str, str]:
+    """{compétition: chemin de sa page Unibet}. Chemins vérifiés, plus ceux trouvés par motif sur l'accueil football et
+    les pages des pays (relues toutes les 12 h : 11 pages)."""
+    got = db.kv_get(con, "ub_paths") or {}
+    if (got.get("at") or "") < (now - timedelta(hours=12)).isoformat():
+        pages = []
+        for i, url in enumerate(["https://www.unibet.fr/paris-football"]
+                                + [f"https://www.unibet.fr/paris-football/{c}" for c in direct.UNIBET_COUNTRIES]):
+            if i:
+                direct.pause()
+            try:
+                pages.append(direct.get_unibet(url))
+            except direct.Refused:
+                raise
+            except Exception as e:
+                log.warning("Unibet %s : %s", url, type(e).__name__)
+        found = direct.discover_unibet(pages)
+        got = {"at": now.isoformat(), "paths": {**(got.get("paths") or {}), **found}}
+        db.kv_set(con, "ub_paths", got)
+    return {**(got.get("paths") or {}), **direct.UNIBET_PAGES}
+
+
+def _full_every(m: float) -> float:
+    """Minutes entre deux lectures complètes de la page d'un match, selon le temps avant le coup d'envoi."""
+    return 40 if m <= 120 else 90 if m <= 360 else 360 if m <= 1440 else 720
+
+
+def fetch_unibet_full(con, idx: EventIndex, now: datetime) -> dict:
+    """Tous les types de paris d'Unibet, page par page, pour les matchs des 30 prochaines heures (les plus proches d'abord).
+
+    Une cote n'est enregistrée que si le match n'a aucun prix Pinnacle, ou un prix Pinnacle de moins d'1 h sur tous ses
+    paris : comparer une cote fraîche à un vieux prix Pinnacle créerait de faux avantages (même règle que le 1N2 direct)."""
+    from .sources import unibet_full
+    if not _on("DIRECT_UNIBET") or (db.kv_get(con, "direct_pause:unibet-fr") or {}).get("until", "") > now.isoformat():
+        return {}
+    limit = (now - timedelta(hours=DIRECT_SHARP_H)).isoformat()
+    sharp = {r["event"]: r["t"] for r in db.rows(con, "SELECT event, MIN(fetched_at) t FROM c_quotes WHERE book=? GROUP BY event",
+                                                    (SHARP_BOOK,))}
+    cands = []
+    for lg in ALL_LEAGUES:
+        for ev in db.kv_get(con, f"ub_ev:{lg}") or []:
+            eid = idx.resolve(ev, lg, create=False)
+            if eid is None or not ev.get("url"):
+                continue
+            m = (idx.events[eid]["start"] - now).total_seconds() / 60
+            if not 5 < m <= 30 * 60 or (eid in sharp and sharp[eid] < limit):
+                continue
+            last = db.kv_get(con, f"ub_full:{eid}") or ""
+            if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < _full_every(m):
+                continue
+            cands.append((m, eid, ev))
+    rep = {"matchs lus": 0, "cotes": 0}
+    for i, (m, eid, ev) in enumerate(sorted(cands, key=lambda c: c[0])[:UB_PAGES_PASS]):
+        if i:
+            time.sleep(1.5)
+        try:
+            page = direct.get_unibet(ev["url"])
+        except direct.Refused as e:
+            db.kv_set(con, "direct_pause:unibet-fr", {"until": (now + timedelta(hours=DIRECT_PAUSE_H)).isoformat(), "why": str(e)})
+            rep["refus"] = str(e)
+            break
+        except Exception as e:
+            log.warning("Unibet (page du match) : %s", type(e).__name__)
+            continue
+        at = utcnow().isoformat()
+        e = idx.events[eid]
+        rows = unibet_full.parse_event(page, ev["home"], ev["away"])
+        db.kv_set(con, f"ub_full:{eid}", at)
+        if not rows:
+            continue
+        for mk, per in {(r[0], r[1]) for r in rows}:        # ce tableau remplace l'ancien (issue retirée = plus proposée)
+            con.execute("DELETE FROM c_quotes WHERE event=? AND book=? AND market=? AND period=?", (eid, unibet_full.BOOK, mk, per))
+        con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)",
+                        [(eid, unibet_full.BOOK, *r, at) for r in rows])
+        rep["matchs lus"] += 1
+        rep.setdefault("par compétition", {})
+        rep["par compétition"][LEAGUES.get(e["league"], {}).get("name", e["league"])] = \
+            rep["par compétition"].get(LEAGUES.get(e["league"], {}).get("name", e["league"]), 0) + 1
+        rep["cotes"] += len(rows)
+    con.execute("DELETE FROM kv WHERE key LIKE 'ub_full:%' AND value < ?", (json.dumps((now - timedelta(days=3)).isoformat()),))
+    con.commit()
+    rep["en attente"] = max(0, len(cands) - UB_PAGES_PASS)
+    return rep
+
+
 def direct_moves(con, idx: EventIndex, got: dict) -> tuple[list[Quote], dict[str, str]]:
     """Rattache les relevés directs aux matchs déjà connus et repère les cotes qui ont bougé.
 
@@ -416,7 +546,7 @@ def direct_moves(con, idx: EventIndex, got: dict) -> tuple[list[Quote], dict[str
     for (book, lg), evs in got.items():
         synced = max((db.kv_get(con, f"c_last:{s}:{lg}") or "" for s in ("ps", "oa")), default="")
         for ev in evs:
-            eid = idx.resolve(ev, lg, create=False)
+            eid = idx.resolve(ev, lg, create=lg in UNIBET_ONLY)
             if eid is None or idx.events[eid]["start"] <= now:
                 continue
             o, at = ev["odds"], now.isoformat()
@@ -578,9 +708,11 @@ def store_direct(con, quotes: list[Quote], moved: dict[str, str], synced: set[st
     le marché bouge. Si la cote a bougé et que les 4 bookmakers n'ont pas été relus pendant ce passage, elle ne sert
     qu'à détecter le mouvement."""
     limit = (utcnow() - timedelta(hours=DIRECT_SHARP_H)).isoformat()
-    ok = {r["event"] for r in db.rows(con, "SELECT event, MIN(fetched_at) t FROM c_quotes WHERE book=? AND market='MATCH_RESULT'"
-                                           " AND period='FULL_TIME' GROUP BY event", (SHARP_BOOK,)) if r["t"] >= limit}
+    sharp = {r["event"]: r["t"] for r in db.rows(con, "SELECT event, MIN(fetched_at) t FROM c_quotes WHERE book=? AND market='MATCH_RESULT'"
+                                                    " AND period='FULL_TIME' GROUP BY event", (SHARP_BOOK,))}
+    ok = {eid for eid, t in sharp.items() if t >= limit}
     ok -= {eid for eid, lg in moved.items() if lg not in synced}
+    ok |= {q.event for q in quotes if q.event not in sharp}     # aucun prix Pinnacle : rien de périmé à comparer
     keep = [q for q in quotes if q.event in ok]
     con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)",
                     [(q.event, q.book, q.market, q.period, q.line, q.outcome, q.label, q.odds, q.fetched_at) for q in keep])
@@ -833,7 +965,8 @@ def final_scores(con, events: set[str]) -> dict:
 
 
 FDO_RESULTS = {"soccer_epl": "PL", "soccer_spain_la_liga": "PD", "soccer_italy_serie_a": "SA", "soccer_france_ligue_one": "FL1",
-               "soccer_uefa_champs_league": "CL"}
+               "soccer_uefa_champs_league": "CL", "soccer_germany_bundesliga": "BL1", "soccer_netherlands_eredivisie": "DED",
+               "soccer_portugal_primeira_liga": "PPL", "soccer_efl_champ": "ELC"}
 _FDO_CALLS = []
 
 
@@ -1083,8 +1216,8 @@ def _team_low(r) -> tuple[str, float, bool]:
         g = group(r["market"], r["period"] or "FULL_TIME")
     except Exception:
         g = "autres"
-    elo = r["league"] in ("soccer_uefa_champs_league", "soccer_uefa_europa_league", "soccer_spain_copa_del_rey")
-    sigma = stats_picks.SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (stats_picks.ELO_EXTRA if elo else 0.0)
+    is_elo = r["league"] in elo.ELO_LEAGUES
+    sigma = stats_picks.SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (stats_picks.ELO_EXTRA if is_elo else 0.0)
     vl = r["odds"] * stats_picks._sig(stats_picks._logit(r["prob"]) - sigma) - 1
     return g, vl, vl >= stats_picks.need(r["odds"])
 
@@ -1226,6 +1359,10 @@ def run(out: Path, live: dict | None = None) -> dict:
             status["étapes"]["modèles"] = pipeline.cycle_prepare(con)
         except Exception as e:
             status["étapes"]["modèles"] = f"erreur : {e}"
+        try:        # saison en cours des autres championnats suivis (modèle, équipes de la saison, résultats)
+            status["étapes"]["historiques à jour"] = refresh_history()
+        except Exception as e:
+            status["étapes"]["historiques à jour"] = f"erreur : {e}"
         con.execute("DELETE FROM c_quotes WHERE event IN (SELECT id FROM c_events WHERE start < ?)",
                     ((now - timedelta(hours=6)).isoformat(),))
         con.execute("DELETE FROM c_events WHERE start < ?", ((now - timedelta(days=14)).isoformat(),))
@@ -1235,7 +1372,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     # OddsMaker : entraînement quotidien, et tout de suite s'il n'a encore aucun modèle (première mise en service)
     if db.kv_get(con, "om_daily") != f"{now:%Y-%m-%d}" or not db.kv_get(con, "om_version"):
         try:
-            status["étapes"]["OddsMaker"] = om.daily(con, list(LEAGUE_NAMES), now)
+            status["étapes"]["OddsMaker"] = om.daily(con, ALL_LEAGUES, now)
             db.kv_set(con, "om_daily", f"{now:%Y-%m-%d}")
         except Exception as e:
             log.exception("OddsMaker : entraînement en échec")
@@ -1246,7 +1383,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         db.kv_set(con, "mig_elo_statpicks", 1)
         con.commit()
     try:                     # fichiers d'historique manquants (tâche précédente interrompue avant la sauvegarde)
-        n = elo.ensure_history()
+        n = elo.ensure_history(list(elo.FD_CODES) + ["F2"] + EXTRA_FD)
         if n:
             status["étapes"]["historique complété"] = n
     except Exception:
@@ -1276,17 +1413,18 @@ def run(out: Path, live: dict | None = None) -> dict:
 
     idx = load_index(con)
     mins = schedule(con, oa_key)
+    q_mins = {k: v for k, v in mins.items() if k in LEAGUE_NAMES}     # compétitions relevées avec quota
     fetched = {}
     # 2. tableaux complets PulseScore : 4 requêtes par compétition, budget réparti sur le mois
     if ps_key:
         ps = PS(con, ps_key)
-        for lg in due(con, mins, "ps"):
+        for lg in due(con, q_mins, "ps"):
             budget = ps.budget_today()
-            reserve = prematch_reserve(con, mins, "ps", utcnow())
+            reserve = prematch_reserve(con, q_mins, "ps", utcnow())
             if budget < len(BOOKS):
                 status["étapes"]["PulseScore"] = "crédits du jour utilisés"
                 break
-            if not ps_allowed(lg, mins, reserve, budget, len(BOOKS)):
+            if not ps_allowed(lg, q_mins, reserve, budget, len(BOOKS)):
                 status["étapes"]["PulseScore"] = "crédits gardés pour les relevés d'avant-match"
                 continue
             try:
@@ -1314,12 +1452,12 @@ def run(out: Path, live: dict | None = None) -> dict:
         days_left = max(1, ((now.replace(day=28) + timedelta(days=4)).replace(day=1) - now).days + 1)
         per_day = max(0, (remaining - 40) / days_left)
         spent = db.kv_get(con, f"oa_day:{now:%Y-%m-%d}", 0)
-        todo = due(con, mins, "oa")
-        todo = [lg for lg in mins if lg in resync] + [lg for lg in todo if lg not in resync]
+        todo = due(con, q_mins, "oa")
+        todo = [lg for lg in q_mins if lg in resync] + [lg for lg in todo if lg not in resync]
         for lg in todo:
             if spent + 1 > per_day:
                 break
-            if not ps_allowed(lg, mins, prematch_reserve(con, mins, "oa", utcnow()), int(per_day - spent), 1):
+            if not ps_allowed(lg, q_mins, prematch_reserve(con, q_mins, "oa", utcnow()), int(per_day - spent), 1):
                 continue        # crédit gardé pour le 1N2 d'avant-match d'une compétition qui joue plus tard
             fetched[f"{lg} (1N2)"] = fetch_oddsapi(con, idx, lg, oa_key)
             if not fetched[f"{lg} (1N2)"].startswith("erreur"):
@@ -1329,9 +1467,16 @@ def run(out: Path, live: dict | None = None) -> dict:
         db.kv_set(con, f"oa_day:{now:%Y-%m-%d}", spent)
         status["The Odds API"] = {"crédits restants": db.kv_get(con, "oddsapi_remaining")}
     if direct_quotes:
+        save_events(con, idx)       # matchs découverts sur Unibet (compétitions sans autre source)
         n = store_direct(con, direct_quotes, moved, synced)
-        status["étapes"]["relevés directs"] = {"matchs lus": len(direct_quotes) // 3, "comparés à Pinnacle": n,
+        status["étapes"]["relevés directs"] = {"matchs lus": len(direct_quotes) // 3, "enregistrés": n,
                                                "matchs dont une cote a bougé": len(moved)}
+    # 4 bis. tous les types de paris d'Unibet, page de chaque match proche (sans quota)
+    try:
+        status["étapes"]["Unibet complet"] = fetch_unibet_full(con, idx, utcnow())
+    except Exception as e:
+        log.exception("Unibet complet en échec")
+        status["étapes"]["Unibet complet"] = f"erreur {type(e).__name__}"
     status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
 
     try:        # un match n'est rangé dans un championnat que si ses deux équipes y jouent (membres.py)

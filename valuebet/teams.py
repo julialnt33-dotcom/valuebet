@@ -38,6 +38,18 @@ ALIASES = {
     "manchester utd": "man united", "man utd": "man united", "nottingham": "nott m forest", "nottingham f": "nott m forest",
     "nottm forest": "nott m forest", "asse": "st etienne", "brighton hove": "brighton",
     "paris sg": "paris sg", "psg": "paris sg", "psv eindhoven": "psv", "psv": "psv", "olympique de marseille": "marseille", "ol": "lyon",
+    # autres championnats lus sur Unibet (noms français) -> noms des fichiers football-data.co.uk
+    "cologne": "fc koln", "fc cologne": "fc koln", "1 fc koln": "fc koln", "mayence": "mainz", "fsv mayence": "mainz",
+    "mainz 05": "mainz", "b dortmund": "dortmund", "bor dortmund": "dortmund", "b monchengladbach": "m gladbach",
+    "monchengladbach": "m gladbach", "bayern": "bayern munich", "fc bayern": "bayern munich", "werder breme": "werder bremen",
+    "breme": "werder bremen", "hertha": "hertha", "fortuna dusseldorf": "dusseldorf", "dusseldorf": "dusseldorf",
+    "nuremberg": "nurnberg", "sporting portugal": "sp lisbon", "sporting cp": "sp lisbon", "sporting lisbonne": "sp lisbon",
+    "sp braga": "sp braga", "braga": "sp braga", "sc braga": "sp braga", "vitoria guimaraes": "guimaraes",
+    "ajax amsterdam": "ajax", "az alkmaar": "az alkmaar", "twente": "twente", "fc twente": "twente",
+    "club bruges": "club brugge", "fc bruges": "club brugge", "la gantoise": "gent", "kaa gand": "gent", "gand": "gent",
+    "standard liege": "standard", "union saint gilloise": "st gilloise", "royale union saint gilloise": "st gilloise",
+    "celtic glasgow": "celtic", "glasgow rangers": "rangers", "paok salonique": "paok", "aek athenes": "aek",
+    "olympiakos le piree": "olympiakos", "olympiakos piree": "olympiakos", "panathinaikos athenes": "panathinaikos",
 }
 # Marqueurs d'équipes réserve, jeunes ou féminines : jamais confondues avec l'équipe première
 _RESERVE = {"b", "ii", "u19", "u20", "u21", "u23", "fortuna", "women", "w", "feminin", "femenino", "feminine", "res", "reserves"}

@@ -56,7 +56,23 @@ LEAGUES: dict[str, dict] = {
     "soccer_efl_champ": {"name": "Championship", "fd": "E1", "tier": 2},
     "soccer_belgium_first_div": {"name": "Pro League (BE)", "fd": "B1", "tier": 2},
     "soccer_turkey_super_league": {"name": "Süper Lig", "fd": "T1", "tier": 2},
+    # lues sur les pages publiques d'Unibet (tous les types de paris) ; historique football-data.co.uk pour le modèle
+    "soccer_spl": {"name": "Premiership (Écosse)", "fd": "SC0", "tier": 2},
+    "soccer_greece_super_league": {"name": "Super League (Grèce)", "fd": "G1", "tier": 2},
+    "soccer_spain_segunda_division": {"name": "LaLiga 2", "fd": "SP2", "tier": 2},
+    "soccer_italy_serie_b": {"name": "Serie B", "fd": "I2", "tier": 2},
+    "soccer_germany_bundesliga2": {"name": "2. Bundesliga", "fd": "D2", "tier": 2},
+    # coupes : pas d'historique de coupe, modèle Elo (ClubElo) ; score à 90 minutes vérifié sans prolongation possible
+    "soccer_italy_coppa_italia": {"name": "Coupe d'Italie", "fd": None, "tier": 2},
+    "soccer_england_efl_cup": {"name": "EFL Cup", "fd": None, "tier": 2},
+    "soccer_fa_cup": {"name": "FA Cup", "fd": None, "tier": 2},
+    "soccer_france_coupe_de_france": {"name": "Coupe de France", "fd": None, "tier": 2},
+    "soccer_germany_dfb_pokal": {"name": "Coupe d'Allemagne", "fd": None, "tier": 2},
+    "soccer_uefa_europa_conference_league": {"name": "Ligue Conférence", "fd": None, "tier": 2},
 }
+# Coupes à élimination directe (un seul match) : prolongation possible, pas de score à la mi-temps dans nos sources
+CUPS = {"soccer_spain_copa_del_rey", "soccer_italy_coppa_italia", "soccer_england_efl_cup", "soccer_fa_cup",
+        "soccer_france_coupe_de_france", "soccer_germany_dfb_pokal"}
 # Compétitions principales analysées chaque jour
 CORE_LEAGUES = [
     "soccer_france_ligue_one", "soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a",
