@@ -124,6 +124,7 @@ def main() -> None:
         raise SystemExit(f"Base chiffrée illisible : {e}")
     end = time.time() + a.minutes * 60
     n, eye, extra = 0, Veille(), []
+    cloud.BROWSER = eye.win             # navigateur de la veille, prêté aux relevés complets de Winamax
     while True:
         t0 = time.time()
         n += 1

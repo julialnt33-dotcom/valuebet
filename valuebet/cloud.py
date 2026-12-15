@@ -26,7 +26,7 @@ import logging
 import math
 import os
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -37,7 +37,7 @@ from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stret
 from . import stats_picks, stats_track, elo, boost_tool, boosts, combines, joueurs, membres, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import CUPS, LEAGUES, settings
-from .sources import betclic_full, boost_pages, direct
+from .sources import betclic_full, boost_pages, direct, winamax_full
 from .teams import match_team, same_team
 
 log = logging.getLogger("valuebet.cloud")
@@ -79,6 +79,8 @@ UB_PAGES_PASS = int(os.environ.get("UNIBET_PAGES_PASS", 24) or 24)   # pages de 
 UB_COMP_PASS = 12                                                    # pages de compétition au plus par passage
 BC_PAGES_PASS = int(os.environ.get("BETCLIC_PAGES_PASS", 24) or 24)  # pages de match Betclic lues au plus par passage
 BC_COMP_PASS = 12
+WX_PAGES_PASS = int(os.environ.get("WINAMAX_PAGES_PASS", 12) or 12)  # pages de match Winamax ouvertes au plus par passage
+BROWSER = None          # navigateur de la veille des boosts (loop.py) : Winamax ne livre ses cotes qu'à une page ouverte
 REG_MAX_MIN = 125
 PS_BASE = "https://api.pulsescore.net/api"
 PS_MONTHLY = int(os.environ.get("PULSESCORE_MONTHLY", 500))
@@ -604,6 +606,97 @@ def fetch_full(con, idx: EventIndex, now: datetime, book: str, pre: str, get, pa
     con.execute(f"DELETE FROM kv WHERE key LIKE '{pre}_full:%' AND value < ?", (json.dumps((now - timedelta(days=3)).isoformat()),))
     con.commit()
     rep["en attente"] = max(0, len(cands) - per_pass)
+    return rep
+
+
+def fetch_winamax_full(con, idx: EventIndex, now: datetime) -> dict:
+    """Tous les paris de Winamax pour les matchs des 30 prochaines heures, lus dans le navigateur de la veille.
+
+    1. La page football (relue toutes les 2 h) donne les matchs de Winamax : rapprochés des nôtres par équipes et heure.
+    2. La page de chaque match proche est ouverte quelques secondes : ses paris arrivent par la connexion de la page.
+    Mêmes règles que les autres relevés complets (Pinnacle de moins d'1 h, intervalle selon l'heure du match, pause de
+    6 h après un refus). Ce qui n'est pas compris est compté dans le compte rendu, pour être corrigé."""
+    br = BROWSER
+    if br is None or not _on("DIRECT_WINAMAX_FULL"):
+        return {"état": "navigateur indisponible" if br is None else "désactivé"}
+    pause = db.kv_get(con, "direct_pause:winamax-full") or {}
+    if pause.get("until", "") > now.isoformat():
+        return {"état": f"en pause ({pause.get('why')})"}
+    rep: dict = {"matchs lus": 0, "cotes": 0}
+
+    def refuse(why):
+        db.kv_set(con, "direct_pause:winamax-full", {"until": (now + timedelta(hours=DIRECT_PAUSE_H)).isoformat(), "why": why})
+        rep["refus"] = why
+    known = db.kv_get(con, "wx_matches") or {}
+    if (known.get("at") or "") < (now - timedelta(hours=2)).isoformat():
+        try:
+            objs = br.frames(winamax_full.SPORT_PAGE, wait_s=10, enough=lambda g: sum(len(d.get("matches") or {}) for d in g) > 40)
+        except direct.Refused as e:
+            refuse(str(e))
+            return rep
+        except Exception as e:
+            log.warning("Winamax (page football) : %s", type(e).__name__)
+            return {**rep, "erreur": type(e).__name__}
+        ms = winamax_full.matches(winamax_full.merge(objs))
+        known = {"at": now.isoformat(), "list": [{**m, "start": m["start"].isoformat()} for m in ms]}
+        if not ms:
+            rep["structure reçue"] = winamax_full.describe(objs)
+        db.kv_set(con, "wx_matches", known)
+    wx = [{**m, "start": datetime.fromisoformat(m["start"])} for m in known.get("list") or []]
+    rep["matchs Winamax vus"] = len(wx)
+    limit = (now - timedelta(hours=DIRECT_SHARP_H)).isoformat()
+    sharp = {r["event"]: r["t"] for r in db.rows(con, "SELECT event, MIN(fetched_at) t FROM c_quotes WHERE book=? GROUP BY event",
+                                                    (SHARP_BOOK,))}
+    cands, matched = [], 0
+    for eid, e in idx.events.items():
+        m = (e["start"] - now).total_seconds() / 60
+        if e["league"] not in LEAGUES or not 5 < m <= 30 * 60:
+            continue
+        w = next((x for x in wx if abs((x["start"] - e["start"]).total_seconds()) <= 3 * 3600
+                  and winamax_full.same(x["home"], e["home"]) and winamax_full.same(x["away"], e["away"])), None)
+        if w is None:
+            continue
+        matched += 1
+        if eid in sharp and sharp[eid] < limit:
+            continue
+        last = db.kv_get(con, f"wx_full:{eid}") or ""
+        if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < _full_every(m):
+            continue
+        cands.append((m, eid, w))
+    rep["rapprochés des nôtres"] = matched
+    unknown = Counter()
+    for m, eid, w in sorted(cands, key=lambda c: c[0])[:WX_PAGES_PASS]:
+        try:
+            objs = br.frames(winamax_full.match_url(w["id"]), wait_s=8,
+                             enough=lambda g, i=w["id"]: sum(len(d.get("bets") or {}) for d in g) > 15)
+        except direct.Refused as e:
+            refuse(str(e))
+            break
+        except Exception as e:
+            log.warning("Winamax (page du match) : %s", type(e).__name__)
+            continue
+        at, e = utcnow().isoformat(), idx.events[eid]
+        st = winamax_full.merge(objs)
+        rows = winamax_full.parse_match(st, w["id"], e["home"], e["away"], (w["home"], w["away"]), unknown)
+        db.kv_set(con, f"wx_full:{eid}", at)
+        if not rows:
+            rep["pages sans cote comprise"] = rep.get("pages sans cote comprise", 0) + 1
+            if "structure reçue" not in rep:
+                rep["structure reçue"] = winamax_full.describe(objs)
+            continue
+        for mk, per in {(r[0], r[1]) for r in rows}:
+            con.execute("DELETE FROM c_quotes WHERE event=? AND book=? AND market=? AND period=?", (eid, winamax_full.BOOK, mk, per))
+        con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)", [(eid, winamax_full.BOOK, *r, at) for r in rows])
+        rep["matchs lus"] += 1
+        rep["cotes"] += len(rows)
+        name = LEAGUES.get(e["league"], {}).get("name", e["league"])
+        rep.setdefault("par compétition", {})
+        rep["par compétition"][name] = rep["par compétition"].get(name, 0) + 1
+    if unknown:
+        rep["paris non compris"] = dict(unknown.most_common(20))
+    con.execute("DELETE FROM kv WHERE key LIKE 'wx_full:%' AND value < ?", (json.dumps((now - timedelta(days=3)).isoformat()),))
+    con.commit()
+    rep["en attente"] = max(0, len(cands) - WX_PAGES_PASS)
     return rep
 
 
@@ -1542,7 +1635,8 @@ def run(out: Path, live: dict | None = None) -> dict:
         status["étapes"]["relevés directs"] = {"matchs lus": len(direct_quotes) // 3, "enregistrés": n,
                                                "matchs dont une cote a bougé": len(moved)}
     # 4 bis. tous les types de paris d'Unibet, page de chaque match proche (sans quota)
-    for name, fn in (("Unibet complet", fetch_unibet_full), ("Betclic complet", fetch_betclic_full)):
+    for name, fn in (("Unibet complet", fetch_unibet_full), ("Betclic complet", fetch_betclic_full),
+                     ("Winamax complet", fetch_winamax_full)):
         try:
             status["étapes"][name] = fn(con, idx, utcnow())
         except Exception as e:
