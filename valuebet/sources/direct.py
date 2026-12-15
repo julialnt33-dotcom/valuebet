@@ -26,7 +26,28 @@ UNIBET_PAGES = {
     "soccer_epl": "angleterre/premier-league", "soccer_spain_la_liga": "espagne/laliga",
     "soccer_italy_serie_a": "italie/serie-a", "soccer_uefa_champs_league": "coupes-d-europe/ligue-des-champions",
     "soccer_uefa_europa_league": "coupes-d-europe/ligue-europa",
+    # vérifiés sur le site le 15 décembre 2026
+    "soccer_spain_copa_del_rey": "espagne/copa-del-rey", "soccer_italy_coppa_italia": "italie/coupe-d-italie",
+    "soccer_england_efl_cup": "angleterre/efl-cup", "soccer_germany_bundesliga": "allemagne/bundesliga-1",
+    "soccer_spain_segunda_division": "espagne/laliga-2", "soccer_greece_super_league": "grece/d1-grece",
 }
+# Autres compétitions : chemin reconnu par motif sur les pages d'Unibet (accueil football, page de chaque pays)
+UNIBET_PATTERNS = {
+    "soccer_germany_bundesliga2": r"allemagne/(bundesliga-2|2-bundesliga)",
+    "soccer_efl_champ": r"angleterre/championship",
+    "soccer_netherlands_eredivisie": r"pays-bas/eredivisie",
+    "soccer_portugal_primeira_liga": r"portugal/(liga-portugal|primeira-liga)(-betclic)?",
+    "soccer_belgium_first_div": r"belgique/(pro-league|jupiler-pro-league|d1-belgique)",
+    "soccer_turkey_super_league": r"turquie/(super-lig|d1-turquie)",
+    "soccer_spl": r"ecosse/(premiership|d1-ecosse)",
+    "soccer_italy_serie_b": r"italie/serie-b",
+    "soccer_fa_cup": r"angleterre/(fa-cup|coupe-d-angleterre)",
+    "soccer_france_coupe_de_france": r"france/coupe-de-france",
+    "soccer_germany_dfb_pokal": r"allemagne/(coupe-d-allemagne|dfb-pokal)",
+    "soccer_uefa_europa_conference_league": r"coupes-d-europe/(ligue-conference|conference-league|ligue-europa-conference)",
+}
+UNIBET_COUNTRIES = ["allemagne", "angleterre", "pays-bas", "portugal", "belgique", "turquie", "ecosse", "italie", "france",
+                    "coupes-d-europe"]
 # Début du nom affiché par Winamax. Les « Premier League » ou « Serie A » d'autres pays sont écartées ensuite : seuls les
 # matchs déjà connus (équipes et heure) de la compétition sont retenus.
 WINAMAX_WORDS = {"soccer_france_ligue_one": "Ligue 1", "soccer_france_ligue_two": "Ligue 2", "soccer_epl": "Premier League",
@@ -68,7 +89,7 @@ def parse_unibet(page: str) -> list[dict]:
             start = datetime.fromisoformat(e["startDate"])
             start = start if start.tzinfo else start.replace(tzinfo=PARIS)       # heure de Paris, sans fuseau écrit
             info[mid[1]] = (html.unescape(e["homeTeam"]["name"]), html.unescape(e["awayTeam"]["name"]),
-                            start.astimezone(timezone.utc))
+                            start.astimezone(timezone.utc), e["url"])
     out, seen = [], set()
     for block in page.split('class="psel-event__link"')[1:]:
         mid = re.search(r'href="[^"]*/(\d+)/[^"/]*"', block)
@@ -78,7 +99,7 @@ def parse_unibet(page: str) -> list[dict]:
         if not table:
             continue
         cells = re.findall(r'psel-outcome__label">\s*(.*?)\s*</span>.*?psel-outcome__data">\s*(.*?)\s*</span>', table[0], re.S)
-        home, away, start = info[mid[1]]
+        home, away, start, url = info[mid[1]]
         if len(cells) != 3 or len(re.findall(r"psel-outcome__data", table[0])) != 3:
             continue
         labels = [html.unescape(c[0]) for c in cells]
@@ -86,7 +107,7 @@ def parse_unibet(page: str) -> list[dict]:
         if labels[1] != "N" or labels[0] != home or labels[2] != away or None in odds or not _plausible(odds):
             continue
         seen.add(mid[1])
-        out.append({"home": home, "away": away, "startTime": start.isoformat(), "odds": odds})
+        out.append({"home": home, "away": away, "startTime": start.isoformat(), "odds": odds, "url": url})
     return out
 
 
@@ -95,8 +116,29 @@ def _plausible(odds: tuple) -> bool:
     return 1.0 <= sum(1 / o for o in odds) <= 1.25
 
 
-def unibet(league: str, session=requests) -> list[dict]:
-    r = session.get(f"https://www.unibet.fr/paris-football/{UNIBET_PAGES[league]}", headers=UA, timeout=30)
+def get_unibet(url: str, session=requests) -> str:
+    """Page publique d'Unibet (accueil, pays, compétition, match). Captcha ou refus : `Refused`."""
+    r = session.get(url, headers=UA, timeout=30)
+    _check(r)
+    if re.search(r"geo\.captcha-delivery|captcha-delivery\.com/captcha", r.text):
+        raise Refused("captcha")
+    return r.text
+
+
+def discover_unibet(pages: list[str]) -> dict[str, str]:
+    """{compétition: chemin Unibet} reconnus par motif dans les liens des pages lues."""
+    from .unibet_full import competitions
+    found = set().union(*(competitions(p) for p in pages)) if pages else set()
+    out = {}
+    for lg, pat in UNIBET_PATTERNS.items():
+        hit = sorted(x for x in found if re.fullmatch(pat, x))
+        if hit:
+            out[lg] = hit[0]
+    return out
+
+
+def unibet(league: str, session=requests, path: str | None = None) -> list[dict]:
+    r = session.get(f"https://www.unibet.fr/paris-football/{path or UNIBET_PAGES[league]}", headers=UA, timeout=30)
     _check(r)
     if 'id="sport-main-jsonLd"' not in r.text:
         if re.search(r"geo\.captcha-delivery|captcha-delivery\.com/captcha", r.text):

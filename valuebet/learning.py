@@ -28,6 +28,7 @@ import numpy as np
 from . import db
 from .board_engine import ASSUMED_MARGIN, SHARP, TARGETS, _family, model_prob, no_vig
 from .boards import PLAYER_MARKETS, Quote
+from .config import CUPS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_track (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, label TEXT, book TEXT,
@@ -200,7 +201,9 @@ def close(con, now: datetime) -> int:
 UNSETTLEABLE = ("FIRST_TEAM_TO_SCORE", "LAST_TEAM_TO_SCORE")
 
 
-NO_HALVES_LEAGUES = {"soccer_spain_copa_del_rey"}     # aucune source gratuite du score à la mi-temps
+# aucune source gratuite du score à la mi-temps (score final par The Odds API seulement) : les paris de mi-temps de ces
+# compétitions ne seraient jamais vérifiés (la Ligue Europa attendait 10 jours un fichier qui n'existe pas)
+NO_HALVES_LEAGUES = CUPS | {"soccer_uefa_europa_league", "soccer_uefa_europa_conference_league"}
 
 
 def verifiable(market: str, period: str, league: str) -> bool:

@@ -49,6 +49,11 @@ MAX_EDGE = 0.35
 WILD_MAX = 2.0             # au-delà de +200 %, ce n'est même plus testé (erreur de données certaine)
 # Paris sur les tirs : définitions des lignes pas encore vérifiées chez les bookmakers français, écartés ici.
 EXCLUDED = ("tirs",)
+# Match sans aucun prix Pinnacle (compétitions lues seulement sur Unibet, notamment) : nos statistiques n'y sont jugées
+# que si leur 1N2 reste proche de celui des bookmakers (marge retirée). Un gros écart sur le résultat signale presque
+# toujours un problème du modèle (équipe mal reconnue, effectif décimé, rotation de coupe), pas une erreur du marché :
+# tous les paris dérivés du match paraîtraient alors rentables à tort.
+COHERENCE = 0.12
 
 
 def _sig(z: float) -> float:
@@ -127,8 +132,11 @@ def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sh
         if k not in best or q.odds > best[k].odds:
             best[k] = q
 
+    unchecked = _incoherent(quotes, events, mps, sharp_ref)
     cands = []
     for sel, q in best.items():
+        if q.event in unchecked:
+            continue
         e, mp = events[q.event], mps[q.event]
         p = mp.prob(q.market, q.period, q.line, q.outcome, e["home"], e["away"])
         if p is None or not MIN_PROB <= p <= 0.97:
@@ -165,6 +173,32 @@ def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sh
         })
 
     return cands
+
+
+def _incoherent(quotes: list, events: dict, mps: dict, sharp_ref=None) -> set:
+    """Matchs sans prix Pinnacle dont le 1N2 du modèle s'écarte de plus de COHERENCE de celui des bookmakers (1N2 complet
+    d'au moins un bookmaker). Les matchs des compétitions lues sur Unibet ont toujours ce 1N2 (page de la compétition)."""
+    from .board_engine import no_vig
+    nv = no_vig(quotes)
+    market = {}
+    for sel, books in nv.items():
+        if sel[1] == "MATCH_RESULT" and sel[2] == "FULL_TIME":
+            vals = [p for b, p in books.items() if b in TARGETS]
+            if vals:
+                market.setdefault(sel[0], {})[sel[4]] = sum(vals) / len(vals)
+    out = set()
+    for eid in {q.event for q in quotes if q.event in mps and q.event in events}:
+        if sharp_ref and sharp_ref((eid, "MATCH_RESULT", "FULL_TIME", "", "HOME")):
+            continue                    # Pinnacle connu : il sert déjà de garde-fou (étiquette de désaccord)
+        m, e = market.get(eid, {}), events[eid]
+        if len(m) < 3:
+            continue
+        for o, pm in m.items():
+            p = mps[eid].prob("MATCH_RESULT", "FULL_TIME", "", o, e["home"], e["away"])
+            if p is None or abs(p - pm) > COHERENCE:
+                out.add(eid)
+                break
+    return out
 
 
 def _idea(c: dict) -> tuple:

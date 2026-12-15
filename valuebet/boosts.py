@@ -33,11 +33,22 @@ CAP, KELLY, MIN_EDGE, MAX_EDGE, MAX_EDGE_OLD, MIN_STAKE = 0.025, 0.25, 0.02, 0.3
 SIGMA = {"Pinnacle": 0.10, "OddsMaker": 0.20, "Elo": 0.25, "modèle de buts": 0.25}     # comme l'outil manuel de l'onglet
 W_STATS = {"OddsMaker": 0.25, "Elo": 0.10}         # poids de nos statistiques face à Pinnacle (qui compte pour 1)
 RESULT = {"res", "nodraw", "dc", "mrg"}            # seules conditions où le modèle Elo a été validé
-LEAGUE_WORDS = {"ligue des champions": "soccer_uefa_champs_league", "champions league": "soccer_uefa_champs_league",
-                "ligue europa": "soccer_uefa_europa_league", "europa league": "soccer_uefa_europa_league",
-                "coupe du roi": "soccer_spain_copa_del_rey", "copa del rey": "soccer_spain_copa_del_rey",
-                "ligue 1": "soccer_france_ligue_one", "ligue 2": "soccer_france_ligue_two", "premier league": "soccer_epl",
-                "liga": "soccer_spain_la_liga", "serie a": "soccer_italy_serie_a"}
+LEAGUE_WORDS = {
+    # les noms les plus précis d'abord : « 2. bundesliga » avant « bundesliga », « bundesliga » et « laliga 2 » avant « liga »
+    "ligue des champions": "soccer_uefa_champs_league", "champions league": "soccer_uefa_champs_league",
+    "ligue europa conférence": "soccer_uefa_europa_conference_league", "ligue conférence": "soccer_uefa_europa_conference_league",
+    "conference league": "soccer_uefa_europa_conference_league",
+    "ligue europa": "soccer_uefa_europa_league", "europa league": "soccer_uefa_europa_league",
+    "coupe du roi": "soccer_spain_copa_del_rey", "copa del rey": "soccer_spain_copa_del_rey",
+    "coupe d'italie": "soccer_italy_coppa_italia", "coppa italia": "soccer_italy_coppa_italia",
+    "efl cup": "soccer_england_efl_cup", "carabao": "soccer_england_efl_cup", "fa cup": "soccer_fa_cup",
+    "coupe de france": "soccer_france_coupe_de_france", "coupe d'allemagne": "soccer_germany_dfb_pokal",
+    "dfb pokal": "soccer_germany_dfb_pokal", "2. bundesliga": "soccer_germany_bundesliga2",
+    "bundesliga": "soccer_germany_bundesliga", "championship": "soccer_efl_champ", "eredivisie": "soccer_netherlands_eredivisie",
+    "liga portugal": "soccer_portugal_primeira_liga", "laliga 2": "soccer_spain_segunda_division",
+    "serie b": "soccer_italy_serie_b", "süper lig": "soccer_turkey_super_league", "super lig": "soccer_turkey_super_league",
+    "ligue 1": "soccer_france_ligue_one", "ligue 2": "soccer_france_ligue_two", "premier league": "soccer_epl",
+    "liga": "soccer_spain_la_liga", "serie a": "soccer_italy_serie_a"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_boosts (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, title TEXT, text TEXT, odds REAL,
@@ -299,7 +310,7 @@ def parse(b: dict, matches: Matches, players) -> tuple[list[dict] | None, str]:
     m = re.match(r"^(.+?) (gagnent|marquent)(?: chacune?s?)?\b(.*)$", re.sub(r"\s*\(.*?\)", "", text))
     if not m:
         return None, "type de pari pas encore couvert"
-    league = next((v for k, v in LEAGUE_WORDS.items() if k in norm(b["title"])), None)
+    league = next((v for k, v in LEAGUE_WORDS.items() if norm(k) in norm(b["title"])), None)
     names = [n for n in re.split(r", | et ", m[1]) if n.strip()]
     rest = re.sub(r" (?:de|dans|lors de) leurs? (?:propres? )?matchs?(?: respectifs?)?", "", m[3])
     legs = []
