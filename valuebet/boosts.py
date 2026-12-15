@@ -35,6 +35,7 @@ W_STATS = {"OddsMaker": 0.25, "Elo": 0.10}         # poids de nos statistiques f
 RESULT = {"res", "nodraw", "dc", "mrg"}            # seules conditions où le modèle Elo a été validé
 LEAGUE_WORDS = {"ligue des champions": "soccer_uefa_champs_league", "champions league": "soccer_uefa_champs_league",
                 "ligue europa": "soccer_uefa_europa_league", "europa league": "soccer_uefa_europa_league",
+                "coupe du roi": "soccer_spain_copa_del_rey", "copa del rey": "soccer_spain_copa_del_rey",
                 "ligue 1": "soccer_france_ligue_one", "ligue 2": "soccer_france_ligue_two", "premier league": "soccer_epl",
                 "liga": "soccer_spain_la_liga", "serie a": "soccer_italy_serie_a"}
 

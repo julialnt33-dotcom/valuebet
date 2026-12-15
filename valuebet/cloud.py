@@ -60,8 +60,17 @@ LEAGUE_NAMES = {
                                   "unibet-fr": ["Ligue des Champions"], "ps3838": ["UEFA - Champions League"]},
     "soccer_uefa_europa_league": {"betclic": ["Ligue Europa"], "winamax": ["Ligue Europa"], "unibet-fr": ["Ligue Europa"],
                                   "ps3838": ["UEFA - Europa League"]},
+    # Coupe du Roi (Espagne) : noms essayés dans l'ordre, le bon est retenu ; un nom introuvable n'est pas réessayé avant 24 h
+    "soccer_spain_copa_del_rey": {"betclic": ["Espagne Coupe du Roi", "Coupe du Roi", "Espagne Copa del Rey"],
+                                  "winamax": ["Coupe du Roi", "Copa del Rey"], "unibet-fr": ["Coupe du Roi", "Copa del Rey"],
+                                  "ps3838": ["Spain - Copa del Rey", "Spain - Cup", "Spain - Copa Del Rey"]},
 }
-DAY_ONLY = {"soccer_uefa_europa_league"}      # relevée le jour des matchs seulement (un jeudi, quand les autres se reposent)
+# relevées le jour des matchs seulement : Ligue Europa (un jeudi, quand les autres se reposent), Coupe du Roi (en semaine)
+DAY_ONLY = {"soccer_uefa_europa_league", "soccer_spain_copa_del_rey"}
+# Coupes à élimination directe sans source de score à 90 minutes ni de mi-temps (score final par The Odds API seulement) :
+# score accepté seulement s'il est forcément celui du temps réglementaire, et pas de paris de mi-temps (invérifiables)
+KNOCKOUT_NO_REG = {"soccer_spain_copa_del_rey"}
+REG_MAX_MIN = 125
 PS_BASE = "https://api.pulsescore.net/api"
 PS_MONTHLY = int(os.environ.get("PULSESCORE_MONTHLY", 500))
 PS_RESERVE = 15
@@ -147,6 +156,9 @@ def fetch_league(con, ps: PS, idx: EventIndex, league: str) -> dict:
     for book in (SHARP_BOOK,) + tuple(b for b in BOOKS if b != SHARP_BOOK):
         names = db.kv_get(con, f"c_name:{book}:{league}")
         cands = [names] if names else LEAGUE_NAMES.get(league, {}).get(book, [])
+        miss = db.kv_get(con, f"c_name_miss:{book}:{league}")
+        if not names and miss and miss > (utcnow() - timedelta(hours=24)).isoformat():
+            continue            # aucun nom trouvé hier : on n'use pas le budget à réessayer
         evs = []
         for name in cands:
             try:
@@ -158,6 +170,8 @@ def fetch_league(con, ps: PS, idx: EventIndex, league: str) -> dict:
                 db.kv_set(con, f"c_name:{book}:{league}", name)
                 break
             evs = []
+        if not evs and not names and book not in rep:
+            db.kv_set(con, f"c_name_miss:{book}:{league}", now_iso)
         if book in rep and not evs:
             continue            # relevé en échec : on garde les cotes précédentes plutôt que de tout effacer
         fetched[book] = [e for e in evs if not e.get("live")]
@@ -877,7 +891,7 @@ def _oa_score(con, e, every_h: int = 6) -> tuple | None:
             if r.status_code == 200:
                 if r.headers.get("x-requests-remaining"):
                     db.kv_set(con, "oddsapi_remaining", int(float(r.headers["x-requests-remaining"])))
-                games = [{"home": g["home_team"], "away": g["away_team"], "t": g["commence_time"],
+                games = [{"home": g["home_team"], "away": g["away_team"], "t": g["commence_time"], "u": g.get("last_update"),
                           "s": {x["name"]: x["score"] for x in (g.get("scores") or [])}}
                          for g in r.json() if g.get("completed") and g.get("scores")]
                 old = {(g["home"], g["t"]): g for g in cache.get("games", [])}
@@ -890,11 +904,24 @@ def _oa_score(con, e, every_h: int = 6) -> tuple | None:
     for g in cache.get("games", []):
         if abs((_utc(g["t"]) - start).total_seconds()) <= 3 * 3600 and same_team(g["home"], e["home"]) \
                 and same_team(g["away"], e["away"]):
+            if lg in KNOCKOUT_NO_REG and not regulation_only(g):
+                return None         # prolongation possible : le score à 90 minutes n'est pas sûr, pari laissé en attente
             try:
                 return int(g["s"][g["home"]]), int(g["s"][g["away"]]), None, None
             except (KeyError, TypeError, ValueError):
                 return None
     return None
+
+
+def regulation_only(g: dict) -> bool:
+    """Score d'un match à élimination directe sûrement acquis dans le temps réglementaire : sa dernière mise à jour est
+    arrivée moins de 2 h 05 après le coup d'envoi (fin du temps réglementaire vers 1 h 55 ; une prolongation commence vers
+    2 h). Que The Odds API compte ou non la prolongation, un score figé avant cette heure est celui des 90 minutes : s'il
+    y a eu prolongation sans but, il est identique ; un but ou une séance de tirs au but après 2 h 05 le rend « pas sûr »."""
+    try:
+        return (_utc(g["u"]) - _utc(g["t"])).total_seconds() <= REG_MAX_MIN * 60
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def reopen_unverified(con, now: datetime) -> int:
@@ -1056,7 +1083,7 @@ def _team_low(r) -> tuple[str, float, bool]:
         g = group(r["market"], r["period"] or "FULL_TIME")
     except Exception:
         g = "autres"
-    elo = r["league"] in ("soccer_uefa_champs_league", "soccer_uefa_europa_league")
+    elo = r["league"] in ("soccer_uefa_champs_league", "soccer_uefa_europa_league", "soccer_spain_copa_del_rey")
     sigma = stats_picks.SIGMA.get(g.split(" · ")[0], 0.22) + (0.03 if "mi-temps" in g else 0.0) + (stats_picks.ELO_EXTRA if elo else 0.0)
     vl = r["odds"] * stats_picks._sig(stats_picks._logit(r["prob"]) - sigma) - 1
     return g, vl, vl >= stats_picks.need(r["odds"])
@@ -1416,6 +1443,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
+                   and learning.verifiable(b.market, b.period, b.league)
                    and not getattr(b, "boost", False)]      # une cote boostée n'est pas un pari « À jouer » (onglet Cotes boostées)
     # onglet Stats : une vingtaine de paris des matchs du jour, équipes et joueurs ensemble
     res["top"] = stats_picks.top(res.get("statpicks") or [], res.get("joueurs") or [])

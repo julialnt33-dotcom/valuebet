@@ -59,7 +59,8 @@ MAX_AGE_H = 48                       # cotes des jours suivants : relevées depu
 SAME_SET, PER_EVENT = 2, 3           # variété : mêmes matchs 2 fois au plus, un match dans 3 combinés au plus
 
 LEAGUE_ORDER = ["soccer_uefa_champs_league", "soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a",
-                "soccer_france_ligue_one", "soccer_germany_bundesliga", "soccer_uefa_europa_league"]
+                "soccer_france_ligue_one", "soccer_germany_bundesliga", "soccer_uefa_europa_league",
+                "soccer_spain_copa_del_rey"]
 MAX_MYMATCH, MYMATCH_MATCHES = 6, 6
 
 SCHEMA = """
