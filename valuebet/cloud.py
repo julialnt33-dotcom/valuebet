@@ -1602,7 +1602,8 @@ def run(out: Path, live: dict | None = None) -> dict:
         n_pick[c["event"]] += 1
     kind = lambda mp: None if mp is None else ("Elo" if getattr(mp, "elo_ok", True) else "Elo non validé") if hasattr(mp, "elo") else "OddsMaker"
     res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
-                            "model": kind(om_mps.get(k)), "n": n_pick[k]} for k, e in sorted(day_events.items(), key=lambda x: x[1]["start"])]
+                            "model": kind(om_mps.get(k)), "n": n_pick[k],
+                            "far": k in stats_picks.LAST_INCOHERENT} for k, e in sorted(day_events.items(), key=lambda x: x[1]["start"])]
     try:            # « À tenter » : petite mise sur les paris sûrs selon nos stats que Pinnacle ne contredit pas
         res["tenter"], res["tenter_bilan"] = tries(con, res["top"], {(b.event, b.label) for b in res["play"]}, utcnow())
         status["étapes"]["à tenter"] = len(res["tenter"])

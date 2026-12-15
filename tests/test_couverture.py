@@ -135,3 +135,18 @@ def test_model_far_from_market_is_not_trusted_without_pinnacle():
     mps = {"ok": MP(0.50), "faux": MP(0.70)}                                   # « faux » : 70 % contre 47 %
     got = {c["event"] for c in stats_picks.candidates(qs, ev, mps, None, now)}
     assert "ok" in got and "faux" not in got
+
+
+def test_far_match_is_flagged_for_the_site():
+    from valuebet import stats_picks
+    from valuebet.boards import Quote
+    now = datetime(2026, 1, 1, 10)
+
+    class MP:
+        def prob(self, market, period, line, outcome, home="", away=""):
+            return {"HOME": 0.75, "DRAW": 0.15, "AWAY": 0.10}.get(outcome, 0.5)
+    ev = {"x": {"home": "A", "away": "B", "league": "l", "start": now + timedelta(hours=5)}}
+    qs = [Quote("x", "unibet-fr", "MATCH_RESULT", "FULL_TIME", "", o, o, odds, now.isoformat())
+          for o, odds in (("HOME", 2.6), ("DRAW", 3.3), ("AWAY", 2.7))]
+    stats_picks.picks(qs, ev, {"x": MP()}, None, now)
+    assert stats_picks.LAST_INCOHERENT == {"x"}
