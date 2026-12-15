@@ -37,7 +37,7 @@ from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stret
 from . import stats_picks, stats_track, elo, boost_tool, boosts, combines, joueurs, membres, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import CUPS, LEAGUES, settings
-from .sources import boost_pages, direct
+from .sources import betclic_full, boost_pages, direct
 from .teams import match_team, same_team
 
 log = logging.getLogger("valuebet.cloud")
@@ -77,6 +77,8 @@ ALL_LEAGUES = list(LEAGUE_NAMES) + UNIBET_ONLY
 CUP_DAY = CUPS | {"soccer_uefa_europa_conference_league"}      # relevées le jour des matchs seulement
 UB_PAGES_PASS = int(os.environ.get("UNIBET_PAGES_PASS", 24) or 24)   # pages de match Unibet lues au plus par passage
 UB_COMP_PASS = 12                                                    # pages de compétition au plus par passage
+BC_PAGES_PASS = int(os.environ.get("BETCLIC_PAGES_PASS", 24) or 24)  # pages de match Betclic lues au plus par passage
+BC_COMP_PASS = 12
 REG_MAX_MIN = 125
 PS_BASE = "https://api.pulsescore.net/api"
 PS_MONTHLY = int(os.environ.get("PULSESCORE_MONTHLY", 500))
@@ -302,9 +304,9 @@ def schedule(con, key: str) -> dict[str, float]:
     now = utcnow()
     mins = {}
     kick = dict(cache.get("kickoffs") or {})
-    for lg in UNIBET_ONLY:            # calendrier absent chez The Odds API : celui lu sur la page Unibet de la compétition
-        if not kick.get(lg):
-            kick[lg] = db.kv_get(con, f"ub_kick:{lg}") or []
+    for lg in ALL_LEAGUES:            # calendrier absent chez The Odds API (coupes, petits championnats) : celui lu sur les
+        if not kick.get(lg):          # pages Unibet et Betclic de la compétition
+            kick[lg] = sorted(set(db.kv_get(con, f"ub_kick:{lg}") or []) | set(db.kv_get(con, f"bc_kick:{lg}") or []))
     for lg, times in kick.items():
         fut = [(_utc(t) - now).total_seconds() / 60 for t in times if _utc(t) > now]
         if fut:
@@ -401,8 +403,8 @@ def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, di
                 refuse("unibet-fr", str(e))
                 paths = {}
             # compétitions sans calendrier connu : leur page est relue toutes les 12 h pour découvrir leurs matchs
-            unknown = [lg for lg in paths if lg not in mins and (db.kv_get(con, f"c_last:direct-unibet-fr:{lg}") or "")
-                       < (now - timedelta(hours=12)).isoformat()]
+            unknown = [lg for lg in paths if lg not in mins and (db.kv_get(con, f"ub_kick:{lg}") is None or (
+                db.kv_get(con, f"c_last:direct-unibet-fr:{lg}") or "") < (now - timedelta(hours=12)).isoformat())]
             todo = [x for x in wanted("unibet-fr") if x in paths and (x not in CUP_DAY or mins[x] <= 14 * 60)] + unknown
             for i, lg in enumerate(todo[:UB_COMP_PASS]):
                 if i:
@@ -421,10 +423,45 @@ def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, di
                 n += len(evs)
                 # matchs de la compétition (pour lire ensuite leur page complète) et son calendrier
                 db.kv_set(con, f"ub_ev:{lg}", [{k: e[k] for k in ("home", "away", "startTime", "url")} for e in evs])
-                if lg in UNIBET_ONLY:
-                    db.kv_set(con, f"ub_kick:{lg}", sorted(e["startTime"] for e in evs))
+                db.kv_set(con, f"ub_kick:{lg}", sorted(e["startTime"] for e in evs))    # calendrier de secours
             if n:
                 rep["unibet-fr"] = f"{n} matchs"
+    if _on("DIRECT_BETCLIC"):
+        if paused("betclic"):
+            rep["betclic"] = f"en pause ({paused('betclic')})"
+        else:
+            n, seen = 0, 0
+            try:
+                paths = betclic_paths(con, now)
+            except direct.Refused as e:
+                refuse("betclic", str(e))
+                paths = {}
+            unknown = [lg for lg in paths if lg not in mins and (db.kv_get(con, f"bc_kick:{lg}") is None or (
+                db.kv_get(con, f"c_last:direct-betclic:{lg}") or "") < (now - timedelta(hours=12)).isoformat())]
+            todo = [x for x in wanted("betclic") if x in paths and (x not in CUP_DAY or mins[x] <= 14 * 60)]
+            todo += [x for x in unknown if x not in todo]
+            for i, lg in enumerate(todo[:BC_COMP_PASS]):
+                if i:
+                    time.sleep(1.5)
+                try:
+                    evs = betclic_full.parse_competition(direct.get_betclic(betclic_full.url(paths[lg])), now)
+                except direct.Refused as e:
+                    refuse("betclic", str(e))
+                    break
+                except Exception as e:
+                    log.warning("Betclic %s : %s", lg, type(e).__name__)
+                    rep["betclic"] = f"erreur {type(e).__name__}"
+                    continue
+                seen += 1
+                db.kv_set(con, f"c_last:direct-betclic:{lg}", utcnow().isoformat())
+                db.kv_set(con, f"bc_ev:{lg}", [{k: e[k] for k in ("home", "away", "startTime", "url", "names")} for e in evs])
+                db.kv_set(con, f"bc_kick:{lg}", sorted(e["startTime"] for e in evs))     # calendrier de secours
+                withodds = [e for e in evs if e["odds"]]
+                if withodds:
+                    out[("betclic", lg)] = withodds
+                n += len(withodds)
+            if seen:
+                rep["betclic"] = f"{n} matchs ({seen} compétitions lues)"
     if token and _on("DIRECT_WINAMAX"):
         day, want = f"direct_wx:{now:%Y-%m-%d}", [x for x in wanted("winamax", 2) if x in direct.WINAMAX_WORDS]
         runs = db.kv_get(con, day, 0)
@@ -474,66 +511,99 @@ def unibet_paths(con, now: datetime) -> dict[str, str]:
     return {**(got.get("paths") or {}), **direct.UNIBET_PAGES}
 
 
+def betclic_paths(con, now: datetime) -> dict[str, str]:
+    """{compétition: chemin de sa page Betclic}. Numéros vérifiés, plus ceux trouvés par motif dans les liens de l'accueil
+    football et du Top européen (relus toutes les 12 h : 2 pages)."""
+    got = db.kv_get(con, "bc_paths") or {}
+    if (got.get("at") or "") < (now - timedelta(hours=12)).isoformat():
+        found = {}
+        for i, u in enumerate(betclic_full.HUB):
+            if i:
+                time.sleep(1.5)
+            try:
+                found.update(betclic_full.competitions(direct.get_betclic(u)))
+            except direct.Refused:
+                raise
+            except Exception as e:
+                log.warning("Betclic %s : %s", u, type(e).__name__)
+        got = {"at": now.isoformat(), "paths": {**(got.get("paths") or {}), **found}}
+        db.kv_set(con, "bc_paths", got)
+    return {lg: p for lg, p in {**(got.get("paths") or {}), **betclic_full.PAGES}.items() if lg in LEAGUES}
+
+
 def _full_every(m: float) -> float:
     """Minutes entre deux lectures complètes de la page d'un match, selon le temps avant le coup d'envoi."""
     return 40 if m <= 120 else 90 if m <= 360 else 360 if m <= 1440 else 720
 
 
 def fetch_unibet_full(con, idx: EventIndex, now: datetime) -> dict:
-    """Tous les types de paris d'Unibet, page par page, pour les matchs des 30 prochaines heures (les plus proches d'abord).
+    """Tous les types de paris d'Unibet, page par page, pour les matchs des 30 prochaines heures (les plus proches d'abord)."""
+    from .sources import unibet_full
+    return fetch_full(con, idx, now, unibet_full.BOOK, "ub", direct.get_unibet,
+                      lambda page, ev: unibet_full.parse_event(page, ev["home"], ev["away"]), "DIRECT_UNIBET", UB_PAGES_PASS)
+
+
+def fetch_betclic_full(con, idx: EventIndex, now: datetime) -> dict:
+    """Tous les types de paris affichés par Betclic sur la page de chaque match des 30 prochaines heures."""
+    return fetch_full(con, idx, now, betclic_full.BOOK, "bc", direct.get_betclic,
+                      lambda page, ev: betclic_full.parse_event(page, ev["home"], ev["away"], tuple(ev.get("names") or ())),
+                      "DIRECT_BETCLIC", BC_PAGES_PASS)
+
+
+def fetch_full(con, idx: EventIndex, now: datetime, book: str, pre: str, get, parse, env: str, per_pass: int) -> dict:
+    """Page de chaque match proche d'un bookmaker (matchs listés sous kv `{pre}_ev:<compétition>`), lue en entier.
 
     Une cote n'est enregistrée que si le match n'a aucun prix Pinnacle, ou un prix Pinnacle de moins d'1 h sur tous ses
     paris : comparer une cote fraîche à un vieux prix Pinnacle créerait de faux avantages (même règle que le 1N2 direct)."""
-    from .sources import unibet_full
-    if not _on("DIRECT_UNIBET") or (db.kv_get(con, "direct_pause:unibet-fr") or {}).get("until", "") > now.isoformat():
+    if not _on(env) or (db.kv_get(con, f"direct_pause:{book}") or {}).get("until", "") > now.isoformat():
         return {}
     limit = (now - timedelta(hours=DIRECT_SHARP_H)).isoformat()
     sharp = {r["event"]: r["t"] for r in db.rows(con, "SELECT event, MIN(fetched_at) t FROM c_quotes WHERE book=? GROUP BY event",
                                                     (SHARP_BOOK,))}
     cands = []
     for lg in ALL_LEAGUES:
-        for ev in db.kv_get(con, f"ub_ev:{lg}") or []:
+        for ev in db.kv_get(con, f"{pre}_ev:{lg}") or []:
             eid = idx.resolve(ev, lg, create=False)
             if eid is None or not ev.get("url"):
                 continue
             m = (idx.events[eid]["start"] - now).total_seconds() / 60
             if not 5 < m <= 30 * 60 or (eid in sharp and sharp[eid] < limit):
                 continue
-            last = db.kv_get(con, f"ub_full:{eid}") or ""
+            last = db.kv_get(con, f"{pre}_full:{eid}") or ""
             if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < _full_every(m):
                 continue
             cands.append((m, eid, ev))
     rep = {"matchs lus": 0, "cotes": 0}
-    for i, (m, eid, ev) in enumerate(sorted(cands, key=lambda c: c[0])[:UB_PAGES_PASS]):
+    for i, (m, eid, ev) in enumerate(sorted(cands, key=lambda c: c[0])[:per_pass]):
         if i:
             time.sleep(1.5)
         try:
-            page = direct.get_unibet(ev["url"])
+            page = get(ev["url"])
         except direct.Refused as e:
-            db.kv_set(con, "direct_pause:unibet-fr", {"until": (now + timedelta(hours=DIRECT_PAUSE_H)).isoformat(), "why": str(e)})
+            db.kv_set(con, f"direct_pause:{book}", {"until": (now + timedelta(hours=DIRECT_PAUSE_H)).isoformat(), "why": str(e)})
             rep["refus"] = str(e)
             break
         except Exception as e:
-            log.warning("Unibet (page du match) : %s", type(e).__name__)
+            log.warning("%s (page du match) : %s", book, type(e).__name__)
             continue
         at = utcnow().isoformat()
         e = idx.events[eid]
-        rows = unibet_full.parse_event(page, ev["home"], ev["away"])
-        db.kv_set(con, f"ub_full:{eid}", at)
+        rows = parse(page, ev)
+        db.kv_set(con, f"{pre}_full:{eid}", at)
         if not rows:
+            rep["pages sans cote comprise"] = rep.get("pages sans cote comprise", 0) + 1
             continue
         for mk, per in {(r[0], r[1]) for r in rows}:        # ce tableau remplace l'ancien (issue retirée = plus proposée)
-            con.execute("DELETE FROM c_quotes WHERE event=? AND book=? AND market=? AND period=?", (eid, unibet_full.BOOK, mk, per))
-        con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)",
-                        [(eid, unibet_full.BOOK, *r, at) for r in rows])
+            con.execute("DELETE FROM c_quotes WHERE event=? AND book=? AND market=? AND period=?", (eid, book, mk, per))
+        con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)", [(eid, book, *r, at) for r in rows])
         rep["matchs lus"] += 1
+        name = LEAGUES.get(e["league"], {}).get("name", e["league"])
         rep.setdefault("par compétition", {})
-        rep["par compétition"][LEAGUES.get(e["league"], {}).get("name", e["league"])] = \
-            rep["par compétition"].get(LEAGUES.get(e["league"], {}).get("name", e["league"]), 0) + 1
+        rep["par compétition"][name] = rep["par compétition"].get(name, 0) + 1
         rep["cotes"] += len(rows)
-    con.execute("DELETE FROM kv WHERE key LIKE 'ub_full:%' AND value < ?", (json.dumps((now - timedelta(days=3)).isoformat()),))
+    con.execute(f"DELETE FROM kv WHERE key LIKE '{pre}_full:%' AND value < ?", (json.dumps((now - timedelta(days=3)).isoformat()),))
     con.commit()
-    rep["en attente"] = max(0, len(cands) - UB_PAGES_PASS)
+    rep["en attente"] = max(0, len(cands) - per_pass)
     return rep
 
 
@@ -546,7 +616,7 @@ def direct_moves(con, idx: EventIndex, got: dict) -> tuple[list[Quote], dict[str
     for (book, lg), evs in got.items():
         synced = max((db.kv_get(con, f"c_last:{s}:{lg}") or "" for s in ("ps", "oa")), default="")
         for ev in evs:
-            eid = idx.resolve(ev, lg, create=lg in UNIBET_ONLY)
+            eid = idx.resolve(ev, lg, create=lg in UNIBET_ONLY or lg in CUPS)     # coupe : match créé sans attendre PulseScore
             if eid is None or idx.events[eid]["start"] <= now:
                 continue
             o, at = ev["odds"], now.isoformat()
@@ -1472,11 +1542,12 @@ def run(out: Path, live: dict | None = None) -> dict:
         status["étapes"]["relevés directs"] = {"matchs lus": len(direct_quotes) // 3, "enregistrés": n,
                                                "matchs dont une cote a bougé": len(moved)}
     # 4 bis. tous les types de paris d'Unibet, page de chaque match proche (sans quota)
-    try:
-        status["étapes"]["Unibet complet"] = fetch_unibet_full(con, idx, utcnow())
-    except Exception as e:
-        log.exception("Unibet complet en échec")
-        status["étapes"]["Unibet complet"] = f"erreur {type(e).__name__}"
+    for name, fn in (("Unibet complet", fetch_unibet_full), ("Betclic complet", fetch_betclic_full)):
+        try:
+            status["étapes"][name] = fn(con, idx, utcnow())
+        except Exception as e:
+            log.exception("%s en échec", name)
+            status["étapes"][name] = f"erreur {type(e).__name__}"
     status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
 
     try:        # un match n'est rangé dans un championnat que si ses deux équipes y jouent (membres.py)
