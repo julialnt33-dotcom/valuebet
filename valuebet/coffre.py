@@ -18,6 +18,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import hmac
+import logging
 import os
 import sqlite3
 import unicodedata
@@ -29,6 +30,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 ITER = 600_000              # même valeur dans web_cloud/index.html
 DATA, STATE = b"VBD1", b"VBS1"
 STATE_SECRETS = ("PULSESCORE_KEY", "ODDS_API_KEY")
+log = logging.getLogger(__name__)
 
 
 class Illisible(Exception):
@@ -128,6 +130,10 @@ def lock(out: Path) -> list[Path]:
     pw = password()
     if pw and (out / "data.json").exists():
         (out / "data.enc").write_bytes(seal_data((out / "data.json").read_bytes(), pw))
+        from valuebet import comptes
+        if comptes.stale(hashlib.pbkdf2_hmac("sha256", pw.encode(), _salt(), ITER)):
+            log.warning("Les comptes en plus (web_cloud/comptes.json) ne s'ouvrent plus : SITE_PASSWORD ou "
+                        "PULSESCORE_KEY a changé, refaire ces comptes avec python -m valuebet.comptes")
     if (out / "state.db").exists():
         (out / "state.enc").write_bytes(seal_state(_snapshot(out / "state.db")))
     return [p for p in (out / "data.enc", out / "state.enc") if p.exists()]

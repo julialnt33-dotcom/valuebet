@@ -275,6 +275,18 @@ Ce sont donc les **données** qui sont protégées : elles sont chiffrées avant
 - **Ne pas revenir à une version du code d'avant le verrou** : elle ne sait pas lire `state.enc` et repartirait d'une base vide.
 - Reste visible par tous : le code, ce README et l'écran du mot de passe.
 
+### Plusieurs comptes (15 décembre 2026)
+
+L'écran demande un **identifiant** et un mot de passe. Tous les comptes ouvrent les mêmes données (`valuebet/comptes.py`).
+- Compte principal : celui de `SITE_PASSWORD`, marqué `direct`. Les autres : la clé des données y est rangée sous leur
+  mot de passe, dans `web_cloud/comptes.json` (public, sans identifiant en clair ni mot de passe).
+- **Ajouter ou changer** un compte : `SITE_PASSWORD=… python -m valuebet.comptes ajouter IDENTIFIANT --data data.enc`
+  (copie de `data.enc` prise sur la branche `live`), puis publier `comptes.json`. **Retirer** : `… retirer IDENTIFIANT`.
+- Retirer un compte ne vide pas les appareils où il est déjà ouvert : pour couper l'accès tout de suite, changer aussi
+  `SITE_PASSWORD`, puis refaire les autres comptes.
+- Changer `SITE_PASSWORD` ou `PULSESCORE_KEY` change la clé des données : les comptes en plus sont alors à refaire (le
+  journal de la tâche le signale). Le compte principal, lui, marche toujours.
+
 ## Apparence du site (8 décembre 2026)
 
 Chaque onglet est un endroit du stade, un soir de match, avec son affiche en fond et sa couleur :
