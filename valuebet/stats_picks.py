@@ -54,6 +54,7 @@ EXCLUDED = ("tirs",)
 # toujours un problème du modèle (équipe mal reconnue, effectif décimé, rotation de coupe), pas une erreur du marché :
 # tous les paris dérivés du match paraîtraient alors rentables à tort.
 COHERENCE = 0.12
+LAST_INCOHERENT: set = set()      # matchs écartés par ce garde-fou au dernier classement (affiché dans « matchs analysés »)
 
 
 def _sig(z: float) -> float:
@@ -133,6 +134,9 @@ def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sh
             best[k] = q
 
     unchecked = _incoherent(quotes, events, mps, sharp_ref)
+    if not per_book:
+        LAST_INCOHERENT.clear()
+        LAST_INCOHERENT.update(unchecked)
     cands = []
     for sel, q in best.items():
         if q.event in unchecked:

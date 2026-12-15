@@ -420,7 +420,7 @@ function rowPick(c){
 function coverage(){        // tous les matchs du jour sont analysés, même ceux qui n'ont aucun pari retenu
   const M=DATA.stats_matchs||[]; if(!M.length) return "";
   const got=M.filter(m=>m.n).length;
-  const why=m=>m.model==="OddsMaker"?"aucun pari assez intéressant":m.model==="Elo"?"aucun pari assez intéressant (coupe d'Europe : seuls le résultat et les handicaps sont jugés)":m.model==="Elo non validé"?"modèle pas assez fiable pour ces clubs":"pas de statistiques sur ces équipes";
+  const why=m=>m.far?"écarté par prudence : notre 1N2 est trop loin de celui des bookmakers (équipe mal reconnue ou effectif changé)":m.model==="OddsMaker"?"aucun pari assez intéressant":m.model==="Elo"?"aucun pari assez intéressant (coupe : seuls le résultat et les handicaps sont jugés)":m.model==="Elo non validé"?"modèle pas assez fiable pour ces clubs":"pas de statistiques sur ces équipes";
   return `<p class="note">${plural(M.length,"match")} analysé${M.length>1?"s":""}, paris retenus sur ${plural(got,"match")}. Un match sans pari retenu n'a rien d'assez intéressant : la liste n'est jamais complétée avec des paris moins bons.</p>`
     + fold("matchs",`Voir les ${M.length} matchs analysés`,`<ul class="pbl">${M.map(m=>`<li><div><b>${esc(m.match)}</b><small>${esc(LG[m.league]||m.league)}, ${when(m.start)}${m.n?"":`, ${why(m)}`}</small></div><em class="${m.n?"up":"wait"}">${m.n?plural(m.n,"pari"):"aucun"}</em></li>`).join("")}</ul>`);
 }
@@ -431,7 +431,7 @@ function statBlock(){
   let h = LEAD.statpicks(), how = `<p class="note">${HOW_STATS}</p>`;
   if(F.retenue) how += `<p class="note">Correction appliquée : les stats sous-estiment l'écart de niveau entre favori et outsider. Appris sur ${F.n} matchs réels (aucune cote de bookmaker), l'écart est étiré de ${num((F.s||0)*100,0)} % ; sur ${F.n_contrôle} matchs gardés de côté, la précision passe de ${num(lc["sans correction"],3)} à ${num(lc["avec correction"],3)} (log loss, plus bas = mieux).</p>`;
   else if(F.n) how += `<p class="note">Correction favori/outsider testée sur ${F.n} matchs réels : elle n'améliorait pas assez les matchs de contrôle, elle n'est donc pas appliquée.</p>`;
-  if(ALL.some(c=>c.model==="Elo ClubElo")) how += `<p class="note">Coupes d'Europe : les clubs viennent de championnats différents, la chance vient donc du modèle Elo (niveau de chaque club d'après ClubElo). Il n'est utilisé que sur le résultat et les handicaps, entre clubs des grands championnats européens, et son bilan est tenu à part ci-dessous.</p>`;
+  if(ALL.some(c=>c.model==="Elo ClubElo")) how += `<p class="note">Coupes (d'Europe et nationales) : les clubs viennent de championnats ou de divisions différents, la chance vient donc du modèle Elo (niveau de chaque club d'après ClubElo). Il n'est utilisé que sur le résultat et les handicaps, et son bilan est tenu à part ci-dessous.</p>`;
   h += `<div class="seg" role="group" aria-label="Que veux-tu voir ?">${[["all","Top du jour"],["lg","Par championnat"],["pl","Joueurs"]].map(([k,n])=>`<button data-o="${k}" class="${pickLeague===k?"on":""}" aria-pressed="${pickLeague===k}">${n}</button>`).join("")}</div>`;
   if(pickLeague==="pl") return h.replace(LEAD.statpicks(), LEAD.players()) + filters(DATA.joueurs||[]) + playerBlock();
   h += filters(L) + coverage();
