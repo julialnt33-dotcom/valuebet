@@ -125,6 +125,15 @@ def get_unibet(url: str, session=requests) -> str:
     return r.text
 
 
+def get_betclic(url: str, session=requests) -> str:
+    """Page publique de Betclic (accueil football, compétition, match). Captcha ou refus : `Refused`."""
+    r = session.get(url, headers=UA, timeout=30)
+    _check(r)
+    if re.search(r"captcha-delivery|cf-chl-|/challenge-platform/|Access Denied", r.text[:20000]):
+        raise Refused("captcha")
+    return r.text
+
+
 def discover_unibet(pages: list[str]) -> dict[str, str]:
     """{compétition: chemin Unibet} reconnus par motif dans les liens des pages lues."""
     from .unibet_full import competitions

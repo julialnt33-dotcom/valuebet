@@ -38,6 +38,22 @@ def publish(out: Path) -> bool:
         return bool(token and repo) and push_live(site, token, repo)
 
 
+def new_version() -> str | None:
+    """Nouvelle version du code sur main depuis le début de la tâche : son identifiant, sinon None.
+    La tâche s'arrête alors après le passage en cours ; la suivante repart sur la nouvelle version (au plus 15 min)."""
+    sha, repo, token = os.environ.get("GITHUB_SHA"), os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
+    if not sha or not repo:
+        return None
+    auth = f"x-access-token:{token}@" if token else ""
+    try:
+        r = subprocess.run(["git", "ls-remote", f"https://{auth}github.com/{repo}.git", "refs/heads/main"],
+                           capture_output=True, text=True, timeout=30)
+        head = (r.stdout.split() or [""])[0]
+    except Exception:
+        return None
+    return head if len(head) == 40 and head != sha else None
+
+
 def prepare(out: Path, site: Path) -> None:
     """Met dans `site` exactement ce qui sera public : la page, et les données (chiffrées si le site est verrouillé)."""
     for f in (ROOT / "web_cloud").iterdir():
@@ -124,6 +140,10 @@ def main() -> None:
         publish(out)
         nxt = t0 + a.every * 60
         if nxt + 4 * 60 > end:          # plus le temps pour un passage complet : la tâche suivante prend le relais
+            break
+        v = new_version()
+        if v:
+            log.info("Nouvelle version %s sur main : la tâche s'arrête, la suivante repart avec elle", v[:7])
             break
         watch(eye, out, nxt, extra)
     eye.close()
