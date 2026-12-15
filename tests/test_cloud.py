@@ -519,3 +519,20 @@ def test_stats_top_mixes_types_and_fills_to_twenty():
     assert first_weak >= 8 and not any(c["solid"] for c in L[first_weak:])                     # les sûrs d'abord
     assert next(c for c in L if c["of"] == "player")["src"] == "fdo"                           # la source des stats du joueur reste lisible
     assert max(sum(c["event"] == e for c in L) for e in {c["event"] for c in L}) <= 5
+
+
+def test_coupe_du_roi_suivie_et_verifiable():
+    """Coupe du Roi : relevée les jours de match, score accepté seulement s'il ne peut pas inclure de prolongation,
+    pas de paris de mi-temps (aucune source du score à la pause)."""
+    from valuebet import cloud, learning
+    from valuebet.config import LEAGUES
+    lg = "soccer_spain_copa_del_rey"
+    assert lg in cloud.LEAGUE_NAMES and lg in cloud.DAY_ONLY and LEAGUES[lg]["name"] == "Coupe du Roi"
+    t = "2026-12-15T20:00:00Z"
+    assert cloud.regulation_only({"t": t, "u": "2026-12-15T21:54:00Z"})          # figé à 1 h 54 : 90 minutes
+    assert not cloud.regulation_only({"t": t, "u": "2026-12-15T22:31:00Z"})      # 2 h 31 : prolongation possible
+    assert not cloud.regulation_only({"t": t, "u": None})
+    assert learning.verifiable("MATCH_RESULT", "FULL_TIME", lg)
+    assert not learning.verifiable("MATCH_RESULT", "FIRST_HALF", lg)
+    assert not learning.verifiable("HALF_TIME_FULL_TIME", "FULL_TIME", lg)
+    assert learning.verifiable("MATCH_RESULT", "FIRST_HALF", "soccer_spain_la_liga")

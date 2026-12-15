@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from .board_engine import SHARP, TARGETS
-from .learning import UNSETTLEABLE
+from .learning import UNSETTLEABLE, verifiable
 from .oddsmaker.tracker import group
 
 MAX_ODDS = 15.0
@@ -120,6 +120,8 @@ def candidates(quotes: list, events: dict, mps: dict, applier, now: datetime, sh
         except (TypeError, ValueError):
             continue
         if q.market in UNSETTLEABLE:          # ordre des buts inconnu : pari impossible à vérifier, jamais proposé
+            continue
+        if not verifiable(q.market, q.period, e["league"]):     # mi-temps d'une coupe sans score à la pause
             continue
         k = (q.sel, q.book) if per_book else q.sel          # par bookmaker : pour les combinés, joués chez un seul
         if k not in best or q.odds > best[k].odds:

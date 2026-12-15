@@ -200,6 +200,14 @@ def close(con, now: datetime) -> int:
 UNSETTLEABLE = ("FIRST_TEAM_TO_SCORE", "LAST_TEAM_TO_SCORE")
 
 
+NO_HALVES_LEAGUES = {"soccer_spain_copa_del_rey"}     # aucune source gratuite du score à la mi-temps
+
+
+def verifiable(market: str, period: str, league: str) -> bool:
+    """Pari dont le résultat pourra être vérifié automatiquement."""
+    return market not in UNSETTLEABLE and not (league in NO_HALVES_LEAGUES and needs_halves(market, period))
+
+
 def needs_halves(market: str, period: str) -> bool:
     """Pari qui se règle avec le score de chaque mi-temps (et pas seulement le score final)."""
     return (period or "FULL_TIME") != "FULL_TIME" or any(k in (market or "") for k in ("HALF", "HALVES", "FIRST_TEAM", "LAST_TEAM"))

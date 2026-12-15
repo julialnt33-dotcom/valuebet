@@ -47,6 +47,7 @@ LEAGUES: dict[str, dict] = {
     "soccer_italy_serie_a": {"name": "Serie A", "fd": "I1", "tier": 1},
     "soccer_uefa_champs_league": {"name": "Ligue des Champions", "fd": None, "tier": 1},
     "soccer_uefa_europa_league": {"name": "Ligue Europa", "fd": None, "tier": 1},
+    "soccer_spain_copa_del_rey": {"name": "Coupe du Roi", "fd": None, "tier": 1},
     "soccer_france_ligue_two": {"name": "Ligue 2", "fd": "F2", "tier": 2},
     # Extension automatique (activée par EXTENDED_LEAGUES)
     "soccer_germany_bundesliga": {"name": "Bundesliga", "fd": "D1", "tier": 1},
