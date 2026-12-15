@@ -75,11 +75,12 @@ def test_fetch_winamax_full_matches_our_event_and_stores(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud, "BROWSER", br)
     rep = cloud.fetch_winamax_full(con, idx, NOW)
     assert rep["matchs Winamax vus"] == 1 and rep["rapprochés des nôtres"] == 1 and rep["matchs lus"] == 1
+    assert rep["matchs cotés (page football)"] == 0          # la page football du faux navigateur n'a pas de cotes
     assert br.urls == [wx.SPORT_PAGE, wx.match_url("777")]
     n = con.execute("SELECT COUNT(*) FROM c_quotes WHERE event=? AND book='winamax'", (eid,)).fetchone()[0]
     assert n >= 15 and rep["paris non compris"] == {"Pari bizarre inconnu": 1}
-    # page football relue toutes les 2 h seulement, match relu après l'intervalle prévu
-    rep = cloud.fetch_winamax_full(con, idx, NOW + timedelta(minutes=30))
+    # page football relue toutes les 30 min seulement, match relu après l'intervalle prévu
+    rep = cloud.fetch_winamax_full(con, idx, NOW + timedelta(minutes=20))
     assert br.urls == [wx.SPORT_PAGE, wx.match_url("777")] and rep["matchs lus"] == 0
 
 
@@ -93,3 +94,35 @@ def test_no_browser_is_reported(monkeypatch, tmp_path):
 def test_unknown_structure_is_described():
     d = wx.describe([{"foo": {"1": {"a": 1}}, "matches": {"5": {"title": "A - B", "x": [1, 2]}}}])
     assert d["messages"] == 1 and d["forme"]["matches"] == {"title": "A - B", "x": "list"}
+
+
+class RefusingBrowser(FakeBrowser):
+    """Page football acceptée (avec le pari principal de chaque match), pages de match refusées (403)."""
+    def frames(self, url, wait_s=6.0, enough=None):
+        self.urls.append(url)
+        if url == wx.SPORT_PAGE:
+            st = _match_state()
+            st["bets"] = {"10": st["bets"]["10"]}
+            st["matches"]["777"]["bets"] = [10]
+            return [st]
+        from valuebet.sources import direct
+        raise direct.Refused("refus 403")
+
+
+def test_match_pages_refused_but_sport_page_still_gives_1x2(monkeypatch, tmp_path):
+    con = db.connect(str(tmp_path / "c.db"))
+    con.executescript(cloud.SCHEMA)
+    idx = EventIndex()
+    monkeypatch.setattr(cloud, "utcnow", lambda: NOW)
+    eid = idx.resolve({"home": "Saragosse", "away": "Barcelone", "startTime": (NOW + timedelta(hours=7)).isoformat() + "+00:00"},
+                      "soccer_spain_copa_del_rey")
+    br = RefusingBrowser()
+    monkeypatch.setattr(cloud, "BROWSER", br)
+    rep = cloud.fetch_winamax_full(con, idx, NOW)
+    assert rep["matchs cotés (page football)"] == 1 and "refus (pages de match)" in rep
+    odds = {r[0]: r[1] for r in con.execute("SELECT outcome, odds FROM c_quotes WHERE event=? AND book='winamax'", (eid,))}
+    assert odds == {"HOME": 17, "DRAW": 10, "AWAY": 1.08}
+    # 40 min plus tard : page football relue (cotes à jour), pages de match toujours en pause, sans nouvel essai
+    rep = cloud.fetch_winamax_full(con, idx, NOW + timedelta(minutes=40))
+    assert br.urls.count(wx.SPORT_PAGE) == 2 and br.urls.count(wx.match_url("777")) == 1
+    assert "en pause" in rep["pages de match"] and rep["matchs cotés (page football)"] == 1

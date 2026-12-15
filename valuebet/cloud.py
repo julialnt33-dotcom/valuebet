@@ -610,83 +610,109 @@ def fetch_full(con, idx: EventIndex, now: datetime, book: str, pre: str, get, pa
 
 
 def fetch_winamax_full(con, idx: EventIndex, now: datetime) -> dict:
-    """Tous les paris de Winamax pour les matchs des 30 prochaines heures, lus dans le navigateur de la veille.
+    """Paris de Winamax pour les matchs des 30 prochaines heures, lus dans le navigateur de la veille.
 
-    1. La page football (relue toutes les 2 h) donne les matchs de Winamax : rapprochés des nôtres par équipes et heure.
-    2. La page de chaque match proche est ouverte quelques secondes : ses paris arrivent par la connexion de la page.
-    Mêmes règles que les autres relevés complets (Pinnacle de moins d'1 h, intervalle selon l'heure du match, pause de
-    6 h après un refus). Ce qui n'est pas compris est compté dans le compte rendu, pour être corrigé."""
+    1. La page football (relue toutes les 30 min) donne les matchs de Winamax et leur pari principal : rapprochés des
+       nôtres par équipes et heure, leurs cotes comprises sont enregistrées.
+    2. La page de chaque match proche, si Winamax l'accepte, donne tous ses paris. Refusée (403 le 15 déc. 2026 depuis
+       GitHub) : pause de 6 h pour ces pages seulement, sans contournement ; la page football continue.
+    Mêmes règles que les autres relevés complets (Pinnacle de moins d'1 h, intervalle selon l'heure du match). Ce qui
+    n'est pas compris est compté dans le compte rendu, pour être corrigé."""
     br = BROWSER
     if br is None or not _on("DIRECT_WINAMAX_FULL"):
         return {"état": "navigateur indisponible" if br is None else "désactivé"}
-    pause = db.kv_get(con, "direct_pause:winamax-full") or {}
-    if pause.get("until", "") > now.isoformat():
-        return {"état": f"en pause ({pause.get('why')})"}
     rep: dict = {"matchs lus": 0, "cotes": 0}
+    paused = lambda k: (db.kv_get(con, f"direct_pause:{k}") or {}).get("until", "") > now.isoformat()
 
-    def refuse(why):
-        db.kv_set(con, "direct_pause:winamax-full", {"until": (now + timedelta(hours=DIRECT_PAUSE_H)).isoformat(), "why": why})
-        rep["refus"] = why
-    known = db.kv_get(con, "wx_matches") or {}
-    if (known.get("at") or "") < (now - timedelta(hours=2)).isoformat():
-        try:
-            objs = br.frames(winamax_full.SPORT_PAGE, wait_s=10, enough=lambda g: sum(len(d.get("matches") or {}) for d in g) > 40)
-        except direct.Refused as e:
-            refuse(str(e))
-            return rep
-        except Exception as e:
-            log.warning("Winamax (page football) : %s", type(e).__name__)
-            return {**rep, "erreur": type(e).__name__}
-        ms = winamax_full.matches(winamax_full.merge(objs))
-        known = {"at": now.isoformat(), "list": [{**m, "start": m["start"].isoformat()} for m in ms]}
-        if not ms:
-            rep["structure reçue"] = winamax_full.describe(objs)
-        db.kv_set(con, "wx_matches", known)
-    wx = [{**m, "start": datetime.fromisoformat(m["start"])} for m in known.get("list") or []]
-    rep["matchs Winamax vus"] = len(wx)
+    def refuse(k, why):
+        db.kv_set(con, f"direct_pause:{k}", {"until": (now + timedelta(hours=DIRECT_PAUSE_H)).isoformat(), "why": why})
+        rep[f"refus ({'page football' if k == 'winamax-sport' else 'pages de match'})"] = why
     limit = (now - timedelta(hours=DIRECT_SHARP_H)).isoformat()
     sharp = {r["event"]: r["t"] for r in db.rows(con, "SELECT event, MIN(fetched_at) t FROM c_quotes WHERE book=? GROUP BY event",
                                                     (SHARP_BOOK,))}
-    cands, matched = [], 0
-    for eid, e in idx.events.items():
-        m = (e["start"] - now).total_seconds() / 60
-        if e["league"] not in LEAGUES or not 5 < m <= 30 * 60:
-            continue
-        w = next((x for x in wx if abs((x["start"] - e["start"]).total_seconds()) <= 3 * 3600
-                  and winamax_full.same(x["home"], e["home"]) and winamax_full.same(x["away"], e["away"])), None)
-        if w is None:
-            continue
-        matched += 1
+    unknown = Counter()
+
+    def ours(wx):
+        """[(minutes avant le match, notre match, match Winamax)] pour nos matchs des 30 prochaines heures."""
+        out = []
+        for eid, e in idx.events.items():
+            m = (e["start"] - now).total_seconds() / 60
+            if e["league"] not in LEAGUES or not 5 < m <= 30 * 60:
+                continue
+            w = next((x for x in wx if abs((x["start"] - e["start"]).total_seconds()) <= 3 * 3600
+                      and winamax_full.same(x["home"], e["home"]) and winamax_full.same(x["away"], e["away"])), None)
+            if w is not None:
+                out.append((m, eid, w))
+        return out
+
+    def store(eid, rows, at):
+        for mk, per in {(r[0], r[1]) for r in rows}:
+            con.execute("DELETE FROM c_quotes WHERE event=? AND book=? AND market=? AND period=?", (eid, winamax_full.BOOK, mk, per))
+        con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)", [(eid, winamax_full.BOOK, *r, at) for r in rows])
+
+    known = db.kv_get(con, "wx_matches") or {}
+    if not paused("winamax-sport") and (known.get("at") or "") < (now - timedelta(minutes=28)).isoformat():
+        try:
+            objs = br.frames(winamax_full.SPORT_PAGE, wait_s=10, enough=lambda g: sum(len(d.get("matches") or {}) for d in g) > 40)
+        except direct.Refused as e:
+            refuse("winamax-sport", str(e))
+            objs = None
+        except Exception as e:
+            log.warning("Winamax (page football) : %s", type(e).__name__)
+            rep["erreur page football"] = type(e).__name__
+            objs = None
+        if objs is not None:
+            st = winamax_full.merge(objs)
+            ms = winamax_full.matches(st)
+            known = {"at": now.isoformat(), "list": [{**m, "start": m["start"].isoformat()} for m in ms]}
+            db.kv_set(con, "wx_matches", known)
+            if not ms:
+                rep["structure reçue"] = winamax_full.describe(objs)
+            at, n = utcnow().isoformat(), 0          # pari principal de chaque match, lu sur la page football
+            for m, eid, w in ours([{**x, "start": x["start"]} for x in ms]):
+                if eid in sharp and sharp[eid] < limit:
+                    continue
+                e = idx.events[eid]
+                rows = winamax_full.parse_match(st, w["id"], e["home"], e["away"], (w["home"], w["away"]), unknown)
+                if rows:
+                    store(eid, rows, at)
+                    n += 1
+                    rep["cotes"] += len(rows)
+            rep["matchs cotés (page football)"] = n
+    wx = [{**m, "start": datetime.fromisoformat(m["start"])} for m in known.get("list") or []]
+    rep["matchs Winamax vus"] = len(wx)
+    near = ours(wx)
+    rep["rapprochés des nôtres"] = len(near)
+    if paused("winamax-match") or paused("winamax-full"):         # « winamax-full » : pause posée par la version du 15 déc.
+        why = (db.kv_get(con, "direct_pause:winamax-match") or db.kv_get(con, "direct_pause:winamax-full") or {}).get("why")
+        rep["pages de match"] = f"en pause ({why})"
+        near = []
+    cands = []
+    for m, eid, w in near:
         if eid in sharp and sharp[eid] < limit:
             continue
         last = db.kv_get(con, f"wx_full:{eid}") or ""
         if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < _full_every(m):
             continue
         cands.append((m, eid, w))
-    rep["rapprochés des nôtres"] = matched
-    unknown = Counter()
     for m, eid, w in sorted(cands, key=lambda c: c[0])[:WX_PAGES_PASS]:
         try:
             objs = br.frames(winamax_full.match_url(w["id"]), wait_s=8,
-                             enough=lambda g, i=w["id"]: sum(len(d.get("bets") or {}) for d in g) > 15)
+                             enough=lambda g: sum(len(d.get("bets") or {}) for d in g) > 15)
         except direct.Refused as e:
-            refuse(str(e))
+            refuse("winamax-match", str(e))
             break
         except Exception as e:
             log.warning("Winamax (page du match) : %s", type(e).__name__)
             continue
         at, e = utcnow().isoformat(), idx.events[eid]
-        st = winamax_full.merge(objs)
-        rows = winamax_full.parse_match(st, w["id"], e["home"], e["away"], (w["home"], w["away"]), unknown)
+        rows = winamax_full.parse_match(winamax_full.merge(objs), w["id"], e["home"], e["away"], (w["home"], w["away"]), unknown)
         db.kv_set(con, f"wx_full:{eid}", at)
         if not rows:
             rep["pages sans cote comprise"] = rep.get("pages sans cote comprise", 0) + 1
-            if "structure reçue" not in rep:
-                rep["structure reçue"] = winamax_full.describe(objs)
+            rep.setdefault("structure reçue", winamax_full.describe(objs))
             continue
-        for mk, per in {(r[0], r[1]) for r in rows}:
-            con.execute("DELETE FROM c_quotes WHERE event=? AND book=? AND market=? AND period=?", (eid, winamax_full.BOOK, mk, per))
-        con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)", [(eid, winamax_full.BOOK, *r, at) for r in rows])
+        store(eid, rows, at)
         rep["matchs lus"] += 1
         rep["cotes"] += len(rows)
         name = LEAGUES.get(e["league"], {}).get("name", e["league"])
