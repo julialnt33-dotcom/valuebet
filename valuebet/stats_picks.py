@@ -54,6 +54,9 @@ EXCLUDED = ("tirs",)
 # toujours un problème du modèle (équipe mal reconnue, effectif décimé, rotation de coupe), pas une erreur du marché :
 # tous les paris dérivés du match paraîtraient alors rentables à tort.
 COHERENCE = 0.12
+# Paris joueurs : au-delà de la cote 5, les résultats réels sont loin des chances annoncées (cote 6,5 et plus : la moitié
+# des paris gagnés que les cotes laissaient attendre), ils ne sont plus proposés dans Stats.
+PLAYER_MAX_ODDS = 5.0
 LAST_INCOHERENT: set = set()      # matchs écartés par ce garde-fou au dernier classement (affiché dans « matchs analysés »)
 
 
@@ -240,12 +243,22 @@ def _choose(cands: list[dict], limit: int, per_match: int, per_family: int = 99)
     return out
 
 
-def top(team: list[dict], players: list[dict], limit: int = TOP) -> list[dict]:
+def player_ok(p: dict) -> bool:
+    """Un pari joueur n'entre dans Stats que s'il est vraiment intéressant (demande de l'utilisateur, 16 décembre 2026 :
+    aucun buteur plutôt que des buteurs perdants) : avantage prudent suffisant une fois les chances recalées sur les
+    résultats réels, cote d'au plus PLAYER_MAX_ODDS, et pas une cote très au-dessus des autres bookmakers."""
+    return (p.get("verdict") == "rentable" and p.get("odds", 99) <= PLAYER_MAX_ODDS and not p.get("odd_one")
+            and p.get("value_low", -1) >= need(p["odds"]))
+
+
+def top(team: list[dict], players: list[dict], limit: int = TOP, strict_players: bool = True) -> list[dict]:
     """Le classement de l'onglet Stats : paris d'équipe et paris joueurs ensemble, classés sur l'avantage prudent (la chance
     ramenée au bas de sa fourchette). Les paris sûrs d'abord, puis les probables pour atteindre une vingtaine, jamais un
-    pari que nos statistiques jugent perdant. 5 au plus par match et 8 par famille, pour avoir des paris de tous types."""
+    pari que nos statistiques jugent perdant. 5 au plus par match et 8 par famille, pour avoir des paris de tous types.
+    `strict_players=False` : ancienne règle (rentables et limites), pour reconstituer les jours d'avant le 14 décembre."""
     items = [dict(c, of="team") for c in team if not c.get("wild")]
-    items += [dict(p, of="player", solid=p["verdict"] == "rentable", type="buteurs et passeurs") for p in players if p.get("verdict") in ("rentable", "limite")]
+    ok = player_ok if strict_players else (lambda p: p.get("verdict") in ("rentable", "limite"))
+    items += [dict(p, of="player", solid=p["verdict"] == "rentable", type="buteurs et passeurs") for p in players if ok(p)]
     items.sort(key=lambda c: (not c["solid"], -c["value_low"]))
     out, n, f = [], defaultdict(int), defaultdict(int)
     for c in items:

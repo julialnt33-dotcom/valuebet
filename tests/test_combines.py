@@ -117,3 +117,35 @@ def test_combos_stay_varied_and_show_leg_checks_and_other_books():
         assert all(l["min_odds"] > 1.0 and l["min_odds"] <= l["odds"] for l in c["legs"])
     first = next(c for c in out if {l["label"] for l in c["legs"]} == {"Double chance"})      # la meilleure cote de chaque match
     assert first["also"] and first["also"][0]["book"] == "winamax" and abs(first["also"][0]["odds"] - 1.95 * 1.98) < 0.01
+
+
+def test_progres_keeps_combos_as_displayed(tmp_path):
+    """Progrès, onglet Combinés (16 décembre 2026) : un combiné retiré avant son premier match n'est pas compté ; au coup
+    d'envoi, il reste tel qu'il était affiché ; son résultat et celui de chaque sélection sont gardés."""
+    from datetime import datetime, timedelta
+    from valuebet import combines, db
+    con = db.connect(str(tmp_path / "c.db"))
+    now = datetime(2026, 12, 16, 12, 0)
+    t1, t2 = (now + timedelta(hours=6)).isoformat(), (now + timedelta(hours=8)).isoformat()
+
+    def combo(cid, odds, starts):
+        legs = [{"event": f"m{i}", "match": f"A{i} – B{i}", "start": s, "label": "Résultat : 1 (domicile)", "market": "MATCH_RESULT",
+                 "period": "FULL_TIME", "line": "", "outcome": "HOME", "odds": 1.5} for i, s in enumerate(starts)]
+        return {"id": cid, "book": "betclic", "odds": odds, "prob": 0.5, "prob_low": 0.45, "stake_pct": 0.01,
+                "first_start": min(starts), "legs": legs}
+
+    combines.record(con, [combo("a", 2.25, [t1, t2]), combo("b", 2.4, [t2, t2])], now)
+    combines.record(con, [combo("a", 2.30, [t1, t2])], now + timedelta(hours=1))            # b retiré avant son match
+    assert [r["id"] for r in db.rows(con, "SELECT id FROM c_combos")] == ["a"]
+    combines.record(con, [], now + timedelta(hours=7))                                        # a commencé : figé
+    assert db.rows(con, "SELECT odds FROM c_combos")[0]["odds"] == 2.30
+    assert combines.past(con, now)[:1] == []                                                  # pas encore commencé
+    L = combines.past(con, now + timedelta(hours=7))
+    assert len(L) == 1 and L[0]["r"] is None and L[0]["b"] == "Betclic" and "a" not in L[0]
+    con.execute("INSERT INTO c_combos(id, day, book, odds, prob, legs, last_start) VALUES('old', '2026-12-15', 'winamax', 3.0, 0.3, '[]', ?)",
+                ((now - timedelta(days=1)).isoformat(),))
+    late = now + timedelta(hours=12)
+    assert combines.settle(con, {"m0": (2, 0, 1, 0), "m1": (1, 1, 0, 0)}, late) >= 1
+    a = next(x for x in combines.past(con, late) if x["id"] == "a")
+    assert a["r"] == 0.0 and a["g"] == -1 and [l["r"] for l in a["legs"]] == [1, 0]
+    assert next(x for x in combines.past(con, late) if x["id"] == "old")["a"] == 1            # jour reconstitué

@@ -553,7 +553,7 @@ function playerBlock(){
     : (good ? "" : `<div class="verdict ${L.some(c=>c.verdict==="limite")?"mid":"bad"}"><h3>Aucun pari sûr</h3><p style="margin:0">${L.some(c=>c.verdict==="limite")?"Quelques cotes ont un petit avantage, mais il disparaît si nos stats se trompent un peu. Les autres paient moins que le risque.":"Toutes ces cotes paient moins que le risque."} Elles sont classées de la mieux payée à la moins bien payée.</p></div>`) + `<div class="list">${L.slice(0,30).map(rowPlayer).join("")}</div>`;
   if(L.length>30) h += `<details class="more fold" data-k="joueurs" ${OPEN.joueurs?"open":""}><summary>Voir les ${L.length-30} joueurs suivants</summary><div class="list">${L.slice(30).map(rowPlayer).join("")}</div></details>`;
   if(!DATA.joueurs_cle) h += `<p class="note">Pour l'instant, seuls les joueurs des clubs anglais ont des statistiques. Les autres championnats arriveront avec la clé football-data.org.</p>`;
-  h += `<details class="more"><summary>Comment ce classement est calculé</summary><p class="note">On part des buts que l'équipe devrait marquer dans ce match (Pinnacle, sinon nos modèles), puis de la part qui revient au joueur d'après sa saison : occasions, buts, passes, temps de jeu, penaltys. S'il a peu joué, on le rapproche de la moyenne de son poste. Ce résultat est mélangé aux cotes des bookmakers, leur marge retirée. Seuls les titulaires habituels, disponibles, sont classés.</p></details>`;
+  h += `<details class="more"><summary>Comment ce classement est calculé</summary><p class="note">On part des buts que l'équipe devrait marquer dans ce match (Pinnacle, sinon nos modèles), puis de la part qui revient au joueur d'après sa saison : occasions, buts, passes, temps de jeu, penaltys. S'il a peu joué, on le rapproche de la moyenne de son poste. Ce résultat est mélangé aux cotes des bookmakers, leur marge retirée. Seuls les titulaires habituels, disponibles, sont classés. Les chances sont recalées chaque jour sur les paris joueurs déjà joués : sur 646 paris, il en était passé 118 pour 175 que les cotes laissaient attendre, la marge des bookmakers sur les joueurs est d'environ un tiers. Un pari joueur n'entre dans le Top de Stats que s'il reste rentable après ce recalage, avec une cote de 5 au plus : souvent, il n'y en a aucun.</p></details>`;
   const row=(n,b)=>!b||!b.suivis?"":`<tr><td>${n}</td><td class="num">${b.suivis}</td><td class="num">${b.réglés?`${b.gagnés} / ${b.réglés}`:"–"}</td><td class="num">${b.réglés?num(b.prévus,1):"–"}</td><td class="num" style="color:${b.bénéfice_unités>=0?"var(--turf)":"var(--red)"}">${b.réglés?(b.bénéfice_unités>0?"+":"")+num(b.bénéfice_unités,2):"–"}</td></tr>`;
   const rows=row("Avantage positif",B["rentables"])+row("Trop chers",B["trop chers"]);
   return h + (rows?`<h2 class="sec">Bilan des joueurs</h2><p class="note">Chaque joueur classé est suivi jusqu'au résultat, à mise égale (1 unité par pari).</p><table><tr><th>Paris</th><th>Suivis</th><th>Gagnés</th><th>Prévus</th><th>Bénéfice</th></tr>${rows}</table>`:"");
@@ -633,6 +633,7 @@ function render(){
   document.querySelectorAll("details.fold").forEach(d=>d.ontoggle=()=>{ OPEN[d.dataset.k]=d.open; });
   document.querySelectorAll("#main .seg button[data-o]").forEach(x=>x.onclick=()=>{ pickLeague=x.dataset.o; try{localStorage.setItem("pickView",pickLeague)}catch(e){}; render(); });
   document.querySelectorAll("[data-pd]").forEach(x=>x.onclick=()=>{ pastDay=x.dataset.pd; render(); });
+  document.querySelectorAll("[data-cd]").forEach(x=>x.onclick=()=>{ comboDay=x.dataset.cd; render(); });
   const mt=$("#mm-tool"); if(mt) mt.onclick=()=>{ toolOpen=true; view="boost"; try{localStorage.setItem("v",view)}catch(e){}; history.replaceState(null,"","#boost"); render(); setTimeout(()=>{ const m=$("#manual"); if(m) m.scrollIntoView({behavior:"smooth"}); },50); };
   const ps=$("#pstake"); if(ps) ps.onchange=()=>{ STAKE=Math.max(0.5,+ps.value||5); try{localStorage.setItem("pstake",STAKE)}catch(e){}; render(); };
   document.querySelectorAll(".slip,.row:not(.mb):not(.pt),.bo").forEach(el=>{ const t=()=>el.classList.toggle("open"); el.onclick=t; el.onkeydown=e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===el){ e.preventDefault(); t(); } }; });
@@ -716,6 +717,29 @@ function proposedBlock(){
       : `<p class="note" style="margin:-2px 0 8px">Le Top du jour tel qu'il était affiché, dans son ordre.</p>`) : "";
     h+=`<h3 class="day">${c.n}<span>${S.w+S.l+S.v?`${S.w} passé${S.w>1?"s":""} sur ${S.w+S.l+S.v}, <b>${eur(S.g)}</b>`:"en attente"}</span></h3>${note}<ul class="pbl">${rows.slice(0,cut).join("")}</ul>${more}`; }
   return h+`<p class="note" style="margin-top:16px">En vert les paris passés, en rouge les perdus, en gris les remboursés. Seuls les paris dont le résultat peut être vérifié sont proposés et comptés.</p>`;
+}
+// Progrès, onglet Combinés (demande de l'utilisateur, 16 décembre 2026) : les combinés proposés, passés ou non, avec la même mise
+let comboDay = null;
+function comboRow(x){
+  const [c,st] = x.r===1?["win","Passé"]:x.r===0?["lose","Perdu"]:["wait","En attente"];
+  const legs = (x.legs||[]).map(l=>{ const t=l.r===1?"up":l.r===0?"down":l.r===0.5?"void":""; const m=l.r===1?"passé":l.r===0?"perdu":l.r===0.5?"remboursé":"";
+    return `<small${t?` class="${t}"`:""}>${esc(frLabel(l.l||""))}, ${esc(l.m||"")}, cote ${num(l.o)}${m?` : ${m}`:""}</small>`; }).join("");
+  return `<li class="${c}"><div><b>${plural((x.legs||[]).length,"sélection")}, cote ${num(x.oShown)} chez ${esc(x.b)}</b>${legs}${x.p?`<small>chance calculée ${pct(x.p).replace(/ /g," ")}</small>`:""}</div><em>${st}${x.r!=null?`<i>${eur(pgain(x))}</i>`:""}</em></li>`;
+}
+function combiBlock(){
+  // cote réellement payée : une sélection remboursée compte pour 1
+  const A=(DATA.passes_combines||[]).map(x=>({...x, oShown:x.o, o:x.r===1&&x.g!=null?x.g+1:x.o}));
+  let h=`<h2 class="sec">Les combinés proposés</h2><label class="bank">Mise par combiné <input id="pstake" type="number" inputmode="decimal" min="1" step="1" value="${STAKE}"> €</label>`;
+  if(!A.length) return h+`<div class="empty"><h2>Aucun combiné joué</h2><p>Un combiné apparaît ici dès que son premier match a commencé, son résultat quand tous ses matchs sont joués.</p></div>`;
+  const all=tally(A);
+  h+=`<div class="dsum"><div><b>Au total sur 30 jours</b><span>Avec ${num(STAKE,0)} € sur chaque combiné. ${plural(all.n,"combiné")} : ${counts(all)}${all.wait?`, ${all.wait} en attente`:""}</span></div>${money(all)}</div>`;
+  const by=new Map(); A.forEach(x=>{ const k=isoDay(x.d); if(!by.has(k)) by.set(k,[]); by.get(k).push(x); });
+  const keys=[...by.keys()].sort().reverse(), k=keys.includes(comboDay)?comboDay:(keys.find(d=>by.get(d).some(x=>x.r!=null))||keys[0]), G=by.get(k), T=tally(G);
+  h+=`<h2 class="sec">Jour par jour</h2><div class="chips" role="group" aria-label="Choisir le jour">${keys.map(x=>`<button data-cd="${x}" class="${x===k?"on":""}" aria-pressed="${x===k}">${dayName(x)}</button>`).join("")}</div>
+    <div class="dsum"><div><b>${dt(k+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</b><span>${plural(T.n,"combiné")} : ${counts(T)}${T.wait?`, ${T.wait} en attente`:""}</span></div>${money(T)}</div>
+    ${G.some(x=>x.a)?`<p class="note" style="margin:-2px 0 8px">Avant le 16 décembre : tous les combinés affichés à un moment de la journée, même ceux retirés ensuite de l'onglet.</p>`:`<p class="note" style="margin:-2px 0 8px">Les combinés tels qu'ils étaient affichés au coup d'envoi de leur premier match. Rangés le jour de ce premier match.</p>`}
+    <ul class="pbl">${G.map(comboRow).join("")}</ul>`;
+  return h+`<p class="note" style="margin-top:16px">Un combiné passe si toutes ses sélections passent ; une sélection remboursée compte pour une cote de 1. Les My Match ne sont pas comptés.</p>`;
 }
 function learnBlock(){
   return LEAD.learn() + proposedBlock() + `<div style="height:26px"></div>` + fold("appris", "Ce que l'outil a appris, et ses réglages", learnDetails());
@@ -1130,7 +1154,7 @@ function mineStrip(){
 }
 function learnTabs(){
   const v=learnView||(myBets().length?"moi":"outil");
-  return `<div class="seg" role="group" aria-label="Quel bilan ?">${[["moi","Mes paris"],["outil","Paris proposés"]].map(([k,n])=>`<button data-l="${k}" class="${v===k?"on":""}" aria-pressed="${v===k}">${n}</button>`).join("")}</div>`+(v==="moi"?mineBlock():learnBlock());
+  return `<div class="seg" role="group" aria-label="Quel bilan ?">${[["moi","Mes paris"],["outil","Paris proposés"],["combi","Combinés"]].map(([k,n])=>`<button data-l="${k}" class="${v===k?"on":""}" aria-pressed="${v===k}">${n}</button>`).join("")}</div>`+(v==="moi"?mineBlock():v==="combi"?combiBlock():learnBlock());
 }
 function rowMine(b){
   const late=b.res==null && b.start && Date.now()-dt(b.start)>3*36e5, g=gainOf(b);

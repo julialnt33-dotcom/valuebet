@@ -156,6 +156,55 @@ def calibration(con, now: datetime) -> list[str]:
     return out
 
 
+def players(con, now: datetime) -> list[str]:
+    """Paris joueurs réglés (60 derniers jours) : gagnés contre prévus, rendement à mise égale, par tranche de cote et selon
+    qu'ils étaient dans le Top de Stats (totaux seulement, aucun nom)."""
+    if "c_joueurs" not in _tables(con):
+        return ["pas de paris joueurs"]
+    rows = db.rows(con, "SELECT * FROM c_joueurs WHERE result IS NOT NULL AND start >= ?", ((now - timedelta(days=60)).isoformat(),))
+    shown = set()
+    if "c_top" in _tables(con):
+        shown = {(r["event"], r["market"], r["outcome"]) for r in db.rows(con, "SELECT event, market, outcome FROM c_top WHERE of = 'player'")}
+
+    def line(name, L):
+        if not L:
+            return f"{name} : 0"
+        ret = sum((r["odds"] - 1) if r["result"] == 1 else 0 if r["result"] == 0.5 else -1 for r in L)
+        return (f"{name} : {len(L)} paris, gagnés {sum(r['result'] == 1 for r in L)}, prévus {sum(r['prob'] for r in L):.1f} "
+                f"(stats {sum(r['p_stats'] or 0 for r in L):.1f}, cotes {sum(r['p_cotes'] or 0 for r in L):.1f}, "
+                f"1/cote {sum(1 / r['odds'] for r in L):.1f}), rendement {ret / len(L) * 100:+.1f} %, "
+                f"cote moyenne {sum(r['odds'] for r in L) / len(L):.2f}")
+    pos = [r for r in rows if r["value"] > 0]
+    out = [line("tous (y compris trop chers)", rows), line("avantage annoncé", pos),
+           line("dans le Top de Stats", [r for r in rows if (r["event"], r["market"], r["outcome"]) in shown])]
+    for lo, hi in ((1, 2), (2, 3), (3, 4.5), (4.5, 6.5), (6.5, 99)):
+        out.append(line(f"tous, cote {lo} à {hi}", [r for r in rows if lo <= r["odds"] < hi]))
+    for k in sorted({str(r["market"]) for r in rows}):
+        out.append(line(f"tous, marché {k}", [r for r in rows if r["market"] == k]))
+    for lo, hi in ((1, 2), (2, 3), (3, 4.5), (4.5, 6.5), (6.5, 99)):
+        out.append(line(f"avantage annoncé, cote {lo} à {hi}", [r for r in pos if lo <= r["odds"] < hi]))
+    for k in sorted({str(r["market"]) for r in rows}):
+        out.append(line(f"marché {k}", [r for r in pos if r["market"] == k]))
+    # ce qu'aurait laissé passer dans Stats la règle actuelle (chances recalées, avantage prudent suffisant, cote 5 au plus)
+    from valuebet import joueurs as J, stats_picks as S
+    cal = J.calibration(con, now)
+
+    def passes(r):
+        c = cal.get(r["market"])
+        if not c or not r["p_stats"] or not r["p_cotes"] or r["odds"] > S.PLAYER_MAX_ODDS:
+            return False
+        own, pm = min(0.97, r["p_stats"] * c["stats"]), r["p_cotes"] / 0.82 * c["keep"]
+        w = J.W_STATS.get(r["src"], 0.25)
+        pr = J._sig(w * J._logit(own) + (1 - w) * J._logit(pm))
+        low = J._sig(J._logit(pr) - J.SIGMA.get(r["src"], 0.22) - min(0.2, 0.25 * abs(J._logit(own) - J._logit(pm))))
+        return low * r["odds"] - 1 >= S.need(r["odds"])
+    out.append(f"recalage actuel : {cal}")
+    out.append(line("retenus par la règle actuelle (sur les paris passés)", [r for r in rows if passes(r)]))
+    for k in sorted({str(r["src"]) for r in rows}):
+        out.append(line(f"source {k}", [r for r in pos if r["src"] == k]))
+    return out
+
+
 def notifications(con, now: datetime) -> list[str]:
     """Notifications des 12 dernières heures : type, heure de Paris, bookmaker, délai avant le match (sans le pari)."""
     from zoneinfo import ZoneInfo
@@ -232,6 +281,7 @@ def today(con, now: datetime) -> list[str]:
 def report(con, now: datetime) -> list[str]:
     lines = []
     for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications), ("Rendement réel des paris Stats", calibration),
+                        ("Paris joueurs réglés", players),
                         ("Paris du jour", today)):
         lines.append(f"== {title}")
         try:

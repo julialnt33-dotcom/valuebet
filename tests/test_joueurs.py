@@ -65,20 +65,42 @@ def quotes(**odds):
     return out
 
 
+# chances non recalées : la règle d'avant le 16 décembre 2026 (marge buteur de 18 %, nos statistiques telles quelles)
+RAW = {m: {"keep": 0.82, "stats": 1.0} for m in J.MARKETS}
+
+
 def test_ranking_and_verdicts():
     rest = dict(gvardiol=(8, 7.5, 7.5), foden=(4.4, 4.2, 4.2), durand=(3, 3, 3), cantonnier=(5, 5, 5), mbeumo=(2.3, 2.2, 2.2))
     q = quotes(haaland=(1.75, 1.7, 1.7), **rest)
-    L = J.picks(q, EV, squads(), {"e1": Imp()}, {}, NOW)
+    L = J.picks(q, EV, squads(), {"e1": Imp()}, {}, NOW, cal=RAW)
     assert {c["player"] for c in L} == {"Erling Haaland", "Josko Gvardiol", "Phil Foden", "Bryan Mbeumo"}              # ni blessé, ni remplaçant
     assert [c["rank"] for c in L] == list(range(1, len(L) + 1)) and all(c["verdict"] == "cher" for c in L)              # cotes normales : marge du bookmaker
-    top = lambda **o: J.picks(quotes(**{**rest, **o}), EV, squads(), {"e1": Imp()}, {}, NOW)[0]
+    top = lambda **o: J.picks(quotes(**{**rest, **o}), EV, squads(), {"e1": Imp()}, {}, NOW, cal=RAW)[0]
     h = top(haaland=(2.45, 2.1, 2.1))
     assert (h["player"], h["verdict"], h["book"], h["odd_one"]) == ("Erling Haaland", "limite", "betclic", False)      # avantage qui ne résiste pas au doute
     h = top(haaland=(2.9, 2.0, 2.0))
     assert h["verdict"] == "rentable" and h["odd_one"]                                                                    # ses stats suffisent à elles seules
-    m = next(c for c in J.picks(quotes(haaland=(1.75, 1.7, 1.7), **{**rest, "mbeumo": (3.2, 2.2, 2.2)}), EV, squads(), {"e1": Imp()}, {}, NOW) if c["player"] == "Bryan Mbeumo")
+    m = next(c for c in J.picks(quotes(haaland=(1.75, 1.7, 1.7), **{**rest, "mbeumo": (3.2, 2.2, 2.2)}), EV, squads(), {"e1": Imp()}, {}, NOW, cal=RAW) if c["player"] == "Bryan Mbeumo")
     assert m["odd_one"] and m["verdict"] == "cher"                                                                        # cote isolée, stats trop faibles
     json.dumps(L)
+    # recalées sur les résultats réels (a priori : un tiers de marge, nos stats −20 %) : l'avantage « limite » disparaît
+    h = J.picks(quotes(**{**rest, "haaland": (2.45, 2.1, 2.1)}), EV, squads(), {"e1": Imp()}, {}, NOW)[0]
+    assert h["player"] == "Erling Haaland" and h["verdict"] == "cher"
+    assert h["p_stats"] == top(haaland=(2.45, 2.1, 2.1))["p_stats"]         # nos chances brutes restent gardées pour le recalage
+
+
+def test_calibration_learns_from_settled_bets(tmp_path):
+    con = db.connect(str(tmp_path / "c.db"))
+    assert J.calibration(con, NOW)["ANYTIME_GOALSCORER"] == {"keep": J.KEEP_PRIOR, "stats": J.STATS_PRIOR, "n": 0}
+    start = (NOW - timedelta(days=3)).isoformat()
+    for i in range(200):            # 200 buteurs à la cote 4 (1/cote : 50 annoncés), nos stats à 30 % (60), 40 gagnés
+        con.execute("INSERT INTO c_joueurs(event, market, outcome, odds, p_stats, start, result) VALUES(?,?,?,?,?,?,?)",
+                    (f"e{i}", "ANYTIME_GOALSCORER", "p:x", 4.0, 0.30, start, 1.0 if i < 40 else 0.0))
+    c = J.calibration(con, NOW)
+    assert c["ANYTIME_GOALSCORER"]["n"] == 200 and c["PLAYER_TO_SCORE_2_PLUS"] == c["ANYTIME_GOALSCORER"]
+    assert abs(c["ANYTIME_GOALSCORER"]["keep"] - (40 + 30 * 0.68) / (50 + 30)) < 1e-3
+    assert abs(c["ANYTIME_GOALSCORER"]["stats"] - (40 + 30 * 0.80) / (60 + 30)) < 1e-3
+    assert c["PLAYER_TO_ASSIST"]["n"] == 0
 
 
 class Web:

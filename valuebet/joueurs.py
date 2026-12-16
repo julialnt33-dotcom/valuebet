@@ -30,7 +30,6 @@ import requests
 
 from . import db
 from .boards import player_key
-from .boost_tool import SCORER_KEEP
 from .sources.direct import UA
 from .teams import normalize, same_team
 
@@ -50,6 +49,15 @@ MARKETS = {"ANYTIME_GOALSCORER": "Buteur", "PLAYER_TO_SCORE_OR_ASSIST": "Marque 
 W_STATS = {"fpl": 0.40, "fdo": 0.25}               # poids de nos statistiques face aux cotes
 SIGMA = {"fpl": 0.16, "fdo": 0.22}
 HORIZON_H, TOP, MAX_ODDS, MIN_STARTS = 96, 100, 9.0, 0.55
+# Recalage sur les résultats réels (16 décembre 2026, 646 paris joueurs réglés) : 118 gagnés pour 175 annoncés par les cotes
+# (1/cote) et 150 par nos statistiques. La marge des bookmakers sur les joueurs est d'environ un tiers, pas 18 % comme
+# supposé (SCORER_KEEP = 0,82), et nos statistiques surestimaient les chances d'un cinquième. D'où des « avantages »
+# qui n'existaient pas, surtout sur les grosses cotes (6,5 et plus : 11 gagnés pour 22 annoncés par les cotes).
+# Les deux sont maintenant recalés par type de pari sur les paris réglés des 90 derniers jours, rapprochés d'un a priori
+# tant qu'il y en a peu (`calibration`). Nos statistiques brutes restent gardées (`p_stats`) pour que le recalage ne se
+# corrige pas lui-même.
+KEEP_PRIOR, STATS_PRIOR, CAL_WEIGHT = 0.68, 0.80, 30.0      # a priori, et son poids en paris gagnés « fictifs »
+CAL_DAYS = 90
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_joueurs (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, match TEXT, league TEXT, start TEXT,
@@ -223,6 +231,23 @@ def expected_goals(imp, mp) -> tuple[float, float] | None:
     return float((m.sum(1) * n).sum()), float((m.sum(0) * np.arange(m.shape[1])).sum())
 
 
+def calibration(con, now: datetime) -> dict:
+    """{marché: {"keep": part de 1/cote qui se réalise, "stats": part de nos chances qui se réalise, "n": paris réglés}},
+    sur les paris joueurs réglés des 90 derniers jours. « Marque 2 buts ou plus » suit le marché buteur."""
+    con.executescript(SCHEMA)
+    rows = db.rows(con, "SELECT market, odds, p_stats, result FROM c_joueurs WHERE result IN (0, 1) AND start >= ? AND odds > 1",
+                   ((now - timedelta(days=CAL_DAYS)).isoformat(),))
+    out = {}
+    for m in MARKETS:
+        L = [r for r in rows if r["market"] == ("ANYTIME_GOALSCORER" if m == "PLAYER_TO_SCORE_2_PLUS" else m)]
+        won = sum(r["result"] == 1 for r in L)
+        implied, own = sum(1 / r["odds"] for r in L), sum(r["p_stats"] or 0 for r in L)
+        keep = (won + CAL_WEIGHT * KEEP_PRIOR) / (implied + CAL_WEIGHT)
+        stats = (won + CAL_WEIGHT * STATS_PRIOR) / (own + CAL_WEIGHT)
+        out[m] = {"keep": round(min(0.95, max(0.4, keep)), 4), "stats": round(min(1.0, max(0.4, stats)), 4), "n": len(L)}
+    return out
+
+
 def _logit(p: float) -> float:
     p = min(max(p, 1e-3), 1 - 1e-3)
     return math.log(p / (1 - p))
@@ -233,7 +258,7 @@ def _sig(z: float) -> float:
 
 
 def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now: datetime, limit: int = TOP,
-          sheets: dict | None = None) -> list[dict]:
+          sheets: dict | None = None, cal: dict | None = None) -> list[dict]:
     """Paris joueurs des prochains matchs, du mieux au moins bien payé. `verdict` :
       rentable  l'avantage reste positif une fois l'incertitude retirée ;
       limite    positif en moyenne seulement ;
@@ -265,9 +290,12 @@ def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now
         if goals[eid] is None:
             continue
         xg, bets = goals[eid][side == "A"], []
-        own = chances(p, xg)
+        raw = chances(p, xg)                 # nos statistiques brutes, gardées telles quelles pour le recalage
+        C = cal or {}
+        keep = lambda m: (C.get(m) or {}).get("keep", KEEP_PRIOR)
+        own = {m: min(0.97, v * (C.get(m) or {}).get("stats", STATS_PRIOR)) for m, v in raw.items()}
         any_o = M.get("ANYTIME_GOALSCORER")
-        pm_any = SCORER_KEEP * median(1 / o for o in any_o.values()) if any_o and len(any_o) >= 2 else None
+        pm_any = keep("ANYTIME_GOALSCORER") * median(1 / o for o in any_o.values()) if any_o and len(any_o) >= 2 else None
         for m, O in M.items():
             if m not in own:
                 continue
@@ -275,7 +303,7 @@ def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now
                 lam = None if pm_any is None else -math.log(1 - min(pm_any, 0.95))
                 pm = None if lam is None else 1 - math.exp(-lam) * (1 + lam)
             else:
-                pm = SCORER_KEEP * median(1 / o for o in O.values()) if len(O) >= 2 else None
+                pm = keep(m) * median(1 / o for o in O.values()) if len(O) >= 2 else None
             if pm is None or pm < 0.03:
                 continue
             book, odds = max(O.items(), key=lambda x: x[1])
@@ -292,7 +320,7 @@ def picks(quotes: list, events: dict, squads: Squads, imps: dict, mps: dict, now
             value, vl = pr * odds - 1, low * odds - 1
             c = {"event": eid, "match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(), "market": m,
                  "outcome": outcome, "label": MARKETS[m], "player": names[outcome], "team": e["home" if side == "H" else "away"], "book": book,
-                 "book_name": BOOKS[book], "odds": odds, "prob": round(pr, 4), "p_stats": round(own[m], 4), "p_cotes": round(pm, 4),
+                 "book_name": BOOKS[book], "odds": odds, "prob": round(pr, 4), "p_stats": round(raw[m], 4), "p_cotes": round(pm, 4),
                  "value": round(value, 4), "value_low": round(vl, 4), "fair": round(1 / pr, 2), "others": others, "odd_one": odd_one,
                  "xg_team": round(xg, 2), "src": p["src"], "pid": p["id"], "g": p["g"], "a": p["a"], "min": p["min"], "games": p["starts"],
                  "xg": p["xg"] and round(p["xg"], 1), "xa": p["xa"] and round(p["xa"], 1), "pen": p["pen"] == 1, "comp": p["comp"], "news": p["news"], "starter": starter,
@@ -418,7 +446,9 @@ def run(con, quotes: list, events: dict, imps: dict, mps: dict, now: datetime) -
         sheets = {}
     rows = [p for c in ("PL", *FDO_COMPS) for p in db.kv_get(con, f"joueurs:{c}") or []]
     # seulement les championnats dont on peut vérifier le résultat des joueurs (Fantasy Premier League, football-data.org)
-    items = [c for c in picks(quotes, events, Squads(rows), imps, mps, now, sheets=sheets) if c["league"] in SETTLED_LEAGUES]
+    cal = calibration(con, now)
+    db.kv_set(con, "joueurs_recalage", cal)
+    items = [c for c in picks(quotes, events, Squads(rows), imps, mps, now, sheets=sheets, cal=cal) if c["league"] in SETTLED_LEAGUES]
     rep["paris joueurs"] = {"classés": len(items), "rentables": sum(c["verdict"] == "rentable" for c in items), "feuilles de match": len(sheets), "nouveaux suivis": record(con, items, now),
                             "vérifiés": settle(con, now)}
     con.commit()

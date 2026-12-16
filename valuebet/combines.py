@@ -377,21 +377,42 @@ def daily(events: dict, quotes: list, stat_mps: dict, applier, sharp_ref, imps: 
                               "matchs_sûrs": len({c["event"] for c in cands if c["solid"] and not c["wild"]})}}
 
 
-# ------------------------------------------------------------------ suivi (pas encore dans Progrès)
-def record(con, combos: list[dict], now: datetime) -> int:
+# ------------------------------------------------------------------ suivi, pour Progrès
+# Depuis le 16 décembre 2026 (demande de l'utilisateur : un onglet Combinés dans Progrès), les combinés sont gardés tels
+# qu'ils étaient affichés : tant que leur premier match n'a pas commencé, ils suivent l'onglet à chaque passage (ajoutés,
+# mis à jour, retirés) ; au coup d'envoi du premier match, ils restent tels qu'au dernier passage. Avant, chaque combiné
+# affiché un moment était gardé, même retiré ensuite (`shown` vide : jours reconstitués, signalés dans Progrès).
+def _columns(con) -> None:
     con.executescript(SCHEMA)
-    n = 0
+    have = {r["name"] for r in db.rows(con, "PRAGMA table_info(c_combos)")}
+    for col, kind in (("first_start", "TEXT"), ("shown", "INTEGER"), ("seen_at", "TEXT")):
+        if col not in have:
+            con.execute(f"ALTER TABLE c_combos ADD COLUMN {col} {kind}")
+
+
+def record(con, combos: list[dict], now: datetime) -> int:
+    _columns(con)
+    n, ids, soon = 0, [], (now + timedelta(minutes=5)).isoformat()
     for c in combos:
-        n += con.execute("INSERT OR IGNORE INTO c_combos(id, day, book, odds, prob, prob_low, stake_pct, legs, first_at, last_start)"
-                         " VALUES(?,?,?,?,?,?,?,?,?,?)",
-                         (c["id"], c["first_start"][:10], c["book"], c["odds"], c["prob"], c["prob_low"], c["stake_pct"],
-                          json.dumps(c["legs"], ensure_ascii=False), now.isoformat(), max(l["start"] for l in c["legs"]))).rowcount
+        ids.append(c["id"])
+        legs = json.dumps(c["legs"], ensure_ascii=False)
+        last = max(l["start"] for l in c["legs"])
+        n += con.execute("INSERT OR IGNORE INTO c_combos(id, day, book, odds, prob, prob_low, stake_pct, legs, first_at, last_start,"
+                         " first_start, shown, seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)",
+                         (c["id"], c["first_start"][:10], c["book"], c["odds"], c["prob"], c["prob_low"], c["stake_pct"], legs,
+                          now.isoformat(), last, c["first_start"], now.isoformat())).rowcount
+        con.execute("UPDATE c_combos SET odds=?, prob=?, prob_low=?, stake_pct=?, legs=?, last_start=?, first_start=?, shown=1, seen_at=?"
+                    " WHERE id=? AND settled_at IS NULL AND (first_start IS NULL OR first_start > ?)",
+                    (c["odds"], c["prob"], c["prob_low"], c["stake_pct"], legs, last, c["first_start"], now.isoformat(), c["id"], soon))
+    # retiré de l'onglet avant le coup d'envoi de son premier match : il n'a pas été « proposé »
+    marks = ",".join("?" * len(ids)) or "''"
+    con.execute(f"DELETE FROM c_combos WHERE shown = 1 AND first_start > ? AND id NOT IN ({marks})", (soon, *ids))
     con.commit()
     return n
 
 
 def pending(con, now: datetime) -> set[str]:
-    con.executescript(SCHEMA)
+    _columns(con)
     out = set()
     for r in db.rows(con, "SELECT legs FROM c_combos WHERE settled_at IS NULL AND last_start < ?", ((now - timedelta(hours=3)).isoformat(),)):
         out |= {l["event"] for l in json.loads(r["legs"])}
@@ -401,7 +422,7 @@ def pending(con, now: datetime) -> set[str]:
 def settle(con, scores: dict, now: datetime) -> int:
     """Combiné gagné si toutes ses sélections passent ; une sélection remboursée compte pour une cote de 1."""
     from .learning import outcome_result
-    con.executescript(SCHEMA)
+    _columns(con)
     n = 0
     for r in db.rows(con, "SELECT * FROM c_combos WHERE settled_at IS NULL AND last_start < ?", ((now - timedelta(hours=3)).isoformat(),)):
         legs = json.loads(r["legs"])
@@ -415,8 +436,32 @@ def settle(con, scores: dict, now: datetime) -> int:
             continue
         lost = any(x == 0 for x in res)
         payout = 0.0 if lost else math.prod(l["odds"] if x == 1 else 1.0 for l, x in zip(legs, res))
-        con.execute("UPDATE c_combos SET result=?, payout=?, settled_at=? WHERE id=?",
-                    (0.0 if lost else 1.0, payout, now.isoformat(), r["id"]))
+        legs = [{**l, "r": x} for l, x in zip(legs, res)]            # résultat de chaque sélection, affiché dans Progrès
+        con.execute("UPDATE c_combos SET result=?, payout=?, legs=?, settled_at=? WHERE id=?",
+                    (0.0 if lost else 1.0, payout, json.dumps(legs, ensure_ascii=False), now.isoformat(), r["id"]))
         n += 1
     con.commit()
     return n
+
+
+def past(con, now: datetime, days: int = 30) -> list[dict]:
+    """Combinés proposés dont le premier match a commencé (30 derniers jours), du plus récent au plus ancien, pour Progrès.
+    d : coup d'envoi du premier match ; o : cote ; p : chance calculée ; r : 1 passé, 0 perdu, None en attente ;
+    g : gain pour 1 € misé (remboursement d'une sélection compris) ; a : jour reconstitué ; legs : sélections et résultats."""
+    from .boosts import NAMES
+    _columns(con)
+    out = []
+    for r in db.rows(con, "SELECT * FROM c_combos WHERE COALESCE(first_start, day) >= ? ORDER BY COALESCE(first_start, day) DESC",
+                     ((now - timedelta(days=days)).isoformat()[:10],)):
+        legs = json.loads(r["legs"] or "[]")
+        first = r["first_start"] or min((l["start"] for l in legs), default=r["day"])
+        if first > now.isoformat():
+            continue
+        if r["settled_at"] and r["result"] is None:          # sans résultat après 10 jours : invérifiable, pas compté
+            continue
+        out.append({"id": r["id"], "d": first, "b": NAMES.get(r["book"], TARGETS.get(r["book"], r["book"])), "o": r["odds"],
+                    "p": r["prob"], "r": r["result"], "g": None if r["result"] is None else round((r["payout"] or 0) - 1, 4),
+                    **({"a": 1} if not r["shown"] else {}),
+                    "legs": [{"m": l.get("match"), "l": l.get("label"), "o": l.get("odds"), "d": l.get("start"), "r": l.get("r")}
+                             for l in legs]})
+    return out
