@@ -185,6 +185,21 @@ def players(con, now: datetime) -> list[str]:
         out.append(line(f"avantage annoncé, cote {lo} à {hi}", [r for r in pos if lo <= r["odds"] < hi]))
     for k in sorted({str(r["market"]) for r in rows}):
         out.append(line(f"marché {k}", [r for r in pos if r["market"] == k]))
+    # ce qu'aurait laissé passer dans Stats la règle actuelle (chances recalées, avantage prudent suffisant, cote 5 au plus)
+    from valuebet import joueurs as J, stats_picks as S
+    cal = J.calibration(con, now)
+
+    def passes(r):
+        c = cal.get(r["market"])
+        if not c or not r["p_stats"] or not r["p_cotes"] or r["odds"] > S.PLAYER_MAX_ODDS:
+            return False
+        own, pm = min(0.97, r["p_stats"] * c["stats"]), r["p_cotes"] / 0.82 * c["keep"]
+        w = J.W_STATS.get(r["src"], 0.25)
+        pr = J._sig(w * J._logit(own) + (1 - w) * J._logit(pm))
+        low = J._sig(J._logit(pr) - J.SIGMA.get(r["src"], 0.22) - min(0.2, 0.25 * abs(J._logit(own) - J._logit(pm))))
+        return low * r["odds"] - 1 >= S.need(r["odds"])
+    out.append(f"recalage actuel : {cal}")
+    out.append(line("retenus par la règle actuelle (sur les paris passés)", [r for r in rows if passes(r)]))
     for k in sorted({str(r["src"]) for r in rows}):
         out.append(line(f"source {k}", [r for r in pos if r["src"] == k]))
     return out
