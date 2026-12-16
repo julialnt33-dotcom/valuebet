@@ -178,6 +178,10 @@ def players(con, now: datetime) -> list[str]:
     out = [line("tous (y compris trop chers)", rows), line("avantage annoncé", pos),
            line("dans le Top de Stats", [r for r in rows if (r["event"], r["label"]) in shown])]
     for lo, hi in ((1, 2), (2, 3), (3, 4.5), (4.5, 6.5), (6.5, 99)):
+        out.append(line(f"tous, cote {lo} à {hi}", [r for r in rows if lo <= r["odds"] < hi]))
+    for k in sorted({str(r["market"]) for r in rows}):
+        out.append(line(f"tous, marché {k}", [r for r in rows if r["market"] == k]))
+    for lo, hi in ((1, 2), (2, 3), (3, 4.5), (4.5, 6.5), (6.5, 99)):
         out.append(line(f"avantage annoncé, cote {lo} à {hi}", [r for r in pos if lo <= r["odds"] < hi]))
     for k in sorted({str(r["market"]) for r in rows}):
         out.append(line(f"marché {k}", [r for r in pos if r["market"] == k]))

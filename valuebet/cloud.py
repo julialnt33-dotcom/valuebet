@@ -1509,7 +1509,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
-            "summary": summary(con), "resultats": results(con, utcnow()), "passes": past_bets(con, utcnow()), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
+            "summary": summary(con), "resultats": results(con, utcnow()), "passes": past_bets(con, utcnow()), "passes_combines": combines.past(con, utcnow()), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
             "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
