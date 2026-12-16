@@ -199,6 +199,10 @@ def close(con, now: datetime) -> int:
 
 # Ordre des buts inconnu (seuls les scores sont publiés) : souvent impossible à régler, donc jamais proposé.
 UNSETTLEABLE = ("FIRST_TEAM_TO_SCORE", "LAST_TEAM_TO_SCORE")
+# Sans aucun résultat 3 jours après le match (ESPN, football-data.org, football-data.co.uk et The Odds API muets), un pari
+# proposé est classé non vérifiable au lieu de rester « en attente » (demande de l'utilisateur, 16 décembre 2026 : plus
+# de paris en attente dans Progrès). Avant : 10 jours, le temps qu'arrive la mi-temps de football-data.co.uk.
+GIVE_UP_DAYS = 3
 
 
 # aucune source gratuite du score à la mi-temps (score final par The Odds API seulement) : les paris de mi-temps de ces
@@ -206,9 +210,18 @@ UNSETTLEABLE = ("FIRST_TEAM_TO_SCORE", "LAST_TEAM_TO_SCORE")
 NO_HALVES_LEAGUES = CUPS | {"soccer_uefa_europa_league", "soccer_uefa_europa_conference_league"}
 
 
+def has_results(league: str) -> bool:
+    """Compétition dont un score arrivera après le match (ESPN, ou fichier football-data.co.uk). Sans source, ses paris
+    resteraient « en attente » : ils ne sont pas proposés."""
+    from .config import FD_EXTRA, LEAGUES
+    from .sources.espn import SLUGS
+    return league in SLUGS or bool((LEAGUES.get(league) or {}).get("fd")) or league in FD_EXTRA
+
+
 def verifiable(market: str, period: str, league: str) -> bool:
     """Pari dont le résultat pourra être vérifié automatiquement."""
-    return market not in UNSETTLEABLE and not (league in NO_HALVES_LEAGUES and needs_halves(market, period))
+    return (market not in UNSETTLEABLE and has_results(league)
+            and not (league in NO_HALVES_LEAGUES and needs_halves(market, period)))
 
 
 def needs_halves(market: str, period: str) -> bool:

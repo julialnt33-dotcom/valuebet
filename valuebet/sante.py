@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from valuebet import cloud, db
+from valuebet import cloud, combines, db
 
 LATE = (6, 24)          # heures après le coup d'envoi : au-delà de 6 h un résultat devrait être connu, au-delà de 24 h c'est un oubli
 
@@ -123,6 +123,19 @@ def pending(con, now: datetime) -> list[str]:
                                                       (old, (now - timedelta(days=30)).isoformat())))
             if c:
                 out.append(f"{table}, matchs de plus de 24 h sans résultat : {dict(c)}")
+    stuck = cloud.stuck(con, now)
+    out.append(f"paris montrés sans résultat 24 h après le match (devrait être vide) : {stuck or 'aucun'}")
+    # essai des sources de résultats sur les matchs dont un pari attend encore (copie locale de la base, rien n'est publié)
+    wait = {r["event"] for r in db.rows(con, "SELECT event FROM c_statpicks WHERE settled_at IS NULL AND start < ? UNION "
+                                             "SELECT event FROM c_picks WHERE result IS NULL AND start < ?",
+                                        ((now - timedelta(hours=3)).isoformat(),) * 2)} | combines.pending(con, now)
+    if wait:
+        from valuebet.sources import espn
+        got = cloud.final_scores(con, wait)
+        lg = Counter(r["league"] for r in db.rows(con, f"SELECT league FROM c_events WHERE id IN ({','.join('?' * len(wait))})", tuple(wait)))
+        esp = sum(1 for k in db.rows(con, "SELECT key FROM kv WHERE key LIKE 'espn:%'"))
+        out.append(f"matchs en attente d'un score : {len(wait)} {dict(lg)} ; scores trouvés maintenant : {len(got)} "
+                   f"(dont mi-temps {sum(1 for v in got.values() if len(v) > 2 and v[2] is not None)}) ; pages ESPN lues : {esp}")
     return out or ["aucun pari passé"]
 
 

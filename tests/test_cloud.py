@@ -246,7 +246,7 @@ def test_stat_picks_penalise_big_odds_unless_really_worth_it():
 
         def prob(self, market, period, line, outcome, home="", away=""):
             return self.P.get(outcome)
-    ev = {"e": {"home": "A", "away": "B", "league": "l", "start": now + timedelta(hours=5)}}
+    ev = {"e": {"home": "A", "away": "B", "league": "soccer_epl", "start": now + timedelta(hours=5)}}
     qs = [Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 2.2, t),        # +14 % sur une cote à 2,2
           Quote("e", "winamax", "OVER_UNDER", "FULL_TIME", "4.5", "OVER", "+4,5", 15.0, t),    # +20 % mais cote 15
           Quote("e", "unibet-fr", "MATCH_RESULT", "FULL_TIME", "", "AWAY", "2", 8.0, t),         # +28 % sur une cote 8
@@ -445,7 +445,7 @@ def test_stat_picks_top30_ranked_without_duplicates():
     class MP:
         def prob(self, market, period, line, outcome, home="", away=""):
             return {"1.5": 0.80, "2": 0.82}.get(line) or {"MATCH_RESULT": 0.56, "BOTH_TEAMS_TO_SCORE": 0.54}.get(market, 0.55)
-    ev = {f"e{i}": {"home": f"A{i}", "away": f"B{i}", "league": f"l{i % 3}", "start": now + timedelta(hours=5)} for i in range(12)}
+    ev = {f"e{i}": {"home": f"A{i}", "away": f"B{i}", "league": ("soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a")[i % 3], "start": now + timedelta(hours=5)} for i in range(12)}
     qs = []
     for i, e in enumerate(ev):
         def add(market, line, outcome, odds, period="FULL_TIME"):
@@ -480,7 +480,7 @@ def test_stat_picks_flags_are_real_booleans():
         def prob(self, *a, **k):
             return np.float64(0.55)
     q = Quote("e", "betclic", "MATCH_RESULT", "FULL_TIME", "", "HOME", "1", 2.2, now.isoformat())
-    out = stats_picks.picks([q], {"e": {"home": "A", "away": "B", "league": "l", "start": now + timedelta(hours=5)}},
+    out = stats_picks.picks([q], {"e": {"home": "A", "away": "B", "league": "soccer_epl", "start": now + timedelta(hours=5)}},
                             {"e": MP()}, None, now, lambda sel: np.float64(0.40))
     got = json.loads(json.dumps(out, default=str))[0]
     assert got["market_agrees"] is False and got["wild"] is False and got["rank"] == 1
