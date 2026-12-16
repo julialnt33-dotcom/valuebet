@@ -29,6 +29,7 @@ import numpy as np
 import requests
 
 from . import db
+from .learning import GIVE_UP_DAYS
 from .boards import player_key
 from .sources.direct import UA
 from .teams import normalize, same_team
@@ -372,9 +373,35 @@ def _fpl_round(session, start: datetime) -> dict[str, tuple[int, int, int]]:
     return out
 
 
+def _espn_sheet(session, league: str, start: datetime, home: str, away: str, cache: dict) -> dict | None:
+    """Feuille de match ESPN (buts et passes des 90 minutes, qui a joué) d'un match fini, {clé joueur: fiche}, ou None."""
+    from .sources import espn
+    slug = espn.SLUGS.get(league)
+    if not slug:
+        return None
+    k = (slug, home, start.isoformat())
+    if k in cache:
+        return cache[k]
+    cache[k] = None
+    for day in dict.fromkeys((espn.day_param(start), start.strftime("%Y%m%d"))):
+        games = espn.parse(_get(session, espn.URL.format(slug=slug) + f"?dates={day}", UA))
+        g = next((g for g in games if g["done"] and g["id"] and same_team(g["h"], home) and same_team(g["a"], away)
+                  and abs((datetime.fromisoformat(g["t"].replace("Z", "+00:00")).replace(tzinfo=None) - start).total_seconds()) <= 3 * 3600), None)
+        if g:
+            sheet = espn.players(_get(session, espn.SUMMARY.format(slug=slug) + f"?event={g['id']}", UA))
+            by = {}
+            for name, p in sheet.items():
+                by.setdefault(player_key(name), []).append(p)
+            cache[k] = {key: L[0] for key, L in by.items() if len(L) == 1} if sheet else None
+            break
+    return cache[k]
+
+
 def settle(con, now: datetime, session=requests) -> int:
-    """Règle les paris des matchs terminés. Joueur resté sur le banc : pari remboursé (ni gagné ni perdu)."""
-    n, rounds = 0, {}
+    """Règle les paris des matchs terminés. Joueur resté sur le banc : pari remboursé (ni gagné ni perdu).
+    Sources : ESPN dès la fin du match, toutes compétitions (16 décembre 2026) ; sinon Fantasy Premier League et
+    football-data.org."""
+    n, rounds, sheets = 0, {}, {}
     comp = {v: k for k, v in FDO_COMPS.items() if v}
     # compteurs juste avant le match (football-data.org ne donne que des totaux) : tenus à jour jusqu'au coup d'envoi
     base = db.kv_get(con, "joueurs_base") or {}
@@ -391,11 +418,21 @@ def settle(con, now: datetime, session=requests) -> int:
                 early = bool(at) and start - datetime.fromisoformat(at) >= timedelta(hours=3)
                 base[str(r["id"])] = [(p["played"] if p else 0) if early else old[0], p["g"] if p else 0, (p["a"] or 0) if p else 0]
             continue
-        if now - start < timedelta(hours=14 if r["league"] != "soccer_epl" else 5):
-            continue
         res, done = None, False
+        if now - start >= timedelta(hours=2, minutes=45):
+            try:
+                sheet = _espn_sheet(session, r["league"], start, names[0], names[-1], sheets)
+                p = (sheet or {}).get(key)
+                if p is not None:
+                    res, done = (won(r["market"], p["g"], p["a"]) if p["played"] else None), True
+            except Exception as e:
+                log.warning("Résultat joueurs ESPN : %s", type(e).__name__)
+        if not done and now - start < timedelta(hours=14 if r["league"] != "soccer_epl" else 5):
+            continue
         try:
-            if r["league"] == "soccer_epl" and r["src"] == "fpl":
+            if done:
+                pass
+            elif r["league"] == "soccer_epl" and r["src"] == "fpl":
                 d = start.date().isoformat()
                 if d not in rounds:
                     rounds[d] = _fpl_round(session, start)
@@ -415,7 +452,7 @@ def settle(con, now: datetime, session=requests) -> int:
                         res, done = won(r["market"], g, a), True
         except Exception as e:
             log.warning("Résultat joueurs : %s", type(e).__name__)
-        if done or now - start > timedelta(days=8):
+        if done or now - start > timedelta(days=GIVE_UP_DAYS):
             con.execute("UPDATE c_joueurs SET result=?, settled_at=? WHERE id=?", (res, now.isoformat(), r["id"]))
             base.pop(str(r["id"]), None)
             n += done
@@ -445,10 +482,11 @@ def run(con, quotes: list, events: dict, imps: dict, mps: dict, now: datetime) -
         log.exception("Feuilles de match en échec")
         sheets = {}
     rows = [p for c in ("PL", *FDO_COMPS) for p in db.kv_get(con, f"joueurs:{c}") or []]
-    # seulement les championnats dont on peut vérifier le résultat des joueurs (Fantasy Premier League, football-data.org)
     cal = calibration(con, now)
     db.kv_set(con, "joueurs_recalage", cal)
-    items = [c for c in picks(quotes, events, Squads(rows), imps, mps, now, sheets=sheets, cal=cal) if c["league"] in SETTLED_LEAGUES]
+    # toutes les compétitions (demande de l'utilisateur, 16 décembre 2026 : proposer, et trouver le résultat ensuite ;
+    # ESPN donne la feuille de match de toutes nos compétitions)
+    items = picks(quotes, events, Squads(rows), imps, mps, now, sheets=sheets, cal=cal)
     rep["paris joueurs"] = {"classés": len(items), "rentables": sum(c["verdict"] == "rentable" for c in items), "feuilles de match": len(sheets), "nouveaux suivis": record(con, items, now),
                             "vérifiés": settle(con, now)}
     con.commit()

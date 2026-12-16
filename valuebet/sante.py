@@ -123,6 +123,10 @@ def pending(con, now: datetime) -> list[str]:
                                                       (old, (now - timedelta(days=30)).isoformat())))
             if c:
                 out.append(f"{table}, matchs de plus de 24 h sans résultat : {dict(c)}")
+    from valuebet.learning import has_results
+    soon = Counter(r["league"] for r in db.rows(con, "SELECT league FROM c_events WHERE start > ? AND start < ?",
+                                                ((now - timedelta(days=3)).isoformat(), (now + timedelta(days=7)).isoformat())))
+    out.append(f"compétitions proposées sans source de résultats (à brancher) : {({k: v for k, v in soon.items() if not has_results(k)}) or 'aucune'}")
     stuck = cloud.stuck(con, now)
     out.append(f"paris montrés sans résultat 24 h après le match (devrait être vide) : {stuck or 'aucun'}")
     # essai des sources de résultats sur les matchs dont un pari attend encore (copie locale de la base, rien n'est publié)

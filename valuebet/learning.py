@@ -205,14 +205,16 @@ UNSETTLEABLE = ("FIRST_TEAM_TO_SCORE", "LAST_TEAM_TO_SCORE")
 GIVE_UP_DAYS = 3
 
 
-# aucune source gratuite du score à la mi-temps (score final par The Odds API seulement) : les paris de mi-temps de ces
-# compétitions ne seraient jamais vérifiés (la Ligue Europa attendait 10 jours un fichier qui n'existe pas)
-NO_HALVES_LEAGUES = CUPS | {"soccer_uefa_europa_league", "soccer_uefa_europa_conference_league"}
+# Avant le 16 décembre 2026, les paris de mi-temps des coupes et des coupes d'Europe n'étaient pas proposés (aucune source
+# du score à la pause). ESPN le donne : plus aucune compétition n'est écartée à cause de ses résultats (demande de
+# l'utilisateur, 16 décembre : proposer le pari, et trouver le résultat ensuite).
+NO_HALVES_LEAGUES: set = set()
 
 
 def has_results(league: str) -> bool:
-    """Compétition dont un score arrivera après le match (ESPN, ou fichier football-data.co.uk). Sans source, ses paris
-    resteraient « en attente » : ils ne sont pas proposés."""
+    """Compétition dont un score arrivera après le match (ESPN, ou fichier football-data.co.uk). Sert seulement au bilan de
+    santé : une compétition sans source est quand même proposée (demande de l'utilisateur, 16 décembre 2026), il faut
+    alors lui en trouver une."""
     from .config import FD_EXTRA, LEAGUES
     from .sources.espn import SLUGS
     return league in SLUGS or bool((LEAGUES.get(league) or {}).get("fd")) or league in FD_EXTRA
@@ -220,8 +222,7 @@ def has_results(league: str) -> bool:
 
 def verifiable(market: str, period: str, league: str) -> bool:
     """Pari dont le résultat pourra être vérifié automatiquement."""
-    return (market not in UNSETTLEABLE and has_results(league)
-            and not (league in NO_HALVES_LEAGUES and needs_halves(market, period)))
+    return market not in UNSETTLEABLE and not (league in NO_HALVES_LEAGUES and needs_halves(market, period))
 
 
 def needs_halves(market: str, period: str) -> bool:

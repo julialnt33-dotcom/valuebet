@@ -60,7 +60,7 @@ def parse(payload: dict) -> list[dict]:
             score = {x["homeAway"]: int(x["score"]) for x in c["competitors"] if str(x.get("score", "")).strip() != ""}
         except (KeyError, IndexError, TypeError, ValueError):
             continue
-        g = {"h": team.get("home", ""), "a": team.get("away", ""), "t": ev.get("date") or c.get("date"),
+        g = {"id": str(ev.get("id") or ""), "h": team.get("home", ""), "a": team.get("away", ""), "t": ev.get("date") or c.get("date"),
              "done": bool(st.get("completed")) and st.get("name") not in VOID, "void": st.get("name") in VOID, "s": None}
         if g["done"] and len(score) == 2:
             goals = [(side.get((x.get("team") or {}).get("id")), _minute(x.get("clock")))
@@ -74,4 +74,43 @@ def parse(payload: dict) -> list[dict]:
             elif not extra:
                 g["s"] = (score["home"], score["away"], None, None)
         out.append(g)
+    return out
+
+
+SUMMARY = "https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/summary"
+
+
+def _names(x: dict) -> list[str]:
+    out = []
+    for a in x.get("participants") or x.get("athletesInvolved") or []:
+        if isinstance(a, dict):
+            n = (a.get("athlete") or {}).get("displayName") or a.get("displayName")
+            if n:
+                out.append(n)
+    return out
+
+
+def players(payload: dict) -> dict:
+    """Feuille d'un match fini (page « summary ») : {nom: {"team", "played", "g", "a"}}, buts et passes décisives des
+    90 minutes (prolongation, tirs au but et contre son camp exclus), d'après la liste des buts (buteur, puis passeur).
+    Joueur absent de la feuille ou resté sur le banc : played False (pari remboursé chez les bookmakers)."""
+    out = {}
+    for r in payload.get("rosters") or []:
+        tname = (r.get("team") or {}).get("displayName") or ""
+        for p in r.get("roster") or []:
+            name = (p.get("athlete") or {}).get("displayName")
+            if name:
+                st = {x.get("name"): x.get("value") for x in p.get("stats") or []}
+                played = bool(p.get("starter")) or bool(p.get("subbedIn")) or (st.get("appearances") or 0) > 0
+                out[name] = {"team": tname, "played": played, "g": 0, "a": 0}
+    for x in payload.get("keyEvents") or []:
+        if not x.get("scoringPlay") or x.get("shootout") or "own" in str((x.get("type") or {}).get("text") or "").lower():
+            continue
+        m, who = _minute(x.get("clock")), _names(x)
+        if m is None or m > 90:
+            continue
+        if who and who[0] in out:
+            out[who[0]]["g"] += 1
+        if len(who) > 1 and who[1] in out:
+            out[who[1]]["a"] += 1
     return out
