@@ -245,8 +245,17 @@ def parse_event(page: str, home: str, away: str) -> list[tuple]:
             k = r[:4]
             if k not in seen:
                 seen.add(k)
-                out.append(r)
+                out.append(r[:4] + (_label(r[4], r[1]),) + r[5:])
     return out
+
+
+def _label(text: str, period: str) -> str:
+    """Libellé affiché : virgule décimale, et la mi-temps toujours écrite (« Moins de 1,5 » d'une 1re mi-temps ne doit
+    pas se lire comme un pari sur le match entier)."""
+    text = re.sub(r"(\d)\.(\d)", r"\1,\2", text)
+    if period != "FULL_TIME" and "mi-temps" not in text.lower():
+        text += " (1re mi-temps)" if period == "FIRST_HALF" else " (2e mi-temps)"
+    return text
 
 
 COMPETITION = re.compile(r'href="(?:https://www\.unibet\.fr)?/paris-football/([a-z0-9\-]+/[a-z0-9\-]+)(?:["#?])')
