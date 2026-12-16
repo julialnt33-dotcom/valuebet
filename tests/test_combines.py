@@ -139,8 +139,8 @@ def test_progres_keeps_combos_as_displayed(tmp_path):
     assert [r["id"] for r in db.rows(con, "SELECT id FROM c_combos")] == ["a"]
     combines.record(con, [], now + timedelta(hours=7))                                        # a commencé : figé
     assert db.rows(con, "SELECT odds FROM c_combos")[0]["odds"] == 2.30
-    assert combines.past(con, now)[:1] == []                                                  # pas encore commencé
-    L = combines.past(con, now + timedelta(hours=7))
+    assert combines.past(con, now) == [] and combines.past(con, now + timedelta(hours=7)) == []    # pas encore réglé : rien
+    L = combines.past(con, now + timedelta(hours=33))                                         # 24 h après, encore rien : une panne, montrée
     assert len(L) == 1 and L[0]["r"] is None and L[0]["b"] == "Betclic" and "a" not in L[0]
     con.execute("INSERT INTO c_combos(id, day, book, odds, prob, legs, last_start) VALUES('old', '2026-12-15', 'winamax', 3.0, 0.3, '[]', ?)",
                 ((now - timedelta(days=1)).isoformat(),))

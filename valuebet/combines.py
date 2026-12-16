@@ -421,7 +421,7 @@ def pending(con, now: datetime) -> set[str]:
 
 def settle(con, scores: dict, now: datetime) -> int:
     """Combiné gagné si toutes ses sélections passent ; une sélection remboursée compte pour une cote de 1."""
-    from .learning import outcome_result
+    from .learning import GIVE_UP_DAYS, outcome_result
     _columns(con)
     n = 0
     for r in db.rows(con, "SELECT * FROM c_combos WHERE settled_at IS NULL AND last_start < ?", ((now - timedelta(hours=3)).isoformat(),)):
@@ -431,7 +431,7 @@ def settle(con, scores: dict, now: datetime) -> int:
             sc = scores.get(l["event"])
             res.append(None if sc is None else outcome_result(l["market"], l["period"] or "FULL_TIME", l["line"] or "", l["outcome"] or "", sc))
         if None in res:
-            if datetime.fromisoformat(r["last_start"]) < now - timedelta(days=10):
+            if datetime.fromisoformat(r["last_start"]) < now - timedelta(days=GIVE_UP_DAYS):
                 con.execute("UPDATE c_combos SET settled_at=? WHERE id=?", (now.isoformat(), r["id"]))
             continue
         lost = any(x == 0 for x in res)
@@ -455,7 +455,8 @@ def past(con, now: datetime, days: int = 30) -> list[dict]:
                      ((now - timedelta(days=days)).isoformat()[:10],)):
         legs = json.loads(r["legs"] or "[]")
         first = r["first_start"] or min((l["start"] for l in legs), default=r["day"])
-        if first > now.isoformat():
+        # montré une fois réglé ; sans résultat 24 h après son dernier match, seulement parce que c'est une panne
+        if first > now.isoformat() or (r["result"] is None and (r["last_start"] or first) > (now - timedelta(hours=24)).isoformat()):
             continue
         if r["settled_at"] and r["result"] is None:          # sans résultat après 10 jours : invérifiable, pas compté
             continue

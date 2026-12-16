@@ -1106,15 +1106,24 @@ def _paris():
 
 
 def final_scores(con, events: set[str]) -> dict:
-    """Score final et score à la mi-temps (football-data.co.uk) des matchs terminés : {event: (fh, fa, hh, ha)}."""
+    """Score final et score à la mi-temps des matchs terminés : {event: (fh, fa, hh, ha)}. Sources, dans l'ordre :
+    football-data.org, ESPN, football-data.co.uk, The Odds API."""
     from .sources import football_data
     out, frames = {}, {}
+    old = (utcnow() - timedelta(days=15)).strftime("%Y%m%d")
+    for r in db.rows(con, "SELECT key FROM kv WHERE key LIKE 'espn:%'"):
+        if r["key"].rsplit(":", 1)[-1] < old:
+            con.execute("DELETE FROM kv WHERE key=?", (r["key"],))
     for eid in events:
         e = db.rows(con, "SELECT * FROM c_events WHERE id=?", (eid,))
         if not e:
             continue
         e = e[0]
         sc = _fdo_score(con, e)
+        if sc:
+            out[eid] = sc
+            continue
+        sc = _espn_score(con, e)          # toutes nos compétitions, mi-temps comprise, quelques minutes après le match
         if sc:
             out[eid] = sc
             continue
@@ -1198,6 +1207,43 @@ def _fdo_score(con, e) -> tuple | None:
     return None
 
 
+def _espn_score(con, e) -> tuple | None:
+    """Score à 90 minutes et à la mi-temps par ESPN (`sources/espn.py`), relu au plus toutes les 20 min par compétition et
+    par jour tant que le match date de moins de 12 jours. Score de mi-temps inconnu : (fh, fa, None, None)."""
+    from .sources import espn
+    slug = espn.SLUGS.get(e["league"])
+    if not slug:
+        return None
+    start = datetime.fromisoformat(e["start"])
+    if not timedelta(hours=1, minutes=45) < utcnow() - start < timedelta(days=12):
+        return None
+    for day in dict.fromkeys((espn.day_param(start), start.strftime("%Y%m%d"))):
+        k = f"espn:{slug}:{day}"
+        cache = db.kv_get(con, k) or {}
+        if cache.get("at", "") < (utcnow() - timedelta(minutes=20)).isoformat() and not cache.get("final"):
+            try:
+                r = requests.get(espn.URL.format(slug=slug), params={"dates": day}, timeout=20, headers=direct.UA)
+                if r.status_code == 200:
+                    games = espn.parse(r.json())
+                    # page figée : tous ses matchs finis depuis plus de 6 h, elle n'est plus relue
+                    final = bool(games) and all(g["done"] or g["void"] for g in games) and all(
+                        utcnow() - _utc(g["t"]) > timedelta(hours=6) for g in games if g["t"])
+                    cache = {"at": utcnow().isoformat(), "games": games, "final": final}
+                else:
+                    cache = {**cache, "at": utcnow().isoformat()}
+                db.kv_set(con, k, cache)
+            except Exception:
+                log.exception("Résultats ESPN indisponibles")
+        for g in cache.get("games", []):
+            try:
+                near = abs((_utc(g["t"]) - start).total_seconds()) <= 3 * 3600
+            except (TypeError, ValueError):
+                continue
+            if near and g.get("s") and same_team(g["h"], e["home"]) and same_team(g["a"], e["away"]):
+                return tuple(g["s"])
+    return None
+
+
 def _oa_score(con, e, every_h: int = 6) -> tuple | None:
     """Score final d'un match sans fichier football-data (Ligue des champions) : endpoint « scores » de The Odds API
     (2 crédits, 3 derniers jours), interrogé au plus une fois toutes les 6 h par compétition."""
@@ -1271,12 +1317,12 @@ def settle(con, scores: dict) -> int:
                      ((utcnow() - timedelta(hours=3)).isoformat(),)):
         sc = scores.get(p["event"])
         if sc is None:
-            if datetime.fromisoformat(p["start"]) < utcnow() - timedelta(days=10):
+            if datetime.fromisoformat(p["start"]) < utcnow() - timedelta(days=learning.GIVE_UP_DAYS):
                 con.execute("UPDATE c_picks SET result='non vérifiable', settled_at=? WHERE id=?", (utcnow().isoformat(), p["id"]))
             continue
         r = learning.outcome_result(p["market"], p["period"] or "FULL_TIME", p["line"] or "", p["outcome"] or "", sc)
         if r is None and learning.needs_halves(p["market"], p["period"]) and (len(sc) < 4 or sc[2] is None) \
-                and datetime.fromisoformat(p["start"]) > utcnow() - timedelta(days=10):
+                and datetime.fromisoformat(p["start"]) > utcnow() - timedelta(days=learning.GIVE_UP_DAYS):
             continue                    # score de mi-temps pas encore publié : on attend
         if r is None:
             res, profit = "non vérifiable", None
@@ -1491,7 +1537,23 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
             out.append({**x, "k": k})                                # place dans le classement du jour
     # demande de l'utilisateur (14 décembre) : seulement les paris qu'on peut vérifier, et pas les « écarts énormes »
     # (hors du Top de Stats) ; les paris impossibles à vérifier ne sont plus proposés
-    return sorted((x for x in out if not x.get("nv") and x.get("s") != "écarts énormes"), key=lambda x: x["d"], reverse=True)
+    # demande de l'utilisateur (16 décembre) : plus de paris « en attente ». Un pari apparaît dès que son résultat est connu
+    # (quelques minutes après le match en général) ; un pari encore sans résultat 24 h après le match n'est montré que
+    # parce que c'est une vraie panne (signalée dans l'état du site), et il est classé non vérifiable au bout de 3 jours.
+    late = (now - timedelta(hours=PENDING_SHOWN_H)).isoformat()
+    return sorted((x for x in out if not x.get("nv") and x.get("s") != "écarts énormes" and (x.get("r") is not None or x["d"] < late)),
+                  key=lambda x: x["d"], reverse=True)
+
+
+PENDING_SHOWN_H = 24
+
+
+def stuck(con, now: datetime) -> dict:
+    """Paris proposés toujours sans résultat 24 h après leur match, par catégorie : ne devrait jamais arriver (affiché dans
+    l'état du site et le bilan de santé pour être corrigé)."""
+    out = Counter(x["t"] for x in past_bets(con, now) if x.get("r") is None)
+    out.update({"combinés": sum(x["r"] is None for x in combines.past(con, now))})
+    return {k: v for k, v in out.items() if v}
 
 
 def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, vapid_pub: str | None = None,
@@ -1692,6 +1754,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     status["étapes"]["paris Stats réglés"] = stats_track.settle(con, scores, utcnow())
     status["étapes"]["boosts réglés"] = boosts.settle(con, scores, utcnow())
     status["étapes"]["combinés réglés"] = combines.settle(con, scores, utcnow())
+    status["étapes"]["paris sans résultat 24 h après le match"] = stuck(con, utcnow()) or 0
     proches.settle(con, scores, utcnow())
     learning.prune(con, utcnow())
     learn = learning.fit(con)

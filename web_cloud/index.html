@@ -716,7 +716,7 @@ function proposedBlock(){
     const note = c.k==="stats" ? (L.some(x=>x.a) ? `<p class="note" style="margin:-2px 0 8px">Avant le 14 décembre : liste reconstituée avec les règles du Top (20 paris au plus), l'ordre peut différer un peu.</p>`
       : `<p class="note" style="margin:-2px 0 8px">Le Top du jour tel qu'il était affiché, dans son ordre.</p>`) : "";
     h+=`<h3 class="day">${c.n}<span>${S.w+S.l+S.v?`${S.w} passé${S.w>1?"s":""} sur ${S.w+S.l+S.v}, <b>${eur(S.g)}</b>`:"en attente"}</span></h3>${note}<ul class="pbl">${rows.slice(0,cut).join("")}</ul>${more}`; }
-  return h+`<p class="note" style="margin-top:16px">En vert les paris passés, en rouge les perdus, en gris les remboursés. Seuls les paris dont le résultat peut être vérifié sont proposés et comptés.</p>`;
+  return h+`<p class="note" style="margin-top:16px">En vert les paris passés, en rouge les perdus, en gris les remboursés. Un pari apparaît ici dès que son résultat est connu, en général dans les minutes qui suivent le match. Seuls les paris dont le résultat peut être vérifié sont proposés et comptés.</p>`;
 }
 // Progrès, onglet Combinés (demande de l'utilisateur, 16 décembre 2026) : les combinés proposés, passés ou non, avec la même mise
 let comboDay = null;
@@ -730,7 +730,7 @@ function combiBlock(){
   // cote réellement payée : une sélection remboursée compte pour 1
   const A=(DATA.passes_combines||[]).map(x=>({...x, oShown:x.o, o:x.r===1&&x.g!=null?x.g+1:x.o}));
   let h=`<h2 class="sec">Les combinés proposés</h2><label class="bank">Mise par combiné <input id="pstake" type="number" inputmode="decimal" min="1" step="1" value="${STAKE}"> €</label>`;
-  if(!A.length) return h+`<div class="empty"><h2>Aucun combiné joué</h2><p>Un combiné apparaît ici dès que son premier match a commencé, son résultat quand tous ses matchs sont joués.</p></div>`;
+  if(!A.length) return h+`<div class="empty"><h2>Aucun combiné joué</h2><p>Un combiné apparaît ici dès que tous ses matchs sont joués, avec son résultat.</p></div>`;
   const all=tally(A);
   h+=`<div class="dsum"><div><b>Au total sur 30 jours</b><span>Avec ${num(STAKE,0)} € sur chaque combiné. ${plural(all.n,"combiné")} : ${counts(all)}${all.wait?`, ${all.wait} en attente`:""}</span></div>${money(all)}</div>`;
   const by=new Map(); A.forEach(x=>{ const k=isoDay(x.d); if(!by.has(k)) by.set(k,[]); by.get(k).push(x); });
