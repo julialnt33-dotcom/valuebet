@@ -164,7 +164,7 @@ def players(con, now: datetime) -> list[str]:
     rows = db.rows(con, "SELECT * FROM c_joueurs WHERE result IS NOT NULL AND start >= ?", ((now - timedelta(days=60)).isoformat(),))
     shown = set()
     if "c_top" in _tables(con):
-        shown = {(r["event"], r["label"]) for r in db.rows(con, "SELECT event, label FROM c_top WHERE of = 'player'")}
+        shown = {(r["event"], r["market"], r["outcome"]) for r in db.rows(con, "SELECT event, market, outcome FROM c_top WHERE of = 'player'")}
 
     def line(name, L):
         if not L:
@@ -176,7 +176,7 @@ def players(con, now: datetime) -> list[str]:
                 f"cote moyenne {sum(r['odds'] for r in L) / len(L):.2f}")
     pos = [r for r in rows if r["value"] > 0]
     out = [line("tous (y compris trop chers)", rows), line("avantage annoncé", pos),
-           line("dans le Top de Stats", [r for r in rows if (r["event"], r["label"]) in shown])]
+           line("dans le Top de Stats", [r for r in rows if (r["event"], r["market"], r["outcome"]) in shown])]
     for lo, hi in ((1, 2), (2, 3), (3, 4.5), (4.5, 6.5), (6.5, 99)):
         out.append(line(f"tous, cote {lo} à {hi}", [r for r in rows if lo <= r["odds"] < hi]))
     for k in sorted({str(r["market"]) for r in rows}):

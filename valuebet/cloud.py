@@ -1476,7 +1476,7 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
             old_players[stats_track.paris_day(r["start"])].append({"event": r["event"], "verdict": verdict, "value_low": vl, "row": r})
     old = defaultdict(list)
     for d in set(old_team) | set(old_players):
-        for k, c in enumerate(stats_picks.top(old_team[d], old_players[d]), 1):
+        for k, c in enumerate(stats_picks.top(old_team[d], old_players[d], strict_players=False), 1):
             r = c["row"]
             if c["of"] == "player":
                 res, nv = player_result(r)

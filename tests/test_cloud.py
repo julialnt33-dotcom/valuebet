@@ -405,7 +405,8 @@ def test_boost_tool_export():
     assert len(out) == 1 and out[0]["source"] == "OddsMaker" and len(out[0]["ft"]) == 8
     assert abs(sum(map(sum, out[0]["ft"])) - 1) < 0.01
     pl = out[0]["players"][0]
-    assert pl["name"] == "X Y" and abs(pl["p"] - 0.82 / 2.3) < 1e-3
+    from valuebet.boost_tool import SCORER_KEEP
+    assert pl["name"] == "X Y" and abs(pl["p"] - SCORER_KEEP / 2.3) < 1e-3
 
 
 def test_ensure_history_skips_when_present(tmp_path, monkeypatch):
@@ -508,13 +509,17 @@ def test_stats_cover_one_match_day():
 
 def test_stats_top_mixes_types_and_fills_to_twenty():
     from valuebet.stats_picks import top
-    team = [{"event": f"e{i % 6}", "type": ("résultat" if i < 12 else "buts") + " · x", "value_low": 0.10 - i / 100, "solid": i < 9, "label": f"t{i}", "wild": False}
-            for i in range(25)]
-    players = [{"event": f"e{i % 6}", "verdict": "rentable" if i < 2 else "limite" if i < 6 else "cher", "value_low": 0.08 - i / 50, "label": "Buteur", "src": "fdo"}
-               for i in range(8)]
+    fam = ("résultat", "buts", "handicaps et écarts")
+    team = [{"event": f"e{i % 6}", "type": fam[i % 3] + " · x", "value_low": 0.10 - i / 100, "solid": i < 9, "label": f"t{i}", "wild": False}
+            for i in range(30)]
+    players = [{"event": f"e{i % 6}", "verdict": "rentable" if i < 4 else "limite" if i < 6 else "cher", "value_low": 0.08 - i / 50,
+                "odds": 6.0 if i == 3 else 3.0, "label": "Buteur", "src": "fdo"} for i in range(8)]
     L = top(team, players)
     assert len(L) == 20 and [c["rank"] for c in L] == list(range(1, 21))
     assert sum(c["type"].startswith("résultat") for c in L) <= 8 and any(c["of"] == "player" for c in L) and all(c.get("verdict") != "cher" for c in L)
+    # joueurs (16 décembre) : seulement les « rentables » avec un avantage prudent suffisant, cote 5 au plus
+    assert {c["value_low"] for c in L if c["of"] == "player"} == {0.08, 0.06, 0.04}
+    assert len([c for c in top(team, players, strict_players=False) if c["of"] == "player"]) == 6        # ancienne règle
     first_weak = next(i for i, c in enumerate(L) if not c["solid"])
     assert first_weak >= 8 and not any(c["solid"] for c in L[first_weak:])                     # les sûrs d'abord
     assert next(c for c in L if c["of"] == "player")["src"] == "fdo"                           # la source des stats du joueur reste lisible

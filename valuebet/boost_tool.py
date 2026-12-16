@@ -18,7 +18,7 @@ from statistics import median
 import numpy as np
 
 SIZE = 8                  # 0 à 7 buts par équipe
-SCORER_KEEP = 0.82        # part de 1/cote gardée une fois la marge des marchés buteurs retirée
+SCORER_KEEP = 0.71        # part de 1/cote qui se réalise sur les buteurs (115 paris réglés au 16 déc. 2026 : 18 gagnés pour 25,3 annoncés ; avant 0,82)
 HORIZON_D = 4             # matchs des 4 prochains jours
 
 

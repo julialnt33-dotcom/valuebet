@@ -245,6 +245,6 @@ def test_scorers_in_one_half():
         t.append(Quote("e1", "betclic", "ANYTIME_GOALSCORER", per, "", "p:raphinha", "Buteur : Raphinha", o, at))
     q = boosts.player_quotes(t)
     full, h1, h2 = (q[("e1", m, "p:raphinha")] for m in ("ANYTIME_GOALSCORER", "ANYTIME_GOALSCORER@1", "ANYTIME_GOALSCORER@2"))
-    assert abs(1 - (1 - h1) * (1 - h2) - full) < 1e-9 and 0.23 < h1 < h2 < full
+    assert abs(1 - (1 - h1) * (1 - h2) - full) < 1e-9 and 0.2 < h1 < h2 < full
     from valuebet.boost_tool import scorers
     assert scorers(t, "e1")[0]["p"] == round(full, 4)          # l'outil manuel lit bien la cote du match entier
