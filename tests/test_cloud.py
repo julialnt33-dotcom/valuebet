@@ -538,6 +538,7 @@ def test_coupe_du_roi_suivie_et_verifiable():
     assert not cloud.regulation_only({"t": t, "u": "2026-12-15T22:31:00Z"})      # 2 h 31 : prolongation possible
     assert not cloud.regulation_only({"t": t, "u": None})
     assert learning.verifiable("MATCH_RESULT", "FULL_TIME", lg)
-    assert not learning.verifiable("MATCH_RESULT", "FIRST_HALF", lg)
-    assert not learning.verifiable("HALF_TIME_FULL_TIME", "FULL_TIME", lg)
+    # mi-temps des coupes proposées depuis le 16 décembre 2026 : ESPN donne le score à la pause
+    assert learning.verifiable("MATCH_RESULT", "FIRST_HALF", lg)
+    assert learning.verifiable("HALF_TIME_FULL_TIME", "FULL_TIME", lg)
     assert learning.verifiable("MATCH_RESULT", "FIRST_HALF", "soccer_spain_la_liga")

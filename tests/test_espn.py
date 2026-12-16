@@ -34,12 +34,13 @@ def test_regulation_and_half_time_scores():
 
 
 def test_every_competition_has_a_result_source():
-    """Une compétition ajoutée sans source de résultats laisserait ses paris « en attente » : interdit."""
+    """Une compétition ajoutée sans source de résultats laisserait ses paris sans résultat : il faut lui en trouver une."""
     from valuebet.config import PREFERRED_EXTENDED
     from valuebet.learning import has_results, verifiable
     real = {lg for lg in [*LEAGUES, *PREFERRED_EXTENDED] if lg.startswith("soccer_")}    # pas la ligue fictive des tests
     assert real - set(espn.SLUGS) == {"soccer_poland_ekstraklasa"}
-    assert not has_results("soccer_poland_ekstraklasa") and not verifiable("MATCH_RESULT", "FULL_TIME", "soccer_poland_ekstraklasa")
+    # sans source, la compétition est quand même proposée (demande de l'utilisateur, 16 décembre 2026)
+    assert not has_results("soccer_poland_ekstraklasa") and verifiable("MATCH_RESULT", "FULL_TIME", "soccer_poland_ekstraklasa")
     assert verifiable("MATCH_RESULT", "FULL_TIME", "soccer_spain_copa_del_rey")
 
 
@@ -62,3 +63,51 @@ def test_progres_shows_no_pending_bets(tmp_path):
     L = cloud.past_bets(con, now)
     assert sorted(x["l"] for x in L) == ["p1", "p2"] and next(x for x in L if x["l"] == "p1")["r"] == 1
     assert cloud.stuck(con, now) == {"tenter": 1}
+
+
+SUMMARY = {"rosters": [
+    {"team": {"displayName": "Mainz"}, "roster": [
+        {"athlete": {"displayName": "Stefan Posch"}, "starter": True, "stats": [{"name": "appearances", "value": 1}]},
+        {"athlete": {"displayName": "Dominik Kohr"}, "starter": False, "subbedIn": False, "stats": [{"name": "appearances", "value": 0}]}]},
+    {"team": {"displayName": "SC Freiburg"}, "roster": [
+        {"athlete": {"displayName": "Igor Matanovic"}, "starter": True, "stats": []},
+        {"athlete": {"displayName": "Niklas Beste"}, "starter": False, "subbedIn": True, "stats": []}]}],
+    "keyEvents": [
+        {"scoringPlay": True, "shootout": False, "type": {"text": "Goal"}, "clock": {"displayValue": "8'"},
+         "participants": [{"athlete": {"displayName": "Igor Matanovic"}}, {"athlete": {"displayName": "Niklas Beste"}}]},
+        {"scoringPlay": True, "shootout": False, "type": {"text": "Own Goal"}, "clock": {"displayValue": "30'"},
+         "participants": [{"athlete": {"displayName": "Stefan Posch"}}]},
+        {"scoringPlay": True, "shootout": False, "type": {"text": "Goal"}, "clock": {"displayValue": "104'"},
+         "participants": [{"athlete": {"displayName": "Niklas Beste"}}]}]}
+
+
+def test_player_sheet_counts_ninety_minutes_only():
+    p = espn.players(SUMMARY)
+    assert p["Igor Matanovic"] == {"team": "SC Freiburg", "played": True, "g": 1, "a": 0}
+    assert p["Niklas Beste"]["g"] == 0 and p["Niklas Beste"]["a"] == 1 and p["Niklas Beste"]["played"]      # but de la prolongation exclu
+    assert p["Stefan Posch"]["g"] == 0                                                                       # contre son camp
+    assert not p["Dominik Kohr"]["played"]
+
+
+def test_player_bets_settled_from_espn(tmp_path):
+    from datetime import timedelta
+    from valuebet import db, joueurs as J
+    con = db.connect(str(tmp_path / "j.db"))
+    con.executescript(J.SCHEMA)
+    start = datetime(2026, 12, 13, 14, 30)
+    for i, (m, who) in enumerate((("ANYTIME_GOALSCORER", "i matanovic"), ("PLAYER_TO_ASSIST", "n beste"), ("ANYTIME_GOALSCORER", "d kohr"),
+                                  ("ANYTIME_GOALSCORER", "n beste"))):
+        con.execute("INSERT INTO c_joueurs(event, match, league, start, market, outcome, label, odds, src) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (f"e{i}", "Mainz – SC Freiburg", "soccer_germany_bundesliga", start.isoformat(), m, f"p:{who}", "x", 3.0, "fdo"))
+    board = {"events": [{"id": "77", "date": "2026-12-13T14:30Z", "competitions": [{"status": {"period": 2, "type": {"name": "STATUS_FULL_TIME", "completed": True}},
+             "competitors": [{"homeAway": "home", "score": "0", "team": {"id": "1", "displayName": "Mainz"}},
+                             {"homeAway": "away", "score": "1", "team": {"id": "2", "displayName": "SC Freiburg"}}], "details": []}]}]}
+
+    class Web:
+        def get(self, url, headers=None, timeout=0):
+            body = SUMMARY if "summary" in url else board
+            return type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: body})()
+    assert J.settle(con, start + timedelta(hours=3), Web()) == 4
+    res = {r["outcome"] + r["market"]: r["result"] for r in db.rows(con, "SELECT * FROM c_joueurs")}
+    assert res == {"p:i matanovicANYTIME_GOALSCORER": 1.0, "p:n bestePLAYER_TO_ASSIST": 1.0, "p:d kohrANYTIME_GOALSCORER": None,
+                   "p:n besteANYTIME_GOALSCORER": 0.0}

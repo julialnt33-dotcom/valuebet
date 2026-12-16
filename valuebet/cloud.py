@@ -1482,7 +1482,7 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
         res, nv, start = r["result"], False, datetime.fromisoformat(r["start"])
         if res is None and r["settled_at"]:
             # réglé sans résultat : le joueur n'a pas joué (pari remboursé), sauf abandon après 8 jours sans données
-            if datetime.fromisoformat(r["settled_at"]) - start < timedelta(days=8):
+            if datetime.fromisoformat(r["settled_at"]) - start < timedelta(days=learning.GIVE_UP_DAYS):
                 res = 0.5
             else:
                 nv = True
