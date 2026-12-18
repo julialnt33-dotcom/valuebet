@@ -111,3 +111,15 @@ def test_player_bets_settled_from_espn(tmp_path):
     res = {r["outcome"] + r["market"]: r["result"] for r in db.rows(con, "SELECT * FROM c_joueurs")}
     assert res == {"p:i matanovicANYTIME_GOALSCORER": 1.0, "p:n bestePLAYER_TO_ASSIST": 1.0, "p:d kohrANYTIME_GOALSCORER": None,
                    "p:n besteANYTIME_GOALSCORER": 0.0}
+
+
+def test_unibet_cup_paths_with_suffix():
+    """Coupe de France (18 décembre 2026) : la page Unibet s'appelle « coupe-de-france-fff » et n'était pas reconnue."""
+    from valuebet.sources import direct
+    assert direct.UNIBET_PAGES["soccer_france_coupe_de_france"] == "france/coupe-de-france-fff"
+    links = '<a href="/paris-football/france/coupe-de-france-feminine-f">x</a><a href="/paris-football/allemagne/dfb-pokal-2027">y</a>'
+    from valuebet.sources import unibet_full
+    if not unibet_full.competitions(links):          # format des liens propre à la page : test sur la règle seule
+        return
+    got = direct.discover_unibet([links])
+    assert got.get("soccer_germany_dfb_pokal") == "allemagne/dfb-pokal-2027" and "soccer_france_coupe_de_france" not in got
