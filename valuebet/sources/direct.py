@@ -30,6 +30,9 @@ UNIBET_PAGES = {
     "soccer_spain_copa_del_rey": "espagne/copa-del-rey", "soccer_italy_coppa_italia": "italie/coupe-d-italie",
     "soccer_england_efl_cup": "angleterre/efl-cup", "soccer_germany_bundesliga": "allemagne/bundesliga-1",
     "soccer_spain_segunda_division": "espagne/laliga-2", "soccer_greece_super_league": "grece/d1-grece",
+    # vérifié le 18 décembre 2026 : « coupe-de-france-fff », que le motif exact « france/coupe-de-france » ne reconnaissait
+    # pas. La Coupe de France n'était donc jamais lue sur Unibet, et faute d'autre calendrier ses matchs n'existaient pas.
+    "soccer_france_coupe_de_france": "france/coupe-de-france-fff",
 }
 # Autres compétitions : chemin reconnu par motif sur les pages d'Unibet (accueil football, page de chaque pays)
 UNIBET_PATTERNS = {
@@ -42,7 +45,7 @@ UNIBET_PATTERNS = {
     "soccer_spl": r"ecosse/(premiership|d1-ecosse)",
     "soccer_italy_serie_b": r"italie/serie-b",
     "soccer_fa_cup": r"angleterre/(fa-cup|coupe-d-angleterre)",
-    "soccer_france_coupe_de_france": r"france/coupe-de-france",
+    "soccer_france_coupe_de_france": r"france/coupe-de-france(-fff)?",
     "soccer_germany_dfb_pokal": r"allemagne/(coupe-d-allemagne|dfb-pokal)",
     "soccer_uefa_europa_conference_league": r"coupes-d-europe/(ligue-conference|conference-league|ligue-europa-conference)",
 }
@@ -141,9 +144,15 @@ def discover_unibet(pages: list[str]) -> dict[str, str]:
     out = {}
     for lg, pat in UNIBET_PATTERNS.items():
         hit = sorted(x for x in found if re.fullmatch(pat, x))
+        # Unibet ajoute parfois un sponsor ou un sigle au nom (« coupe-de-france-fff », « ligue-1-mcdonalds ») : à défaut
+        # du nom exact, le même nom suivi d'un ou deux mots, jamais une compétition féminine, de jeunes ou de réserves
+        hit = hit or sorted(x for x in found if re.fullmatch(f"(?:{pat})(-[a-z0-9]+){{1,2}}", x) and not OTHER_TEAMS.search(x))
         if hit:
             out[lg] = hit[0]
     return out
+
+
+OTHER_TEAMS = re.compile(r"(-f$|-f-|femin|women|-u\d\d|espoir|reserve|jeunes|amateur|futsal|beach)")
 
 
 def unibet(league: str, session=requests, path: str | None = None) -> list[dict]:
