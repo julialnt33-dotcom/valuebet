@@ -307,8 +307,9 @@ def schedule(con, key: str) -> dict[str, float]:
     mins = {}
     kick = dict(cache.get("kickoffs") or {})
     for lg in ALL_LEAGUES:            # calendrier absent chez The Odds API (coupes, petits championnats) : celui lu sur les
-        if not kick.get(lg):          # pages Unibet et Betclic de la compétition
-            kick[lg] = sorted(set(db.kv_get(con, f"ub_kick:{lg}") or []) | set(db.kv_get(con, f"bc_kick:{lg}") or []))
+        if not kick.get(lg):          # pages Unibet et Betclic de la compétition, sinon celui d'ESPN (`couverture`)
+            kick[lg] = sorted(set(db.kv_get(con, f"ub_kick:{lg}") or []) | set(db.kv_get(con, f"bc_kick:{lg}") or [])) \
+                or list(db.kv_get(con, f"espn_kick:{lg}") or [])
     for lg, times in kick.items():
         fut = [(_utc(t) - now).total_seconds() / 60 for t in times if _utc(t) > now]
         if fut:
@@ -1755,6 +1756,13 @@ def run(out: Path, live: dict | None = None) -> dict:
     status["étapes"]["boosts réglés"] = boosts.settle(con, scores, utcnow())
     status["étapes"]["combinés réglés"] = combines.settle(con, scores, utcnow())
     status["étapes"]["paris sans résultat 24 h après le match"] = stuck(con, utcnow()) or 0
+    try:                              # aucune compétition importante ne doit manquer (`couverture`)
+        from . import couverture
+        gaps = couverture.check(con, utcnow())
+        couverture.alert(con, gaps, utcnow())
+        status["étapes"]["compétitions importantes mal couvertes"] = gaps or 0
+    except Exception as e:
+        log.warning("Couverture : %s", type(e).__name__)
     proches.settle(con, scores, utcnow())
     learning.prune(con, utcnow())
     learn = learning.fit(con)

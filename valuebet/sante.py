@@ -222,6 +222,13 @@ def players(con, now: datetime) -> list[str]:
     return out
 
 
+def coverage_gaps(con, now: datetime) -> list[str]:
+    """Compétitions importantes : matchs annoncés par ESPN dans les 30 h et absents de ValueBet (devrait être vide)."""
+    from valuebet import couverture
+    gaps = couverture.check(con, now, force=True)
+    return [f"{lg} : {g}" for lg, g in gaps.items()] or ["aucune : toutes les compétitions importantes sont couvertes"]
+
+
 def notifications(con, now: datetime) -> list[str]:
     """Notifications des 12 dernières heures : type, heure de Paris, bookmaker, délai avant le match (sans le pari)."""
     from zoneinfo import ZoneInfo
@@ -299,6 +306,7 @@ def report(con, now: datetime) -> list[str]:
     lines = []
     for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications), ("Rendement réel des paris Stats", calibration),
                         ("Paris joueurs réglés", players),
+                        ("Compétitions importantes mal couvertes", coverage_gaps),
                         ("Paris du jour", today)):
         lines.append(f"== {title}")
         try:
