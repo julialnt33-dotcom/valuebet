@@ -63,7 +63,7 @@ def test_price_is_judged_on_pinnacle_not_on_our_model():
     # 5 h d'écart et un 1N2 qui a glissé : le marché a bougé entre les deux relevés, ce n'est pas un bon prix
     moved = trio("e", "ps3838", (1.95, 3.60, 4.20), NOW - timedelta(hours=5)) + trio("e", "betclic", (2.12, 3.30, 3.30))
     assert prix.candidates(moved, ev, {"e": MP(0.55)}, None, None, NOW)[0] == []
-    still = trio("e", "ps3838", (1.95, 3.60, 4.20), NOW - timedelta(hours=5)) + trio("e", "betclic", (2.02, 3.40, 3.95))
+    still = trio("e", "ps3838", (1.95, 3.60, 4.20), NOW - timedelta(hours=5)) + trio("e", "betclic", (2.02, 3.70, 4.10))
     assert [c["outcome"] for c in prix.candidates(still, ev, {}, None, None, NOW)[0]] == ["HOME"]
     # cote trop belle (pari mal reconnu) ou trop grosse : jamais dans la liste
     assert not [c for c in prix.candidates(trio("e", "ps3838", (1.95, 3.60, 4.20)) + trio("e", "betclic", (2.60, 3.60, 4.60)), ev, {}, None, None, NOW)[0]
