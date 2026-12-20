@@ -12,15 +12,23 @@ cloud.notify = lambda *a, **k: False
 push.send = lambda *a, **k: 0
 con = db.connect(str(out / "state.db")); con.execute("DELETE FROM c_subs"); con.commit(); con.close()
 print("taille", round((out / "state.db").stat().st_size / 1e6, 1), "Mo")
-for i in range(2):
+for i in range(3):
     t = time.time()
     st = cloud.run(out)
     print(f"== passage {i + 1} : {time.time() - t:.0f} s, durée annoncée {st.get('durée (s)')}")
     e = st["étapes"]
-    for k in ("bourse", "Unibet complet", "relevés directs", "prix de clôture gardés", "liste du jour", "combinés", "My Match", "à tenter", "relevés"):
+    for k in ("bourse", "matchs hors championnat écartés", "Unibet complet", "relevés directs", "prix de clôture gardés", "liste du jour", "combinés", "My Match", "à tenter", "relevés"):
         print("  ", k, ":", str(e.get(k))[:400])
     print("   erreurs", {k: str(v)[:120] for k, v in e.items() if "erreur" in str(v).lower()}, "directs", st.get("relevés directs"))
 d = json.loads((out / "data.json").read_text())
+con = db.connect(str(out / "state.db"))
+now = cloud.utcnow()
+from datetime import timedelta
+E = db.rows(con, "SELECT * FROM c_events WHERE start > ? AND start < ?", (now.isoformat(), (now + timedelta(days=7)).isoformat()))
+B = {r["event"] for r in db.rows(con, "SELECT event FROM c_bourse WHERE p IS NOT NULL")}
+print("== couverture 7 jours", {k[7:]: f"{sum(e['id'] in B for e in E if e['league'] == k)}/{n}" for k, n in Counter(e["league"] for e in E).items()})
+print("   sans bourse", [(e["league"][7:], e["home"], e["away"], e["start"][5:16]) for e in E if e["id"] not in B][:25])
+con.close()
 print("taille données", round(len((out / "data.json").read_text()) / 1e6, 2), "Mo ; base", round((out / "state.db").stat().st_size / 1e6, 1), "Mo")
 print("== combinés", len(d["combines"]), d["combines_info"])
 for c in d["combines"]:
