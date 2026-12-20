@@ -1815,6 +1815,7 @@ def run(out: Path, live: dict | None = None) -> dict:
             status["étapes"]["correction outsiders"] = f"erreur : {e}"
 
     idx = load_index(con)
+    known = set(idx.events)
     mins = schedule(con, oa_key)
     q_mins = {k: v for k, v in mins.items() if k in LEAGUE_NAMES}     # compétitions relevées avec quota
     # 1 bis. la bourse Smarkets (sans quota) : juste prix du moment, et matchs dont le marché vient de bouger
@@ -1898,6 +1899,9 @@ def run(out: Path, live: dict | None = None) -> dict:
             log.exception("%s en échec", name)
             status["étapes"][name] = f"erreur {type(e).__name__}"
     status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
+    if _on("BOURSE") and (new := {k: e for k, e in idx.events.items() if k not in known}):      # matchs découverts pendant ce passage
+        save_events(con, idx)
+        status["étapes"]["bourse (nouveaux matchs)"] = bourse.refresh(con, new, utcnow()).get("matchs")
 
     try:        # un match n'est rangé dans un championnat que si ses deux équipes y jouent (membres.py)
         status["étapes"]["matchs hors championnat écartés"] = membres.purge(con, idx, utcnow())
