@@ -959,6 +959,65 @@ def quick_boosts(out: Path, live: dict) -> bool:
         con.close()
 
 
+QUICK_MIN, QUICK_S = 120, 180        # veille d'avant-match : matchs à moins de 2 h, bourse relue toutes les 3 minutes
+
+
+def playable(res: dict) -> list:
+    """Les paris de « À jouer » : mise suffisante, résultat vérifiable, hors cotes boostées (onglet Cotes boostées)."""
+    return [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
+            and learning.verifiable(b.market, b.period, b.league) and not getattr(b, "boost", False)]
+
+
+def quick_market(out: Path) -> bool:
+    """Entre deux passages, pour les matchs à moins de 2 h : la bourse est relue, et si le marché vient de bouger (composition,
+    blessure), les pages d'Unibet et de Winamax aussi. C'est là qu'un bookmaker en retard paie trop, quelques minutes seulement :
+    un nouveau pari à jouer est notifié tout de suite. Vrai si la page est à republier."""
+    if not LIVE or not _on("BOURSE") or not (out / "data.json").exists():
+        return False
+    now = utcnow()
+    soon = {k: e for k, e in LIVE["events"].items() if now + timedelta(minutes=4) < e["start"] <= now + timedelta(minutes=QUICK_MIN)}
+    if not soon:
+        return False
+    settings.db_path = str(out / "state.db")
+    con = db.connect()
+    try:
+        if not bourse.refresh(con, soon, now, only=set(soon)).get("matchs"):
+            return False
+        idx = load_index(con)
+        idx.events = {k: e for k, e in idx.events.items() if k in soon}
+        market = Market(con, idx, now)
+        if not market.moved:
+            return False
+        read = fetch_unibet_full(con, idx, now, market).get("matchs lus", 0)
+        rep = fetch_winamax_full(con, idx, now, market)
+        read += rep.get("matchs lus", 0) + rep.get("matchs cotés (page football)", 0)
+        log.info("Marché en mouvement sur %d match(s) proche(s), %d page(s) relue(s)", len(market.moved), read)
+        if not read:
+            return False
+        res = compute(con, idx, learning.Learner(db.kv_get(con, "c_learning")))
+        _, _, quotes, imps = res["_om"]
+        LIVE["quotes"] = [q for q in LIVE["quotes"] if q.event not in soon] + quotes
+        LIVE["imps"] = {**LIVE["imps"], **imps}
+        play = playable(res)
+        learning.record(con, res["stats"] + res["errors"], play, now)
+        sent = record_picks(con, play)
+        data = json.loads((out / "data.json").read_text())
+        old = [b for b in data.get("play", []) if b.get("event") in soon]
+        new = [b.to_dict() for b in play]
+        key = lambda L: {(b["event"], b["label"], b["book"], b["odds"]) for b in L}
+        if key(old) == key(new) and not sent:
+            return False
+        data.update(play=([b for b in data.get("play", []) if b.get("event") not in soon] + new)[:15], generated_at=utcnow().isoformat() + "Z",
+                    notifs=recent_notifs(con, utcnow()))
+        tmp = out / "data.json.tmp"
+        tmp.write_text(json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":")))
+        tmp.replace(out / "data.json")
+        return True
+    finally:
+        con.commit()
+        con.close()
+
+
 def leagues_to_resync(idx: EventIndex, moved: dict[str, str]) -> set[str]:
     """Compétitions dont un match proche a vu sa cote bouger : un crédit The Odds API y est utile tout de suite."""
     end = utcnow() + timedelta(hours=DIRECT_HORIZON_H)
@@ -1952,9 +2011,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         log.exception("Fiches équipes en échec")
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
-    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
-                   and learning.verifiable(b.market, b.period, b.league)
-                   and not getattr(b, "boost", False)]      # une cote boostée n'est pas un pari « À jouer » (onglet Cotes boostées)
+    res["play"] = playable(res)
     # onglet Stats : la liste du jour, au meilleur prix, figée à 9 h (`prix`)
     try:
         res["top"], res["liste"] = prix.daily(con, om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),

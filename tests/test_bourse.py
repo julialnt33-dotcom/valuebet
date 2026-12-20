@@ -60,8 +60,8 @@ class Fake:
 EV = {"e": {"home": "Chelsea", "away": "Aston Villa", "league": "soccer_epl", "start": NOW + timedelta(hours=8)}}
 
 
-def base(tmp_path, events=EV):
-    con = db.connect(str(tmp_path / "b.db"))
+def base(tmp_path, events=EV, name="b.db"):
+    con = db.connect(str(tmp_path / name))
     for s in (cloud.SCHEMA, learning.SCHEMA, stats_track.SCHEMA, joueurs.SCHEMA):
         con.executescript(s)
     for k, e in events.items():
@@ -243,3 +243,35 @@ def test_fit_is_the_same_when_restarted_from_the_previous_one():
     assert a.fit_error < 1e-3 and b.fit_error < 1e-3
     for k in [*keys, ("CORRECT_SCORE", "FULL_TIME", "", "s:2-1"), ("HALF_TIME_FULL_TIME", "FULL_TIME", "", "hf:HOME|HOME")]:
         assert implied.prob(a, *k) == pytest.approx(implied.prob(imp, *k), abs=2e-3) and implied.prob(b, *k) == pytest.approx(implied.prob(a, *k), abs=2e-3)
+
+
+def test_watch_before_kickoff_reads_the_bookmaker_again_and_alerts(tmp_path, monkeypatch):
+    """Composition connue à 1 h du match : la bourse bouge de 6 points, Unibet pas encore. Sa page est relue et le pari notifié."""
+    ev = {"e": {**EV["e"], "start": NOW + timedelta(hours=1.5)}}
+    con = base(tmp_path, ev, "state.db")
+    start = (NOW + timedelta(hours=1.5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    put = lambda q: con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)", [(x.event, x.book, x.market, x.period, x.line, x.outcome, x.label, x.odds, x.fetched_at) for x in q])
+    put(trio("unibet-fr", (1.95, 3.4, 4.0), -0.5) + trio("betclic", (1.95, 3.4, 4.1), -0.5))
+    bourse.refresh(con, ev, NOW - timedelta(hours=1), S.Client(Fake(start=start), sleep=lambda s: None))
+    con.commit()
+    con.close()
+    (tmp_path / "data.json").write_text(json.dumps({"play": [], "notifs": []}))
+    sent, pages = [], []
+    monkeypatch.setattr(cloud, "utcnow", lambda: NOW)
+    monkeypatch.setattr(cloud, "notify", lambda title, body, **k: sent.append(title) or True)
+    monkeypatch.setattr(cloud, "matrices", lambda *a: {})
+    real = bourse.refresh
+    monkeypatch.setattr(bourse, "refresh", lambda c, e, n, only=None: real(c, e, n, S.Client(Fake({"1": (0.56, 0.24, 0.20)}, start=start), sleep=lambda s: None), only))
+
+    def unibet(c, idx, now, market):
+        pages.append(dict(market.moved))
+        c.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)", [(x.event, x.book, x.market, x.period, x.line, x.outcome, x.label, x.odds, x.fetched_at) for x in trio("unibet-fr", (1.95, 3.4, 4.0))])
+        return {"matchs lus": 1}
+    monkeypatch.setattr(cloud, "fetch_unibet_full", unibet)
+    monkeypatch.setattr(cloud, "fetch_winamax_full", lambda *a: {})
+    monkeypatch.setattr(cloud, "LIVE", {"events": ev, "quotes": [], "imps": {}})
+    assert cloud.quick_market(tmp_path) is True
+    assert pages and pages[0]["e"] == pytest.approx(0.06) and len(sent) == 1 and "Unibet" in sent[0]
+    play = json.loads((tmp_path / "data.json").read_text())["play"]
+    assert [(b["outcome"], b["book"]) for b in play] == [("HOME", "unibet-fr")] and 0.05 < play[0]["value"] < 0.12
+    assert cloud.quick_market(tmp_path) is False and len(sent) == 1                      # rien de nouveau : pas de deuxième alerte

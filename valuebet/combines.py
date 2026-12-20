@@ -56,7 +56,7 @@ SAME_SET, PER_EVENT = 2, 3           # variété : mêmes matchs 2 fois au plus,
 LEAGUE_ORDER = ["soccer_uefa_champs_league", "soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a",
                 "soccer_france_ligue_one", "soccer_germany_bundesliga", "soccer_uefa_europa_league",
                 "soccer_spain_copa_del_rey"]
-MAX_MYMATCH, MYMATCH_MATCHES = 6, 6
+MAX_MYMATCH, MYMATCH_MATCHES = 4, 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_combos (id TEXT PRIMARY KEY, day TEXT, book TEXT, odds REAL, prob REAL, prob_low REAL,
@@ -247,7 +247,7 @@ MM_KIND = {("MATCH_RESULT", "FULL_TIME"): "résultat", ("DOUBLE_CHANCE", "FULL_T
            ("HALF_TIME_OVER_UNDER", "FULL_TIME"): "buts 1re mi-temps", ("HALF_TIME_OVER_UNDER", "FIRST_HALF"): "buts 1re mi-temps",
            ("HOME_OVER_UNDER", "FULL_TIME"): "buts domicile", ("AWAY_OVER_UNDER", "FULL_TIME"): "buts extérieur",
            ("BOTH_TEAMS_TO_SCORE", "FULL_TIME"): "les deux marquent"}
-MM_LEGS, MM_PER_MATCH, MM_SHOW = 3, 2, 6
+MM_LEGS, MM_PER_MATCH, MM_SHOW = 3, 1, 3
 
 
 def mm_kind(c: dict) -> str | None:
