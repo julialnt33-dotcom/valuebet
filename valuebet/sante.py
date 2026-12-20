@@ -61,6 +61,20 @@ def sources(con, now: datetime) -> list[str]:
     return out
 
 
+def exchange(con, now: datetime) -> list[str]:
+    """Bourse Smarkets : matchs dont le juste prix est connu en direct, par compétition, et marchés en mouvement."""
+    from valuebet import bourse
+    books = bourse.load(con)
+    ev = {r["id"]: r for r in db.rows(con, "SELECT id, league, start FROM c_events WHERE start > ? AND start < ?",
+                                          (now.isoformat(), (now + timedelta(days=7)).isoformat()))}
+    per, have = Counter(e["league"] for e in ev.values()), Counter(ev[k]["league"] for k in books if k in ev)
+    last = max((b.at for b in books.values()), default=None)
+    idx = cloud.load_index(con)
+    moved = bourse.moved(con, bourse.load(con, now), idx.events, now)
+    return [f"dernier relevé il y a {_age(now, last)} ; " + ", ".join(f"{lg[7:]} {have[lg]}/{n}" for lg, n in sorted(per.items())),
+            f"marché en mouvement depuis la dernière lecture d'un bookmaker : {len(moved)} match(s)"]
+
+
 def coverage(con, now: datetime) -> list[str]:
     have = _tables(con)
     if "c_events" not in have:
@@ -312,7 +326,7 @@ def today(con, now: datetime) -> list[str]:
 
 def report(con, now: datetime) -> list[str]:
     lines = []
-    for title, part in (("Sources de cotes", sources), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications), ("Rendement réel des paris Stats", calibration),
+    for title, part in (("Sources de cotes", sources), ("Bourse (juste prix en direct)", exchange), ("Matchs couverts", coverage), ("Paris passés", pending), ("Notifications", notifications), ("Rendement réel des paris Stats", calibration),
                         ("Paris joueurs réglés", players),
                         ("Compétitions importantes mal couvertes", coverage_gaps),
                         ("Paris du jour", today)):

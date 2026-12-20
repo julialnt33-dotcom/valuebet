@@ -1536,7 +1536,7 @@ def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict],
         body = "\n".join([f"{c['match']} ({LEAGUES.get(c['league'], {}).get('name', c['league'])}, {start:%d/%m %H:%M})", f"Pari : {c['label']}",
                           f"Cote {c['book_name']} : {_fr(c['odds'])} (ne pas jouer sous {_fr(1.03 / c['prob'])})",
                           f"Mise : 0,5 % de ta bankroll" + (f", soit {_fr(TRY_STAKE * bankroll)} €" if bankroll else ""),
-                          f"Nos stats : {_fr(c['prob'] * 100, 0)} % de chances, avantage {_fr(c['value'] * 100, 1)} %. Pinnacle : {_fr(c['pinnacle'] * 100, 0)} %.",
+                          f"Nos stats : {_fr(c['prob'] * 100, 0)} % de chances, avantage {_fr(c['value'] * 100, 1)} %. Le marché : {_fr(c['pinnacle'] * 100, 0)} %.",
                           "Avantage non confirmé par le marché : petite mise seulement."])
         notify(f"À tenter sur {c['book_name']} : 0,5 % de ta bankroll", body, con=con, tag=f"{c['event']}|{c['label']}|{c['book']}"[:60],
                kind="pari", book=c["book"], stake=TRY_STAKE)
@@ -1610,7 +1610,8 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
     """Tous les paris proposés dont le match est joué, par catégorie, du plus récent au plus ancien, résultat connu ou non.
     t : catégorie (tenter = À tenter, play = À jouer, stats = Stats, boost = cotes boostées) ; s : sous-catégorie
     (Stats : équipes, joueurs, écarts énormes ; cotes boostées : jouer, juste, éviter, le verdict de l'outil) ;
-    r : 1 passé, 0 raté, 0,5 remboursé, None en attente ; nv : résultat impossible à vérifier ; p : chance calculée."""
+    r : 1 passé, 0 raté, 0,5 remboursé, None en attente ; nv : résultat impossible à vérifier ; p : chance calculée ;
+    c : prix payé face au marché au coup d'envoi (`cloture`) ; n : pari de la liste figée (règle du 20 décembre)."""
     since, names = (now - timedelta(days=days)).isoformat(), boosts.NAMES
     have = {r["name"] for r in db.rows(con, "SELECT name FROM sqlite_master WHERE type='table'")}
     out = []
@@ -1654,7 +1655,8 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
             res, nv = (t["result"], t["result"] is None and bool(t["settled_at"])) if t else (None, False)
         days[r["day"]].append(({"t": "stats", "s": "joueurs" if r["of"] == "player" else "équipes", "d": r["start"], "m": r["match"],
                                 "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res,
-                                **(paid(r) if r["of"] != "player" else {}), **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
+                                **(paid(r) if r["of"] != "player" else {}), **({"n": 1} if r["added"] in ("liste", "ajout") else {}),
+                                **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
     old_team, old_players = defaultdict(list), defaultdict(list)     # jours d'avant le Top gardé : reconstitués
     for r in team.values():
         if r["wild"]:

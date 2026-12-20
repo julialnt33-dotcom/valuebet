@@ -7,8 +7,8 @@ Ce qui rend un combiné intéressant, ou non :
   13 % sous le juste prix du marché ; leur bon bilan (+29 € sur 23 combinés) tenait surtout à deux jours, les 19 et 20 décembre.
   La même règle, rejouée sur 7 665 matchs passés, perd 13 % par sélection.
 - Les sélections sont donc maintenant celles que le bookmaker paie le mieux (`prix.candidates` : cote × chance du marché), une par
-  match, toutes chez le même bookmaker. Sur 15 jours de cotes de décembre, les deux meilleures du jour rendent ensemble 91 % en
-  moyenne, contre 70 à 75 % pour un combiné pris au hasard.
+  match, toutes chez le même bookmaker. Sur 15 jours de cotes de décembre, les deux meilleures du jour rendent ensemble 91 %
+  (médiane), contre 64 % pour deux sélections prises au hasard (80 % chacune).
 - Un combiné n'est proposé que si son retour attendu reste au-dessus de COMBO_FLOOR. Au-dessus de 1, il a un vrai avantage : mise d'un
   quart de Kelly, 1 % de bankroll au plus. En dessous, c'est un combiné pour le plaisir, au prix le plus doux du jour : petite mise.
 
@@ -461,7 +461,7 @@ def past(con, now: datetime, days: int = 30) -> list[dict]:
             continue
         out.append({"id": r["id"], "d": first, "b": NAMES.get(r["book"], TARGETS.get(r["book"], r["book"])), "o": r["odds"],
                     "p": r["prob"], "r": r["result"], "g": None if r["result"] is None else round((r["payout"] or 0) - 1, 4),
-                    **({"a": 1} if not r["shown"] else {}),
+                    **({"a": 1} if not r["shown"] else {}), **({"n": 1} if legs and legs[0].get("ret") else {}),      # n : choisi par le prix
                     "c": round(math.prod(1 + x for x in cl) - 1, 4) if (cl := [cloture.clv(last, l) for l in legs]) and None not in cl else None,
                     "legs": [{"m": l.get("match"), "l": l.get("label"), "o": l.get("odds"), "d": l.get("start"), "r": l.get("r")}
                              for l in legs]})

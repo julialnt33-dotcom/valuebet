@@ -288,10 +288,18 @@ def test_clubs_have_the_same_name_everywhere():
         assert not same_team(a, b), (a, b)
     page = '<a href="/paris-football/pays-bas/d1-pays-bas/1234567/az-psv">'          # une page de pays ne cite que ses matchs
     assert unibet_full.competitions(page) == {"pays-bas/d1-pays-bas"} and direct.discover_unibet([page]) == {"soccer_netherlands_eredivisie": "pays-bas/d1-pays-bas"}
-    assert set(cloud.ALL_LEAGUES) - set(direct.UNIBET_PAGES) <= {"soccer_germany_dfb_pokal", "soccer_uefa_europa_conference_league"}
+    assert {lg for lg in cloud.ALL_LEAGUES if lg.startswith("soccer_")} - set(direct.UNIBET_PAGES) <= {"soccer_germany_dfb_pokal", "soccer_uefa_europa_conference_league"}
 
 
 def test_thinly_traded_match_has_no_reference():
     q = trio("betclic", (1.5, 4.2, 6.0))
     assert bourse.blend(q, {"e": book(p=(0.62, 0.22, 0.16), w=0.04)}) == q                    # coupe entre petits clubs : 4 points d'écart
     assert any(x.book == "ps3838" for x in bourse.blend(q, {"e": book(p=(0.62, 0.22, 0.16), w=0.02)}))
+
+
+def test_thin_match_is_not_live_and_an_old_exchange_gives_way_to_pinnacle(tmp_path):
+    con = base(tmp_path)
+    bourse.refresh(con, EV, NOW, S.Client(Fake(w=0.05), sleep=lambda s: None))
+    assert bourse.load(con, NOW) == {}                                               # relevé, mais pas assez échangé pour juger une cote
+    q = trio("betclic", (2.0, 3.4, 4.0)) + trio("ps3838", (1.95, 3.6, 4.3))
+    assert bourse.blend(q, {"e": book(-3)}) == q                                     # bourse muette depuis 3 h, Pinnacle vient d'être lu

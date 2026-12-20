@@ -167,9 +167,9 @@ FREE_ODDS, FREE_HOURS, FREE_SHOW = (2.5, 6.0), 72, 3
 def freebets(quotes: list, events: dict, mps: dict, applier, imps: dict | None, now: datetime) -> list[dict]:
     """Les meilleurs paris pour un freebet (mise offerte, non rendue), bookmaker par bookmaker.
 
-    Un freebet gagnant ne paie que le bénéfice : il rapporte en moyenne (cote − 1) × chance. Sur 47 000 cotes françaises de décembre
-    2026, c'est 36 % du freebet entre 1,50 et 2 de cote, et autour de 70 % sur le meilleur pari du jour entre 3 et 6. Au-delà de 6, on
-    gagne 2 ou 3 points de plus, mais une fois sur dix seulement."""
+    Un freebet gagnant ne paie que le bénéfice : il rapporte en moyenne (cote − 1) × chance. Sur les cotes françaises de décembre 2026,
+    c'est 36 % du freebet en moyenne entre 1,50 et 2 de cote, et 66 à 69 % sur le meilleur pari du jour entre 3 et 6. Au-delà de 6, on
+    gagne quelques points de plus, mais le pari passe une fois sur dix environ."""
     near = {k: e for k, e in events.items() if e["start"] <= now + timedelta(hours=FREE_HOURS)}
     best = defaultdict(list)
     for c in candidates(quotes, near, mps, applier, imps, now, floor=0.0, odds=FREE_ODDS, per_book=True, age_h=12)[0]:

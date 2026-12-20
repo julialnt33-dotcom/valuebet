@@ -26,8 +26,8 @@ CHUNK, CONTRACTS = 200, 80           # marchés par appel (300 : refusé, adress
 PAUSE_S, MAX_WAIT_S = 0.12, 62       # pause entre deux appels ; attente totale acceptée par passage quand la limite est atteinte
 OTHER = re.compile(r"women|femin|ladies|frauen|-u-?\d\d|youth|reserve|primavera|-ii\b|esport|simulated|virtual")
 # Marchés lus, et l'issue qui sert à reconnaître s'ils sont suivis. Pas les scores exacts, mi-temps / fin de match ni résultat +
-# buts : sur 11 700 cotes françaises de ces types relevées en décembre 2026, aucune ne payait 95 % du juste prix. Ni la 2e
-# mi-temps, peu échangée. Leur prix juste se calcule à partir des autres (`implied`), à un demi-point près.
+# buts : sur 11 700 cotes françaises de ces types relevées en décembre 2026, presque aucune ne payait 95 % du juste prix. Ni la 2e
+# mi-temps, peu échangée. Leur juste prix se calcule à partir des autres (`implied`), à un demi-point près.
 PROBE = {"WINNER_3_WAY": "HOME", "OVER_UNDER": "OVER", "HOME_TEAM_OVER_UNDER": "OVER", "AWAY_TEAM_OVER_UNDER": "OVER", "BTTS": "YES",
          "ASIAN_HANDICAP": "HOME", "HANDICAP_3_WAY": "HOME", "CLEAN_SHEET": "YES", "WIN_TO_NIL": "YES",
          "HALF_TIME_WINNER_3_WAY": "HOME", "FIRST_HALF_OVER_UNDER": "OVER", "FIRST_HALF_HOME_TEAM_OVER_UNDER": "OVER",
