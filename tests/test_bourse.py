@@ -275,3 +275,23 @@ def test_watch_before_kickoff_reads_the_bookmaker_again_and_alerts(tmp_path, mon
     play = json.loads((tmp_path / "data.json").read_text())["play"]
     assert [(b["outcome"], b["book"]) for b in play] == [("HOME", "unibet-fr")] and 0.05 < play[0]["value"] < 0.12
     assert cloud.quick_market(tmp_path) is False and len(sent) == 1                      # rien de nouveau : pas de deuxième alerte
+
+
+def test_clubs_have_the_same_name_everywhere():
+    """20 décembre 2026 : neuf championnats d'Unibet n'étaient jamais lus, et des clubs n'étaient pas reconnus d'un site à l'autre."""
+    from valuebet.sources import direct, unibet_full
+    from valuebet.teams import same_team
+    for a, b in (("Queens Park R.", "QPR"), ("FortunaSittard", "For Sittard"), ("Louvain", "OH Leuven"), ("St Trond", "Sint-Truidense"), ("Celta Fortuna", "Celta B"),
+                 ("Sporting", "Sp Lisbon"), ("Aris Salonique", "Aris Thessaloniki"), ("AEK Athènes", "AEK Athens"), ("NEC Nimègue", "Nijmegen"), ("Padoue", "Padova")):
+        assert same_team(a, b), (a, b)
+    for a, b in (("Celta Fortuna", "Celta Vigo"), ("Real Sociedad B", "Real Sociedad"), ("Sporting", "Sporting Gijon")):
+        assert not same_team(a, b), (a, b)
+    page = '<a href="/paris-football/pays-bas/d1-pays-bas/1234567/az-psv">'          # une page de pays ne cite que ses matchs
+    assert unibet_full.competitions(page) == {"pays-bas/d1-pays-bas"} and direct.discover_unibet([page]) == {"soccer_netherlands_eredivisie": "pays-bas/d1-pays-bas"}
+    assert set(cloud.ALL_LEAGUES) - set(direct.UNIBET_PAGES) <= {"soccer_germany_dfb_pokal", "soccer_uefa_europa_conference_league"}
+
+
+def test_thinly_traded_match_has_no_reference():
+    q = trio("betclic", (1.5, 4.2, 6.0))
+    assert bourse.blend(q, {"e": book(p=(0.62, 0.22, 0.16), w=0.04)}) == q                    # coupe entre petits clubs : 4 points d'écart
+    assert any(x.book == "ps3838" for x in bourse.blend(q, {"e": book(p=(0.62, 0.22, 0.16), w=0.02)}))
