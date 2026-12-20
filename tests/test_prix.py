@@ -119,3 +119,14 @@ def test_learned_weight_counts_matches_not_bets(tmp_path):
                         (f"e{m}", "OVER_UNDER", "FULL_TIME", str(i), "OVER", "l", "2026-12-01T20:00:00", 0.8 if won else 0.2, 0.5, float(won)))
     t = tracker.fit(con, {"buts · match": 0.05})["types"]["buts · match"]
     assert t["n"] == 2000 and t["n_matchs"] == 40 and t["poids_optimal"] >= 0.5 and t["poids"] < 0.08
+
+
+def test_morning_refresh_before_the_list(tmp_path):
+    """Entre 7 h 45 et 9 h 15, les compétitions du jour sont relues, sans prendre plus de la moitié des crédits d'avant-match."""
+    con, mins = base(tmp_path), {"soccer_epl": 600, "soccer_spain_la_liga": 700, "soccer_italy_serie_a": 2000}
+    t = datetime(2026, 12, 21, 7, 0)                                          # 8 h à Paris
+    db.kv_set(con, "c_last:ps:soccer_spain_la_liga", (t - timedelta(hours=1)).isoformat())
+    assert cloud.morning(con, mins, "ps", t) == ["soccer_epl"]                  # Liga relue il y a 1 h, Serie A joue un autre jour
+    assert cloud.morning(con, mins, "ps", t + timedelta(hours=2)) == [] and cloud.morning(con, mins, "ps", t - timedelta(hours=2)) == []
+    assert cloud.morning_allowed(["a", "b", "c", "d"], 16, 4) and cloud.morning_allowed(["a", "b", "c", "d"], 12, 4)
+    assert not cloud.morning_allowed(["a", "b", "c", "d"], 8, 4) and cloud.morning_allowed(["a"], 4, 4) and not cloud.morning_allowed([], 3, 4)

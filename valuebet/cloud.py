@@ -343,6 +343,27 @@ def ps_allowed(lg: str, mins: dict[str, float], reserve: list[str], budget: int,
     return cost * (len(reserve) + 1) <= budget
 
 
+MORNING = (7.75, 9.25)       # heure de Paris : la liste du jour est figée à 9 h (`prix`), avec des cotes fraîches
+
+
+def morning(con, mins: dict[str, float], source: str, now: datetime) -> list[str]:
+    """Juste avant la liste du jour : compétitions qui jouent aujourd'hui et dont les cotes ont plus de 3 h."""
+    here = now.replace(tzinfo=timezone.utc).astimezone(_paris())
+    if not MORNING[0] <= here.hour + here.minute / 60 < MORNING[1]:
+        return []
+    out = []
+    for lg, m in sorted(mins.items(), key=lambda kv: kv[1]):
+        last = db.kv_get(con, f"c_last:{source}:{lg}")
+        if (here + timedelta(minutes=m)).date() == here.date() and (last is None or now - datetime.fromisoformat(last) >= timedelta(hours=3)):
+            out.append(lg)
+    return out
+
+
+def morning_allowed(reserve: list[str], budget: int, cost: int) -> bool:
+    """Le relevé du matin peut prendre jusqu'à la moitié des crédits réservés à l'avant-match."""
+    return budget - cost >= cost * (len(reserve) // 2)
+
+
 def due(con, mins: dict[str, float], source: str) -> list[str]:
     now, out = utcnow(), []
     for lg, m in sorted(mins.items(), key=lambda kv: kv[1]):
@@ -1669,13 +1690,14 @@ def run(out: Path, live: dict | None = None) -> dict:
     # 2. tableaux complets PulseScore : 4 requêtes par compétition, budget réparti sur le mois
     if ps_key:
         ps = PS(con, ps_key)
-        for lg in due(con, q_mins, "ps"):
+        early = morning(con, q_mins, "ps", utcnow())
+        for lg in early + [x for x in due(con, q_mins, "ps") if x not in early]:
             budget = ps.budget_today()
             reserve = prematch_reserve(con, q_mins, "ps", utcnow())
             if budget < len(BOOKS):
                 status["étapes"]["PulseScore"] = "crédits du jour utilisés"
                 break
-            if not ps_allowed(lg, q_mins, reserve, budget, len(BOOKS)):
+            if not ps_allowed(lg, q_mins, reserve, budget, len(BOOKS)) and not (lg in early and morning_allowed(reserve, budget, len(BOOKS))):
                 status["étapes"]["PulseScore"] = "crédits gardés pour les relevés d'avant-match"
                 continue
             try:
@@ -1704,11 +1726,12 @@ def run(out: Path, live: dict | None = None) -> dict:
         per_day = max(0, (remaining - 40) / days_left)
         spent = db.kv_get(con, f"oa_day:{now:%Y-%m-%d}", 0)
         todo = due(con, q_mins, "oa")
-        todo = [lg for lg in q_mins if lg in resync] + [lg for lg in todo if lg not in resync]
+        early = morning(con, q_mins, "oa", utcnow())                # 1N2 des 4 bookmakers, relevé ensemble, pour la liste de 9 h
+        todo = early + [lg for lg in q_mins if lg in resync and lg not in early] + [lg for lg in todo if lg not in resync and lg not in early]
         for lg in todo:
             if spent + 1 > per_day:
                 break
-            if not ps_allowed(lg, q_mins, prematch_reserve(con, q_mins, "oa", utcnow()), int(per_day - spent), 1):
+            if lg not in early and not ps_allowed(lg, q_mins, prematch_reserve(con, q_mins, "oa", utcnow()), int(per_day - spent), 1):
                 continue        # crédit gardé pour le 1N2 d'avant-match d'une compétition qui joue plus tard
             fetched[f"{lg} (1N2)"] = fetch_oddsapi(con, idx, lg, oa_key)
             if not fetched[f"{lg} (1N2)"].startswith("erreur"):

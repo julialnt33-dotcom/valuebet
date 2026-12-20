@@ -70,10 +70,12 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
     for q in quotes:
         by_sel[q.sel][q.book] = q
     bias = market_bias(by_sel)
-    sharp, sharp_at = defaultdict(dict), {}
+    sharp, sharp_at, main_at = defaultdict(dict), {}, {}       # plus ancienne cote Pinnacle du match (prix reconstitués), et âge de son 1N2
     for sel, b in by_sel.items():
         if SHARP in b:
-            sharp_at[sel[0]] = max(sharp_at.get(sel[0], ""), b[SHARP].fetched_at)
+            sharp_at[sel[0]] = min(sharp_at.get(sel[0], "9"), b[SHARP].fetched_at)
+            if sel[1] == "MATCH_RESULT":
+                main_at[(sel[0], sel[2])] = b[SHARP].fetched_at
             if SHARP in nv.get(sel, {}):
                 sharp[sel[0]][sel[1:]] = nv[sel][SHARP]
     move = defaultdict(float)                             # (match, bookmaker) -> plus grand écart de son 1N2 avec celui de Pinnacle
@@ -107,7 +109,8 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
         p, ref, gap = None, None, 0.0
         if eid in sharp_at:
             direct = nv.get(sel, {}).get(SHARP)
-            gap = _hours(q.fetched_at, books[SHARP].fetched_at if direct is not None else sharp_at[eid])
+            t = books[SHARP].fetched_at if direct is not None else main_at.get((eid, period)) if market in ("DOUBLE_CHANCE", "DRAW_NO_BET") else None
+            gap = _hours(q.fetched_at, t or sharp_at[eid])
             if gap <= PIN_GAP_H and (gap <= NEAR_H or move.get((eid, q.book), 1.0) <= MOVED):
                 p = direct if direct is not None else implied.derived((imps or {}).get(eid), sharp[eid], market, period, line, outcome)
                 ref = "Pinnacle" if direct is not None else "Pinnacle reconstitué"
