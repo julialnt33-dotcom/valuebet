@@ -285,6 +285,10 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
     for sel, books in nv.items():
         if SHARP in books:
             sharp_ev[sel[0]][sel[1:]] = books[SHARP]
+    sharp_err = {}                                   # matchs suivis par la bourse (`bourse.blend`) : imprécision de son 1N2
+    for q in quotes:
+        if q.book == SHARP and q.err and q.market == "MATCH_RESULT":
+            sharp_err[q.event] = max(q.err, sharp_err.get(q.event, 0.0))
     imps = cfg.get("implied") or {}
     stats, errors = [], []
     for sel, books in by_sel.items():
@@ -359,7 +363,9 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
             p = 1 / (1 + math.exp(-z))
             spread = max(x for x, _, _ in parts) - min(x for x, _, _ in parts) if len(parts) > 1 else 0.0
             ref_sharp = p_sharp if p_sharp is not None else p_der
-            sigma = 0.012 + 0.5 * spread + (0.02 if ref_sharp is None else 0.008 if p_sharp is None else 0) \
+            live = sharp_err.get(sel[0])            # prix de la bourse : son imprécision est connue
+            base = 0.012 if live is None else 0.006 + (sharp_q.err if sharp_q is not None else live)
+            sigma = base + 0.5 * spread + (0.02 if ref_sharp is None else 0.008 if p_sharp is None else 0) \
                 + (0.02 if len(parts) == 1 else 0) + (0.015 if fam == "player" else 0)
             if fam == "player" and (ev["start"] - now).total_seconds() > 3 * 3600:
                 sigma += 0.08 * p        # compositions pas encore connues : le joueur peut ne pas jouer
@@ -386,9 +392,9 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                 and (z is None or z >= 3) and (ref_sharp is None or q.odds * ref_sharp > 1.02)
             why = []
             if p_sharp is not None:
-                why.append(f"Pinnacle sans marge : {p_sharp:.1%}")
+                why.append(f"{'Prix du marché en direct (bourse Smarkets et Pinnacle)' if live is not None else 'Pinnacle sans marge'} : {p_sharp:.1%}")
             if p_der is not None:
-                why.append(f"Pinnacle, prix reconstitué à partir de ses autres cotes : {p_der:.1%}")
+                why.append(f"{'Prix du marché' if live is not None else 'Pinnacle, prix'} reconstitué à partir de ses autres cotes : {p_der:.1%}")
             if p_model is not None:
                 why.append(f"{'OddsMaker (nos cotes)' if hasattr(mobj, 'prob') else 'Modèle de buts'} : {p_model:.1%}"
                            + (f", poids {w_om:.0%}" if w_om is not None else ""))
@@ -407,7 +413,7 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
                     open_odds=op.get(book), pin_open=pin_open, pin_move=pin_move,
                     liquidity=" · ".join(liquidity(ev["league"], sel[1])))
             if pin_move is not None and abs(pin_move) >= 0.01:
-                b.why.append(f"Pinnacle depuis l'ouverture : {pin_open:.1%} → {p_sharp:.1%} "
+                b.why.append(f"Marché depuis l'ouverture : {pin_open:.1%} → {p_sharp:.1%} "
                              f"({'le marché va dans le sens du pari' if pin_move > 0 else 'le marché va contre le pari'})")
             if cfg.get("learner") is not None:
                 cfg["learner"].adjust(b)

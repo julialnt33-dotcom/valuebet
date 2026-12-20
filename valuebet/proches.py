@@ -1,8 +1,9 @@
-"""« Les plus proches » : les cotes les mieux payées du moment face au prix juste de Pinnacle.
+"""« Les plus proches » : les cotes les mieux payées du moment face au juste prix du marché (bourse Smarkets et Pinnacle).
 
 Pour information seulement, dans l'onglet À jouer : ni mise conseillée, ni notification. La liste montre ce qui
 s'approche du seuil, et souvent qu'aucune cote ne paie plus que le risque. Comparaison directe : meilleure cote entre Betclic,
-Winamax et Unibet contre Pinnacle sans marge, sur le même pari, relevées à moins de 30 minutes d'écart.
+Winamax et Unibet contre ce prix sans marge, sur le même pari, relevées à moins de 30 minutes d'écart, ou sans que le marché
+ait bougé depuis (`bourse.fresh`).
 Les paris affichés sont suivis jusqu'au résultat seulement pour régler « Mes paris » si l'un d'eux a été joué.
 """
 from __future__ import annotations
@@ -43,7 +44,7 @@ def nearest(quotes: list, events: dict, now: datetime, skip: set = frozenset(), 
         k = key(q)
         if q.book in BOOKS and k in fair and MIN_ODDS <= q.odds <= MAX_ODDS:
             t = datetime.fromisoformat(q.fetched_at)
-            if abs(t - at[k]) <= GAP and now - t <= AGE:
+            if (q.still or abs(t - at[k]) <= GAP) and now - t <= AGE:
                 by.setdefault(k, {})[q.book] = q
     rows = []
     for k, O in by.items():
