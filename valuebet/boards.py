@@ -83,6 +83,8 @@ class Quote:
     label: str          # libellé lisible du pari
     odds: float
     fetched_at: str
+    err: float = 0.0    # prix de référence (`bourse.blend`) : son imprécision, en points de chance
+    still: bool = False # cote française : le marché n'a pas bougé depuis sa lecture (`bourse.fresh`)
 
     @property
     def sel(self) -> tuple:

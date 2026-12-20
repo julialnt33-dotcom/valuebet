@@ -11,9 +11,9 @@ Pourquoi (tests du 20 décembre 2026) :
 - Au-delà de la cote 6, un pari pris au hasard perd 28 % : le bookmaker y prend beaucoup plus de marge.
 
 Règle :
-1. Juste prix = Pinnacle sans marge (direct, ou reconstitué à partir de ses autres cotes), avec une petite part de nos
-   statistiques (poids appris, `oddsmaker.tracker`). Sans Pinnacle récent : moyenne sans marge d'au moins deux bookmakers, et
-   seulement si nos statistiques sont d'accord.
+1. Juste prix = prix du marché en temps réel (`bourse` : Smarkets et Pinnacle réunis), direct ou reconstitué à partir des autres
+   cotes du match, avec une petite part de nos statistiques (poids appris, `oddsmaker.tracker`). Match que la bourse ne suit pas :
+   Pinnacle sans marge s'il est récent, sinon moyenne sans marge d'au moins deux bookmakers, si nos statistiques sont d'accord.
 2. Retour attendu = cote × chance prudente (la chance, moins l'imprécision de la référence et de son âge). Un pari entre dans
    la liste à partir de 0,97 ; au-dessus de 1, il paie plus que le juste prix.
 3. Deux paris au plus par match, jamais deux qui dépendent du même scénario ni deux qui s'opposent (mesuré sur la grille des
@@ -52,7 +52,7 @@ BOOK_AGE_H, PIN_GAP_H, SAME_TIME_H = 8, 8, 3
 # bougé entre les deux (compositions, blessures), pas que le bookmaker paie trop. Constat du 20 décembre : 32 « bons prix » d'un
 # coup sur les 5 matchs du soir, avec un Pinnacle de l'après-midi.
 NEAR_H, MOVED = 2, 0.02
-ERR = {"Pinnacle": 0.0, "Pinnacle reconstitué": 0.008, "bookmakers": 0.012}      # imprécision de la référence (points de chance)
+ERR = {"Pinnacle": 0.0, "Pinnacle reconstitué": 0.008, "bourse": 0.0, "bourse reconstituée": 0.006, "bookmakers": 0.012}      # imprécision de la référence (points de chance)
 ERR_PER_H, ERR_AGE_MAX = 0.002, 0.015                                            # … et de son âge par rapport à la cote
 
 
@@ -78,6 +78,12 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
                 main_at[(sel[0], sel[2])] = b[SHARP].fetched_at
             if SHARP in nv.get(sel, {}):
                 sharp[sel[0]][sel[1:]] = nv[sel][SHARP]
+    wide = {}                    # matchs suivis par la bourse ; (match, période) : imprécision de son 1N2, reportée sur les prix reconstitués
+    for q in quotes:
+        if q.book == SHARP and q.err:
+            wide[q.event] = 0.0
+            if q.market == "MATCH_RESULT":
+                wide[(q.event, q.period)] = max(q.err, wide.get((q.event, q.period), 0.0)) * 0.5
     move = defaultdict(float)                             # (match, bookmaker) -> plus grand écart de son 1N2 avec celui de Pinnacle
     for sel, probs in nv.items():
         if sel[1] == "MATCH_RESULT" and sel[2] == "FULL_TIME" and SHARP in probs:
@@ -106,28 +112,30 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
             pm, w_ = applier.adjust(market, period, pm)
             w = w_ if w_ is not None else w
         # 1. juste prix : Pinnacle (assez récent par rapport à la cote), sinon les bookmakers entre eux
-        p, ref, gap = None, None, 0.0
+        p, ref, gap, doubt = None, None, 0.0, 0.0
         if eid in sharp_at:
             direct = nv.get(sel, {}).get(SHARP)
             t = books[SHARP].fetched_at if direct is not None else main_at.get((eid, period)) if market in ("DOUBLE_CHANCE", "DRAW_NO_BET") else None
             gap = _hours(q.fetched_at, t or sharp_at[eid])
-            if gap <= PIN_GAP_H and (gap <= NEAR_H or move.get((eid, q.book), 1.0) <= MOVED):
+            if gap <= PIN_GAP_H and (q.still or gap <= NEAR_H or move.get((eid, q.book), 1.0) <= MOVED):
                 p = direct if direct is not None else implied.derived((imps or {}).get(eid), sharp[eid], market, period, line, outcome)
-                ref = "Pinnacle" if direct is not None else "Pinnacle reconstitué"
+                live = eid in wide                        # prix de la bourse (`bourse.blend`), avec sa propre imprécision
+                ref = ("bourse" if live else "Pinnacle") if direct is not None else "bourse reconstituée" if live else "Pinnacle reconstitué"
+                doubt = books[SHARP].err if direct is not None else wide.get((eid, period), 0.0)
         pin = p
         if p is None:
             near = [nv[sel][b] for b, x in books.items() if b in TARGETS and b in nv.get(sel, {}) and _hours(x.fetched_at, q.fetched_at) <= SAME_TIME_H]
             if len(near) < 2 or pm is None or eid in far:
                 continue
-            p, ref, gap = sum(near) / len(near), "bookmakers", 0.0
+            p, ref, gap, doubt = sum(near) / len(near), "bookmakers", 0.0, 0.0
         if not 0 < p < 1:
             continue
-        info[eid]["ref"] = "Pinnacle" if pin is not None else info[eid]["ref"] or "bookmakers"
+        info[eid]["ref"] = ("bourse" if eid in wide else "Pinnacle") if pin is not None else info[eid]["ref"] or "bookmakers"
         if not MIN_ODDS <= q.odds <= MAX_ODDS:
             continue
         # 2. chance retenue, puis retour attendu une fois retirée l'imprécision de la référence
         prob = _sig((1 - w) * _logit(p) + w * _logit(pm)) if pm is not None else p
-        low = prob - ERR[ref] - min(ERR_AGE_MAX, ERR_PER_H * gap)
+        low = prob - ERR[ref] - doubt - min(ERR_AGE_MAX, ERR_PER_H * gap)
         back = q.odds * low
         if ref == "bookmakers" and q.odds * pm < 1:           # sans Pinnacle, il faut aussi l'accord de nos statistiques
             continue
