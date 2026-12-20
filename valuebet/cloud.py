@@ -166,7 +166,8 @@ def ps_books(con, idx: EventIndex, league: str, live: set[str], now: datetime) -
     Quand la bourse donne le juste prix de tous ses matchs proches, Pinnacle n'est relu que tous les 3 jours ; Unibet et Winamax
     sont sautés si leurs pages viennent d'être lues en entier. Il reste alors surtout Betclic, qui paie le mieux des trois et refuse
     les robots : il est relu 2 à 4 fois plus souvent avec le même quota."""
-    near = [k for k, e in idx.events.items() if e["league"] == league and now < e["start"] <= now + timedelta(hours=36)]
+    ahead = lambda h: [k for k, e in idx.events.items() if e["league"] == league and now < e["start"] <= now + timedelta(hours=h)]
+    near = ahead(30) or ahead(72)                       # 30 h : les matchs dont la page Unibet est lue en entier
     if not near or any(k not in live for k in near):
         return BOOKS
     marks = ",".join("?" * len(near))
@@ -986,22 +987,21 @@ def quick_market(out: Path) -> bool:
     try:
         if not bourse.refresh(con, soon, now, only=set(soon)).get("matchs"):
             return False
-        idx = load_index(con)
-        idx.events = {k: e for k, e in idx.events.items() if k in soon}
-        market = Market(con, idx, now)
+        idx, near = load_index(con), EventIndex()
+        near.events = {k: e for k, e in idx.events.items() if k in soon}
+        market = Market(con, near, now)
         if not market.moved:
             return False
-        read = fetch_unibet_full(con, idx, now, market).get("matchs lus", 0)
-        rep = fetch_winamax_full(con, idx, now, market)
+        read = fetch_unibet_full(con, near, now, market).get("matchs lus", 0)
+        rep = fetch_winamax_full(con, near, now, market)
         read += rep.get("matchs lus", 0) + rep.get("matchs cotés (page football)", 0)
         log.info("Marché en mouvement sur %d match(s) proche(s), %d page(s) relue(s)", len(market.moved), read)
         if not read:
             return False
+        # calcul sur tous les matchs : repérer un pari défini autrement chez un bookmaker demande de le comparer sur plusieurs matchs
         res = compute(con, idx, learning.Learner(db.kv_get(con, "c_learning")))
-        _, _, quotes, imps = res["_om"]
-        LIVE["quotes"] = [q for q in LIVE["quotes"] if q.event not in soon] + quotes
-        LIVE["imps"] = {**LIVE["imps"], **imps}
-        play = playable(res)
+        _, _, LIVE["quotes"], LIVE["imps"] = res["_om"]
+        play = [b for b in playable(res) if b.event in soon]
         learning.record(con, res["stats"] + res["errors"], play, now)
         sent = record_picks(con, play)
         data = json.loads((out / "data.json").read_text())
@@ -1827,7 +1827,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         except Exception:
             log.exception("Bourse indisponible : Pinnacle seul")
             status["étapes"]["bourse"] = "erreur"
-    fetched = {}
+    fetched, light = {}, set()                  # `light` : relevées sans Pinnacle, la bourse donnant déjà le juste prix
     # 2. tableaux complets PulseScore : 4 requêtes par compétition, budget réparti sur le mois
     if ps_key:
         ps = PS(con, ps_key)
@@ -1843,6 +1843,7 @@ def run(out: Path, live: dict | None = None) -> dict:
                 status["étapes"]["PulseScore"] = "crédits gardés pour les relevés d'avant-match"
                 continue
             try:
+                light |= set() if SHARP_BOOK in books else {lg}
                 fetched[lg] = fetch_league(con, ps, idx, lg, books)
             except Exception as e:
                 fetched[lg] = f"erreur : {type(e).__name__}"
@@ -1852,7 +1853,8 @@ def run(out: Path, live: dict | None = None) -> dict:
         status["PulseScore"] = {"utilisées ce mois": ps.used(), "limite": PS_MONTHLY}
     # 3. 1N2 lu directement sur Unibet et Winamax (sans quota) : sert à voir les cotes bouger entre deux relevés
     direct_quotes, moved, resync = [], {}, set()
-    synced = {lg for lg, r in fetched.items() if isinstance(r, dict) and not str(r.get(SHARP_BOOK, "erreur")).startswith("erreur")}
+    # compétitions relues à l'instant : avec Pinnacle, ou Betclic seul si la bourse donne déjà le juste prix
+    synced = {lg for lg, r in fetched.items() if isinstance(r, dict) and not str(r.get("betclic" if lg in light else SHARP_BOOK, "erreur")).startswith("erreur")}
     try:
         got, rep = fetch_direct(con, mins, os.environ.get("APIFY_TOKEN", ""))
         direct_quotes, moved = direct_moves(con, idx, got)
