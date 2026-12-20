@@ -1086,8 +1086,9 @@ def implied_models(con, quotes: list) -> dict:
         if c and c["stamp"] == stamp:
             if c["params"]:
                 out[ev] = implied.build(json.loads(c["params"]))
+                out[ev].fit_error = c["err"] or 0.0
             continue
-        sharp = {sel[1:]: v["ps3838"] for sel, v in board_engine.no_vig(qs).items() if "ps3838" in v}
+        sharp = {sel[1:]: v["ps3838"] for sel, v in board_engine.no_vig(bourse.tight(qs)).items() if "ps3838" in v}
         start = json.loads(c["params"]) if c and c["params"] else None
         imp = implied.fit(sharp, start)
         if start and (imp is None or imp.fit_error > 0.01):          # le prix a beaucoup changé : on repart aussi de zéro

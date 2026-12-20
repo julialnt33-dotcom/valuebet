@@ -34,11 +34,13 @@ CALLS = 18                           # appels « carnets » par passage (l'API e
 USE_H = 8                            # un relevé de la bourse plus vieux ne sert plus de référence (sauf clôture)
 ERR_EX, SPREAD_PART = 0.003, 0.25    # imprécision de la bourse : 0,3 point, plus un quart de l'écart acheteur / vendeur
 ERR_PIN, PER_H, AGE_MAX = 0.005, 0.002, 0.015        # … de Pinnacle, et de son âge (points de chance par heure)
-MAX_SPREAD = 0.08                    # marché de la bourse trop large : ignoré
+THIN = 0.03                          # 1N2 trop peu échangé (coupes, petits clubs) : le match n'a pas de juste prix fiable
+MAX_SPREAD, TIGHT = 0.05, 0.03       # pari trop large : ignoré ; assez serré pour servir à reconstituer les autres (`tight`)
+REMAP = 12                           # listes de marchés renouvelées par passage, au plus (les anciennes servent en attendant)
 MOVED = 0.015                        # le marché a bougé : 1,5 point de chance sur le 1N2 ou sur plus de 2,5 buts
 STILL_PIN = 0.01                     # Pinnacle seul sur un pari : gardé si la bourse n'a pas bougé d'un point depuis son relevé
 NEAR_H, NEAR_GAP = 2, 0.02           # sans historique : relevés à moins de 2 h, ou 1N2 du bookmaker à 2 points de la référence
-WRONG, WRONG_THIN = 0.15, 0.08       # écart avec les bookmakers qui trahit un match mal rapproché, ou un carnet vide de sens
+WRONG = 0.12                         # écart avec les bookmakers qui trahit un match mal rapproché
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS c_bourse (event TEXT PRIMARY KEY, sm TEXT, map TEXT, map_at TEXT, p TEXT, at TEXT);
@@ -122,19 +124,24 @@ def refresh(con, events: dict, now: datetime, api: S.Client | None = None, only:
             if only is None and same and r["at"] and _hours(r["at"], now.isoformat()) * 60 < every(m):
                 continue
             due.append((m, eid, x["id"], r if same else None))
-        maps, size = {}, 0
+        maps, size, renewed = {}, 0, 0
         for m, eid, sm, r in sorted(due, key=lambda d: d[:2]):
             if size >= CALLS * S.CHUNK * 0.97:
                 rep["en attente"] = rep.get("en attente", 0) + 1
                 continue
-            if r and r["map"] and r["map_at"] > (now - timedelta(hours=MAP_H)).isoformat():
-                mp = json.loads(r["map"])
+            old = json.loads(r["map"]) if r and r["map"] else None
+            if old and (r["map_at"] > (now - timedelta(hours=MAP_H)).isoformat() or renewed >= REMAP):
+                mp = old
             else:
+                renewed += old is not None
                 try:
                     mp = S.book_map(api, sm)
                 except S.Busy:
-                    rep["en attente"] = rep.get("en attente", 0) + 1
-                    continue
+                    if old is None:
+                        rep["en attente"] = rep.get("en attente", 0) + 1
+                        continue
+                    mp = old
+            if mp is not old:
                 con.execute("INSERT OR REPLACE INTO c_bourse(event, sm, map, map_at, p, at) VALUES(?,?,?,?,?,?)",
                             (eid, sm, json.dumps(mp), now.isoformat(), r["p"] if r else None, r["at"] if r else None))
             maps[eid] = mp
@@ -183,15 +190,20 @@ def load(con, now: datetime | None = None, event: str | None = None, before: str
 
 # ------------------------------------------------------------------ 2. prix de référence
 def trusted(eid: str, bk: Book, nv: dict) -> bool:
-    """Le 1N2 de la bourse ressemble-t-il à celui des bookmakers ? Sinon, match mal rapproché ou carnet sans acheteurs."""
+    """1N2 assez échangé, et proche de celui des bookmakers (sinon : match mal rapproché)."""
     for k in RES:
-        if k not in bk.p:
+        if k not in bk.p or bk.p[k][1] > THIN:
             return False
-        p, w = bk.p[k]
         ours = [x for b, x in nv.get((eid, *k), {}).items() if b in TARGETS or b == SHARP]
-        if ours and abs(p - sum(ours) / len(ours)) > (WRONG_THIN + w if w > 0.03 else WRONG):
+        if ours and abs(bk.p[k][0] - sum(ours) / len(ours)) > WRONG:
             return False
     return True
+
+
+def tight(quotes: list[Quote]) -> list[Quote]:
+    """Prix de référence assez précis pour reconstituer la loi des scores d'un match (tous, s'il y en a trop peu)."""
+    good = [q for q in quotes if q.err <= ERR_EX + SPREAD_PART * TIGHT + 1e-9 or q.market == "MATCH_RESULT"]
+    return good if sum(q.period == "FULL_TIME" for q in good) >= 6 else quotes
 
 
 def blend(quotes: list[Quote], exchange: dict[str, Book]) -> list[Quote]:

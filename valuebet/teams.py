@@ -49,6 +49,7 @@ ALIASES = {
     "club bruges": "club brugge", "fc bruges": "club brugge", "la gantoise": "gent", "kaa gand": "gent", "gand": "gent",
     "standard liege": "standard", "union saint gilloise": "st gilloise", "royale union saint gilloise": "st gilloise",
     "celtic glasgow": "celtic", "glasgow rangers": "rangers", "paok salonique": "paok", "aek athenes": "aek",
+    "aek athens": "aek", "paok thessaloniki": "paok", "paok salonika": "paok", "olympiacos": "olympiakos", "olympiacos piraeus": "olympiakos",
     "olympiakos le piree": "olympiakos", "olympiakos piree": "olympiakos", "panathinaikos athenes": "panathinaikos",
 }
 # Marqueurs d'équipes réserve, jeunes ou féminines : jamais confondues avec l'équipe première
