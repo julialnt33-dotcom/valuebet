@@ -33,12 +33,18 @@ UNIBET_PAGES = {
     # vérifié le 18 décembre 2026 : « coupe-de-france-fff », que le motif exact « france/coupe-de-france » ne reconnaissait
     # pas. La Coupe de France n'était donc jamais lue sur Unibet, et faute d'autre calendrier ses matchs n'existaient pas.
     "soccer_france_coupe_de_france": "france/coupe-de-france-fff",
+    # vérifiés le 20 décembre 2026. Ces championnats étaient attendus par motif, mais les pages de pays ne citent leurs matchs que
+    # par des liens plus longs (« angleterre/championship/123/… »), que le motif ignorait : aucun de leurs matchs n'était jugé.
+    "soccer_efl_champ": "angleterre/championship", "soccer_fa_cup": "angleterre/fa-cup",
+    "soccer_netherlands_eredivisie": "pays-bas/d1-pays-bas", "soccer_portugal_primeira_liga": "portugal/liga-portugal",
+    "soccer_belgium_first_div": "belgique/d1-belgique", "soccer_turkey_super_league": "turquie/d1-turquie",
+    "soccer_spl": "ecosse/d1-ecosse", "soccer_italy_serie_b": "italie/serie-b", "soccer_germany_bundesliga2": "allemagne/bundesliga-2",
 }
 # Autres compétitions : chemin reconnu par motif sur les pages d'Unibet (accueil football, page de chaque pays)
 UNIBET_PATTERNS = {
     "soccer_germany_bundesliga2": r"allemagne/(bundesliga-2|2-bundesliga)",
     "soccer_efl_champ": r"angleterre/championship",
-    "soccer_netherlands_eredivisie": r"pays-bas/eredivisie",
+    "soccer_netherlands_eredivisie": r"pays-bas/(eredivisie|d1-pays-bas)",
     "soccer_portugal_primeira_liga": r"portugal/(liga-portugal|primeira-liga)(-betclic)?",
     "soccer_belgium_first_div": r"belgique/(pro-league|jupiler-pro-league|d1-belgique)",
     "soccer_turkey_super_league": r"turquie/(super-lig|d1-turquie)",

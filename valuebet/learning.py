@@ -26,8 +26,8 @@ from datetime import datetime, timedelta
 import numpy as np
 
 from . import db
-from .board_engine import ASSUMED_MARGIN, SHARP, TARGETS, _family, model_prob, no_vig
-from .boards import PLAYER_MARKETS, Quote
+from .board_engine import ASSUMED_MARGIN, _family, model_prob
+from .boards import PLAYER_MARKETS
 from .config import CUPS
 
 SCHEMA = """
@@ -151,6 +151,7 @@ def record(con, bets: list, picked: list, now: datetime) -> int:
 
 def close(con, now: datetime) -> int:
     """Au coup d'envoi : cote et probabilité de clôture, CLV."""
+    from .cloture import Closing, sel
     rows = db.rows(con, "SELECT * FROM c_track WHERE closed_at IS NULL AND start <= ?", (now.isoformat(),))
     by_ev = defaultdict(list)
     for r in rows:
@@ -158,30 +159,15 @@ def close(con, now: datetime) -> int:
     n = 0
     for ev, rs in by_ev.items():
         start = rs[0]["start"]
-        qs = [Quote(q["event"], q["book"], q["market"], q["period"], q["line"], q["outcome"], q["label"], q["odds"],
-                    q["fetched_at"]) for q in db.rows(con, "SELECT * FROM c_quotes WHERE event=?", (ev,))
-              if q["fetched_at"] <= start]
-        nv = no_vig(qs)
-        by_sel = defaultdict(dict)
-        for q in qs:
-            by_sel[q.sel][q.book] = q
-        # Pinnacle reconstitué à la clôture, pour les paris qu'il ne cote pas directement
-        from . import implied
-        ps_q = [q for q in qs if q.book == SHARP]
-        sharp = {sel[1:]: v[SHARP] for sel, v in nv.items() if SHARP in v}
-        ps_stamp = max((q.fetched_at for q in ps_q), default="")
-        imp = implied.fit(sharp) if ps_q else None
+        last = Closing(con, ev, start)          # dernières cotes d'avant-match, et juste prix du marché (bourse et Pinnacle)
         for r in rs:
-            sel = (r["event"], r["market"], r["period"], r["line"], r["outcome"])
+            k = sel(r)
             # seules comptent les cotes relevées APRÈS le pronostic : sinon on comparerait le pronostic à lui-même
             after = (datetime.fromisoformat(r["first_at"]) + timedelta(minutes=20)).isoformat() if r["first_at"] else ""
-            books = {b: q for b, q in by_sel.get(sel, {}).items() if q.fetched_at > after}
-            pnv = {b: p for b, p in nv.get(sel, {}).items() if b in books}
-            ref = pnv.get(SHARP)
-            if ref is None and ps_q and ps_stamp > after:
-                ref = implied.derived(imp, sharp, r["market"], r["period"], r["line"] or "", r["outcome"] or "")
+            books = {b: q for b, q in last.by_sel.get((ev, *k), {}).items() if q.fetched_at > after}
+            ref = last.market(k, after)
             if ref is None:
-                oth = [p for b, p in pnv.items() if b != r["book"]]
+                oth = [p for b, p in last.nv.get((ev, *k), {}).items() if b in books and b != r["book"]]
                 ref = sum(oth) / len(oth) if oth else None
             if ref is None:
                 oth = sorted(1 / q.odds for b, q in books.items() if b != r["book"])

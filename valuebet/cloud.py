@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, combines, joueurs, membres, prix, proches, resume, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, bourse, cloture, combines, joueurs, membres, prix, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import CUPS, LEAGUES, settings
 from .sources import betclic_full, boost_pages, direct, winamax_full
@@ -157,14 +157,41 @@ def _teams_overlap(evs: list[dict], ref: list[str]) -> float:
     return hits / len(evs)
 
 
-def fetch_league(con, ps: PS, idx: EventIndex, league: str) -> dict:
-    """Relève les 4 bookmakers d'une compétition au même moment et remplace leurs cotes en base.
+SHARP_DAYS, BOARD_H, BOARD_N = 3, 6, 8
+
+
+def ps_books(con, idx: EventIndex, league: str, live: set[str], now: datetime) -> tuple[str, ...]:
+    """Bookmakers à demander à PulseScore pour une compétition (une requête chacun, sur un quota mensuel).
+
+    Quand la bourse donne le juste prix de tous ses matchs proches, Pinnacle n'est relu que tous les 3 jours ; Unibet et Winamax
+    sont sautés si leurs pages viennent d'être lues en entier. Il reste alors surtout Betclic, qui paie le mieux des trois et refuse
+    les robots : il est relu 2 à 4 fois plus souvent avec le même quota."""
+    ahead = lambda h: [k for k, e in idx.events.items() if e["league"] == league and now < e["start"] <= now + timedelta(hours=h)]
+    near = ahead(30) or ahead(72)                       # 30 h : les matchs dont la page Unibet est lue en entier
+    if not near or any(k not in live for k in near):
+        return BOOKS
+    marks = ",".join("?" * len(near))
+    last = con.execute("SELECT MAX(c_quotes.fetched_at) FROM c_quotes JOIN c_events ON c_events.id = c_quotes.event WHERE c_events.league=?"
+                       " AND book=? AND market <> 'MATCH_RESULT'", (league, SHARP_BOOK)).fetchone()[0]
+    if not last or last < (now - timedelta(days=SHARP_DAYS)).isoformat():
+        return BOOKS
+    since, out = (now - timedelta(hours=BOARD_H)).isoformat(), ["betclic"]
+    for book in ("winamax", "unibet-fr"):
+        full = con.execute(f"SELECT COUNT(*) FROM (SELECT event FROM c_quotes WHERE book=? AND fetched_at >= ? AND event IN ({marks})"
+                           " GROUP BY event HAVING COUNT(DISTINCT market || period) >= ?)", (book, since, *near, BOARD_N)).fetchone()[0]
+        if full < len(near):
+            out.append(book)
+    return tuple(out)
+
+
+def fetch_league(con, ps: PS, idx: EventIndex, league: str, books: tuple[str, ...] = BOOKS) -> dict:
+    """Relève les bookmakers d'une compétition (`books`, les 4 par défaut) au même moment et remplace leurs cotes en base.
 
     Pinnacle (ps3838) sert de liste officielle des équipes de la compétition : un match dont une équipe n'y figure
     pas (2e division rangée sous le même nom par un bookmaker, équipe réserve…) est écarté. Sans ce filtre, ces
     matchs n'ont ni Pinnacle ni modèle fiable, et les rares cotes disponibles produisent de fausses « erreurs »."""
     rep, now_iso, fetched = {}, utcnow().isoformat(), {}
-    for book in (SHARP_BOOK,) + tuple(b for b in BOOKS if b != SHARP_BOOK):
+    for book in sorted(books, key=lambda b: b != SHARP_BOOK):
         names = db.kv_get(con, f"c_name:{book}:{league}")
         cands = [names] if names else LEAGUE_NAMES.get(league, {}).get(book, [])
         miss = db.kv_get(con, f"c_name_miss:{book}:{league}")
@@ -441,6 +468,9 @@ def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, di
                 except Exception as e:
                     log.warning("Unibet %s : %s", lg, type(e).__name__)
                     rep["unibet-fr"] = f"erreur {type(e).__name__}"
+                    if lg not in mins:          # page retirée pendant la trêve (404) : nouvel essai dans 12 h, pas à chaque passage
+                        db.kv_set(con, f"c_last:direct-unibet-fr:{lg}", utcnow().isoformat())
+                        db.kv_set(con, f"ub_kick:{lg}", [])
                     continue
                 db.kv_set(con, f"c_last:direct-unibet-fr:{lg}", utcnow().isoformat())
                 out[("unibet-fr", lg)] = evs
@@ -560,25 +590,51 @@ def _full_every(m: float) -> float:
     return 40 if m <= 120 else 90 if m <= 360 else 360 if m <= 1440 else 720
 
 
-def fetch_unibet_full(con, idx: EventIndex, now: datetime) -> dict:
+class Market:
+    """Ce que la bourse sait au moment de relire les bookmakers : `live`, matchs dont le juste prix est connu en temps réel (une cote
+    fraîche y est toujours comparable) ; `moved`, matchs dont ce prix a bougé depuis la dernière lecture, à relire tout de suite."""
+
+    def __init__(self, con=None, idx: EventIndex | None = None, now: datetime | None = None):
+        books = bourse.load(con, now) if con is not None else {}
+        self.live = {k for k, b in books.items() if (now - datetime.fromisoformat(b.at)) <= timedelta(hours=4)}
+        self.moved = bourse.moved(con, books, idx.events, now) if books else {}
+
+    def every(self, eid: str, m: float, now: datetime) -> float:
+        """Minutes entre deux lectures de la page d'un match."""
+        here = now.replace(tzinfo=timezone.utc).astimezone(_paris())
+        if eid in self.moved:
+            return URGENT_MIN
+        if MORNING[0] <= here.hour + here.minute / 60 < MORNING[1] and m <= 16 * 60:
+            return 60                                       # avant la liste de 9 h : les cotes du jour sont relues
+        return _full_every(m)
+
+
+URGENT_MIN = 12
+
+
+def fetch_unibet_full(con, idx: EventIndex, now: datetime, market: Market | None = None) -> dict:
     """Tous les types de paris d'Unibet, page par page, pour les matchs des 30 prochaines heures (les plus proches d'abord)."""
     from .sources import unibet_full
     return fetch_full(con, idx, now, unibet_full.BOOK, "ub", direct.get_unibet,
-                      lambda page, ev: unibet_full.parse_event(page, ev["home"], ev["away"]), "DIRECT_UNIBET", UB_PAGES_PASS)
+                      lambda page, ev: unibet_full.parse_event(page, ev["home"], ev["away"]), "DIRECT_UNIBET", UB_PAGES_PASS, market)
 
 
-def fetch_betclic_full(con, idx: EventIndex, now: datetime) -> dict:
+def fetch_betclic_full(con, idx: EventIndex, now: datetime, market: Market | None = None) -> dict:
     """Tous les types de paris affichés par Betclic sur la page de chaque match des 30 prochaines heures."""
     return fetch_full(con, idx, now, betclic_full.BOOK, "bc", direct.get_betclic,
                       lambda page, ev: betclic_full.parse_event(page, ev["home"], ev["away"], tuple(ev.get("names") or ())),
-                      "DIRECT_BETCLIC", BC_PAGES_PASS)
+                      "DIRECT_BETCLIC", BC_PAGES_PASS, market)
 
 
-def fetch_full(con, idx: EventIndex, now: datetime, book: str, pre: str, get, parse, env: str, per_pass: int) -> dict:
-    """Page de chaque match proche d'un bookmaker (matchs listés sous kv `{pre}_ev:<compétition>`), lue en entier.
+def fetch_full(con, idx: EventIndex, now: datetime, book: str, pre: str, get, parse, env: str, per_pass: int,
+               market: Market | None = None) -> dict:
+    """Page de chaque match proche d'un bookmaker (matchs listés sous kv `{pre}_ev:<compétition>`), lue en entier. D'abord les matchs
+    dont le marché vient de bouger, puis les plus proches.
 
-    Une cote n'est enregistrée que si le match n'a aucun prix Pinnacle, ou un prix Pinnacle de moins d'1 h sur tous ses
-    paris : comparer une cote fraîche à un vieux prix Pinnacle créerait de faux avantages (même règle que le 1N2 direct)."""
+    Match suivi par la bourse : toujours lu, son juste prix est connu en temps réel. Sinon, une cote n'est enregistrée que si le
+    match n'a aucun prix Pinnacle, ou un prix Pinnacle de moins d'1 h sur tous ses paris : comparer une cote fraîche à un vieux
+    prix Pinnacle créerait de faux avantages (même règle que le 1N2 direct)."""
+    market = market or Market()
     if not _on(env) or (db.kv_get(con, f"direct_pause:{book}") or {}).get("until", "") > now.isoformat():
         return {}
     limit = (now - timedelta(hours=DIRECT_SHARP_H)).isoformat()
@@ -591,14 +647,14 @@ def fetch_full(con, idx: EventIndex, now: datetime, book: str, pre: str, get, pa
             if eid is None or not ev.get("url"):
                 continue
             m = (idx.events[eid]["start"] - now).total_seconds() / 60
-            if not 5 < m <= 30 * 60 or (eid in sharp and sharp[eid] < limit):
+            if not 5 < m <= 30 * 60 or (eid not in market.live and eid in sharp and sharp[eid] < limit):
                 continue
             last = db.kv_get(con, f"{pre}_full:{eid}") or ""
-            if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < _full_every(m):
+            if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < market.every(eid, m, now):
                 continue
-            cands.append((m, eid, ev))
+            cands.append((eid not in market.moved, m, eid, ev))
     rep = {"matchs lus": 0, "cotes": 0}
-    for i, (m, eid, ev) in enumerate(sorted(cands, key=lambda c: c[0])[:per_pass]):
+    for i, (_, m, eid, ev) in enumerate(sorted(cands, key=lambda c: c[:2])[:per_pass]):
         if i:
             time.sleep(1.5)
         try:
@@ -631,15 +687,16 @@ def fetch_full(con, idx: EventIndex, now: datetime, book: str, pre: str, get, pa
     return rep
 
 
-def fetch_winamax_full(con, idx: EventIndex, now: datetime) -> dict:
+def fetch_winamax_full(con, idx: EventIndex, now: datetime, market: Market | None = None) -> dict:
     """Paris de Winamax pour les matchs des 30 prochaines heures, lus dans le navigateur de la veille.
 
     1. La page football (relue toutes les 30 min) donne les matchs de Winamax et leur pari principal : rapprochés des
        nôtres par équipes et heure, leurs cotes comprises sont enregistrées.
     2. La page de chaque match proche, si Winamax l'accepte, donne tous ses paris. Refusée (403 le 15 déc. 2026 depuis
        GitHub) : pause de 6 h pour ces pages seulement, sans contournement ; la page football continue.
-    Mêmes règles que les autres relevés complets (Pinnacle de moins d'1 h, intervalle selon l'heure du match). Ce qui
-    n'est pas compris est compté dans le compte rendu, pour être corrigé."""
+    Mêmes règles que les autres relevés complets (match suivi par la bourse, ou Pinnacle de moins d'1 h ; intervalle selon l'heure du
+    match). Ce qui n'est pas compris est compté dans le compte rendu, pour être corrigé."""
+    market = market or Market()
     br = BROWSER
     if br is None or not _on("DIRECT_WINAMAX_FULL"):
         return {"état": "navigateur indisponible" if br is None else "désactivé"}
@@ -673,7 +730,7 @@ def fetch_winamax_full(con, idx: EventIndex, now: datetime) -> dict:
         con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)", [(eid, winamax_full.BOOK, *r, at) for r in rows])
 
     known = db.kv_get(con, "wx_matches") or {}
-    if not paused("winamax-sport") and (known.get("at") or "") < (now - timedelta(minutes=28)).isoformat():
+    if not paused("winamax-sport") and (known.get("at") or "") < (now - timedelta(minutes=12 if market.moved else 28)).isoformat():
         try:
             objs = br.frames(winamax_full.SPORT_PAGE, wait_s=10, enough=lambda g: sum(len(d.get("matches") or {}) for d in g) > 40)
         except direct.Refused as e:
@@ -692,7 +749,7 @@ def fetch_winamax_full(con, idx: EventIndex, now: datetime) -> dict:
                 rep["structure reçue"] = winamax_full.describe(objs)
             at, n = utcnow().isoformat(), 0          # pari principal de chaque match, lu sur la page football
             for m, eid, w in ours([{**x, "start": x["start"]} for x in ms]):
-                if eid in sharp and sharp[eid] < limit:
+                if eid not in market.live and eid in sharp and sharp[eid] < limit:
                     continue
                 e = idx.events[eid]
                 rows = winamax_full.parse_match(st, w["id"], e["home"], e["away"], (w["home"], w["away"]), unknown)
@@ -711,13 +768,13 @@ def fetch_winamax_full(con, idx: EventIndex, now: datetime) -> dict:
         near = []
     cands = []
     for m, eid, w in near:
-        if eid in sharp and sharp[eid] < limit:
+        if eid not in market.live and eid in sharp and sharp[eid] < limit:
             continue
         last = db.kv_get(con, f"wx_full:{eid}") or ""
-        if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < _full_every(m):
+        if last and (now - datetime.fromisoformat(last)).total_seconds() / 60 < market.every(eid, m, now):
             continue
-        cands.append((m, eid, w))
-    for m, eid, w in sorted(cands, key=lambda c: c[0])[:WX_PAGES_PASS]:
+        cands.append((eid not in market.moved, m, eid, w))
+    for _, m, eid, w in sorted(cands, key=lambda c: c[:2])[:WX_PAGES_PASS]:
         try:
             objs = br.frames(winamax_full.match_url(w["id"]), wait_s=8,
                              enough=lambda g: sum(len(d.get("bets") or {}) for d in g) > 15)
@@ -906,14 +963,73 @@ def quick_boosts(out: Path, live: dict) -> bool:
         con.close()
 
 
+QUICK_MIN, QUICK_S = 120, 180        # veille d'avant-match : matchs à moins de 2 h, bourse relue toutes les 3 minutes
+
+
+def playable(res: dict) -> list:
+    """Les paris de « À jouer » : mise suffisante, résultat vérifiable, hors cotes boostées (onglet Cotes boostées)."""
+    return [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
+            and learning.verifiable(b.market, b.period, b.league) and not getattr(b, "boost", False)]
+
+
+def quick_market(out: Path) -> bool:
+    """Entre deux passages, pour les matchs à moins de 2 h : la bourse est relue, et si le marché vient de bouger (composition,
+    blessure), les pages d'Unibet et de Winamax aussi. C'est là qu'un bookmaker en retard paie trop, quelques minutes seulement :
+    un nouveau pari à jouer est notifié tout de suite. Vrai si la page est à republier."""
+    if not LIVE or not _on("BOURSE") or not (out / "data.json").exists():
+        return False
+    now = utcnow()
+    soon = {k: e for k, e in LIVE["events"].items() if now + timedelta(minutes=4) < e["start"] <= now + timedelta(minutes=QUICK_MIN)}
+    if not soon:
+        return False
+    settings.db_path = str(out / "state.db")
+    con = db.connect()
+    try:
+        if not bourse.refresh(con, soon, now, only=set(soon)).get("matchs"):
+            return False
+        idx, near = load_index(con), EventIndex()
+        near.events = {k: e for k, e in idx.events.items() if k in soon}
+        market = Market(con, near, now)
+        if not market.moved:
+            return False
+        read = fetch_unibet_full(con, near, now, market).get("matchs lus", 0)
+        rep = fetch_winamax_full(con, near, now, market)
+        read += rep.get("matchs lus", 0) + rep.get("matchs cotés (page football)", 0)
+        log.info("Marché en mouvement sur %d match(s) proche(s), %d page(s) relue(s)", len(market.moved), read)
+        if not read:
+            return False
+        # calcul sur tous les matchs : repérer un pari défini autrement chez un bookmaker demande de le comparer sur plusieurs matchs
+        res = compute(con, idx, learning.Learner(db.kv_get(con, "c_learning")))
+        _, _, LIVE["quotes"], LIVE["imps"] = res["_om"]
+        play = [b for b in playable(res) if b.event in soon]
+        learning.record(con, res["stats"] + res["errors"], play, now)
+        sent = record_picks(con, play)
+        data = json.loads((out / "data.json").read_text())
+        old = [b for b in data.get("play", []) if b.get("event") in soon]
+        new = [b.to_dict() for b in play]
+        key = lambda L: {(b["event"], b["label"], b["book"], b["odds"]) for b in L}
+        if key(old) == key(new) and not sent:
+            return False
+        data.update(play=([b for b in data.get("play", []) if b.get("event") not in soon] + new)[:15], generated_at=utcnow().isoformat() + "Z",
+                    notifs=recent_notifs(con, utcnow()))
+        tmp = out / "data.json.tmp"
+        tmp.write_text(json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":")))
+        tmp.replace(out / "data.json")
+        return True
+    finally:
+        con.commit()
+        con.close()
+
+
 def leagues_to_resync(idx: EventIndex, moved: dict[str, str]) -> set[str]:
     """Compétitions dont un match proche a vu sa cote bouger : un crédit The Odds API y est utile tout de suite."""
     end = utcnow() + timedelta(hours=DIRECT_HORIZON_H)
     return {lg for eid, lg in moved.items() if idx.events[eid]["start"] <= end}
 
 
-def store_direct(con, quotes: list[Quote], moved: dict[str, str], synced: set[str]) -> int:
-    """Enregistre les cotes directes comparables à un prix Pinnacle récent (moins d'1 h).
+def store_direct(con, quotes: list[Quote], moved: dict[str, str], synced: set[str], live: set[str] = frozenset()) -> int:
+    """Enregistre les cotes directes comparables à un juste prix récent : match suivi par la bourse (`live`), ou prix Pinnacle de
+    moins d'1 h.
 
     Comparer une cote fraîche à un vieux prix Pinnacle créerait de faux avantages, et de fausses notifications, dès que
     le marché bouge. Si la cote a bougé et que les 4 bookmakers n'ont pas été relus pendant ce passage, elle ne sert
@@ -924,6 +1040,7 @@ def store_direct(con, quotes: list[Quote], moved: dict[str, str], synced: set[st
     ok = {eid for eid, t in sharp.items() if t >= limit}
     ok -= {eid for eid, lg in moved.items() if lg not in synced}
     ok |= {q.event for q in quotes if q.event not in sharp}     # aucun prix Pinnacle : rien de périmé à comparer
+    ok |= set(live)                                             # juste prix connu en temps réel
     keep = [q for q in quotes if q.event in ok]
     con.executemany("INSERT OR REPLACE INTO c_quotes VALUES(?,?,?,?,?,?,?,?,?)",
                     [(q.event, q.book, q.market, q.period, q.line, q.outcome, q.label, q.odds, q.fetched_at) for q in keep])
@@ -956,8 +1073,8 @@ def matrices(con, idx: EventIndex, events: dict) -> dict:
 
 
 def implied_models(con, quotes: list) -> dict:
-    """Distribution des scores implicite à Pinnacle pour chaque match (implied.py), mise en cache tant que les
-    cotes Pinnacle du match ne changent pas."""
+    """Distribution des scores implicite au prix de référence de chaque match (implied.py), mise en cache tant que ces prix
+    ne changent pas. Avec la bourse, ils changent à chaque passage : l'ajustement repart alors du précédent."""
     from . import implied
     con.execute("CREATE TABLE IF NOT EXISTS c_implied (event TEXT PRIMARY KEY, stamp TEXT, params TEXT, err REAL)")
     ps = defaultdict(list)
@@ -972,13 +1089,21 @@ def implied_models(con, quotes: list) -> dict:
         if c and c["stamp"] == stamp:
             if c["params"]:
                 out[ev] = implied.build(json.loads(c["params"]))
+                out[ev].fit_error = c["err"] or 0.0
             continue
-        sharp = {sel[1:]: v["ps3838"] for sel, v in board_engine.no_vig(qs).items() if "ps3838" in v}
-        imp = implied.fit(sharp)
+        sharp = {sel[1:]: v["ps3838"] for sel, v in board_engine.no_vig(bourse.tight(qs)).items() if "ps3838" in v}
+        start = json.loads(c["params"]) if c and c["params"] else None
+        imp = implied.fit(sharp, start)
+        if start and (imp is None or imp.fit_error > 0.01):          # le prix a beaucoup changé : on repart aussi de zéro
+            other = implied.fit(sharp)
+            imp = min((x for x in (imp, other) if x), key=lambda x: x.fit_error, default=None)
         con.execute("INSERT OR REPLACE INTO c_implied VALUES(?,?,?,?)",
                     (ev, stamp, json.dumps(imp.params) if imp else None, imp.fit_error if imp else None))
         if imp:
             out[ev] = imp
+    for q in quotes:                      # prix de la bourse, en temps réel : plus précis qu'un relevé Pinnacle de quelques heures
+        if q.book == "ps3838" and q.err and q.event in out:
+            out[q.event].live = True
     con.execute("DELETE FROM c_implied WHERE event NOT IN (SELECT DISTINCT event FROM c_quotes)")
     con.commit()
     return out
@@ -1012,6 +1137,8 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
     quotes = [Quote(r["event"], r["book"], r["market"], r["period"], r["line"], r["outcome"], r["label"], r["odds"],
                     r["fetched_at"]) for r in db.rows(con, "SELECT * FROM c_quotes")
               if r["event"] in events]
+    exchange = bourse.load(con, now)
+    quotes = bourse.blend(quotes, exchange)         # « Pinnacle » devient le juste prix du moment : bourse et Pinnacle réunis
     cfg = {"min_value": float(os.environ.get("MIN_VALUE", 0.03)), "kelly": float(os.environ.get("KELLY", 0.25)),
            "max_stake": float(os.environ.get("MAX_STAKE", 0.025)), "max_day": float(os.environ.get("MAX_DAY", 0.10)),
            "learner": learner}
@@ -1029,6 +1156,7 @@ def compute(con, idx: EventIndex, learner: "learning.Learner | None" = None) -> 
         cfg["open"] = record_open(con, quotes)
     except Exception:
         log.exception("Cotes d'ouverture indisponibles")
+    quotes = bourse.fresh(quotes, exchange)         # cotes lues avant un mouvement du marché : ignorées jusqu'à leur relecture
     cfg["om"] = om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS)
     mps = matrices(con, idx, events)
     # le modèle Elo (coupes d'Europe) sert aux onglets Stats, Nos cotes et Boosts, pas aux paris jugés sur Pinnacle :
@@ -1408,7 +1536,7 @@ def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict],
         body = "\n".join([f"{c['match']} ({LEAGUES.get(c['league'], {}).get('name', c['league'])}, {start:%d/%m %H:%M})", f"Pari : {c['label']}",
                           f"Cote {c['book_name']} : {_fr(c['odds'])} (ne pas jouer sous {_fr(1.03 / c['prob'])})",
                           f"Mise : 0,5 % de ta bankroll" + (f", soit {_fr(TRY_STAKE * bankroll)} €" if bankroll else ""),
-                          f"Nos stats : {_fr(c['prob'] * 100, 0)} % de chances, avantage {_fr(c['value'] * 100, 1)} %. Pinnacle : {_fr(c['pinnacle'] * 100, 0)} %.",
+                          f"Nos stats : {_fr(c['prob'] * 100, 0)} % de chances, avantage {_fr(c['value'] * 100, 1)} %. Le marché : {_fr(c['pinnacle'] * 100, 0)} %.",
                           "Avantage non confirmé par le marché : petite mise seulement."])
         notify(f"À tenter sur {c['book_name']} : 0,5 % de ta bankroll", body, con=con, tag=f"{c['event']}|{c['label']}|{c['book']}"[:60],
                kind="pari", book=c["book"], stake=TRY_STAKE)
@@ -1482,19 +1610,21 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
     """Tous les paris proposés dont le match est joué, par catégorie, du plus récent au plus ancien, résultat connu ou non.
     t : catégorie (tenter = À tenter, play = À jouer, stats = Stats, boost = cotes boostées) ; s : sous-catégorie
     (Stats : équipes, joueurs, écarts énormes ; cotes boostées : jouer, juste, éviter, le verdict de l'outil) ;
-    r : 1 passé, 0 raté, 0,5 remboursé, None en attente ; nv : résultat impossible à vérifier ; p : chance calculée."""
+    r : 1 passé, 0 raté, 0,5 remboursé, None en attente ; nv : résultat impossible à vérifier ; p : chance calculée ;
+    c : prix payé face au marché au coup d'envoi (`cloture`) ; n : pari de la liste figée (règle du 20 décembre)."""
     since, names = (now - timedelta(days=days)).isoformat(), boosts.NAMES
     have = {r["name"] for r in db.rows(con, "SELECT name FROM sqlite_master WHERE type='table'")}
     out = []
     q = lambda t, sql: db.rows(con, sql + " AND start >= ? AND start < ? ORDER BY start DESC LIMIT ?",
                                (since, (now - timedelta(hours=2)).isoformat(), cap)) if t in have else []     # match terminé
-    won = {"gagné": 1, "perdu": 0, "remboursé": 0.5}
+    won, last = {"gagné": 1, "perdu": 0, "remboursé": 0.5}, cloture.table(con)
+    paid = lambda r: {"c": x} if (x := cloture.clv(last, r)) is not None else {}      # prix payé face au marché au coup d'envoi
     # demande de l'utilisateur (14 décembre) : les cotes boostées ne servent qu'à l'onglet Cotes boostées et à son verdict,
     # jamais aux résultats passés, aux gains ou pertes, aux bilans ni à l'apprentissage
     for r in q("c_picks", "SELECT * FROM c_picks WHERE COALESCE(boost, 0) = 0"):
         out.append({"t": "tenter" if r["kind"] == "tenter" else "play", "d": r["start"], "m": r["match"], "l": r["label"],
                     "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": won.get(r["result"]),
-                    **({"nv": 1} if r["result"] == "non vérifiable" else {})})
+                    **paid(r), **({"nv": 1} if r["result"] == "non vérifiable" else {})})
     # Stats : le Top du jour tel qu'il a été affiché (`c_top`, gardé depuis le 14 décembre), dans son ordre ; avant, reconstitué
     # avec les paris d'équipe passés par le Top (`c_statpicks`) et les joueurs jugés rentables ou limites (8 au plus par jour)
     base = db.kv_get(con, "joueurs_base") or {}
@@ -1525,6 +1655,7 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
             res, nv = (t["result"], t["result"] is None and bool(t["settled_at"])) if t else (None, False)
         days[r["day"]].append(({"t": "stats", "s": "joueurs" if r["of"] == "player" else "équipes", "d": r["start"], "m": r["match"],
                                 "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res,
+                                **(paid(r) if r["of"] != "player" else {}), **({"n": 1} if r["added"] in ("liste", "ajout") else {}),
                                 **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
     old_team, old_players = defaultdict(list), defaultdict(list)     # jours d'avant le Top gardé : reconstitués
     for r in team.values():
@@ -1590,11 +1721,11 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "top": res.get("top", []), "liste": res.get("liste", {}), "liste_bilan": prix.bilan(con), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
-            "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
+            "freebets": res.get("freebets", []), "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
             "summary": summary(con), "resultats": results(con, utcnow()), "passes": past_bets(con, utcnow()), "passes_combines": combines.past(con, utcnow()), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
-            "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
+            "attribution": "Juste prix : bourse Smarkets et Pinnacle · Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
                           "version": db.kv_get(con, "om_version"), "réglage": om.config(con).to_dict(),
                           "historique": (db.kv_get(con, "om_cfg_hist") or [])[-6:],
@@ -1684,9 +1815,20 @@ def run(out: Path, live: dict | None = None) -> dict:
             status["étapes"]["correction outsiders"] = f"erreur : {e}"
 
     idx = load_index(con)
+    known = set(idx.events)
     mins = schedule(con, oa_key)
     q_mins = {k: v for k, v in mins.items() if k in LEAGUE_NAMES}     # compétitions relevées avec quota
-    fetched = {}
+    # 1 bis. la bourse Smarkets (sans quota) : juste prix du moment, et matchs dont le marché vient de bouger
+    market = Market()
+    if _on("BOURSE"):
+        try:
+            status["étapes"]["bourse"] = bourse.refresh(con, idx.events, utcnow())
+            market = Market(con, idx, utcnow())
+            status["étapes"]["bourse"].update({"juste prix en direct": len(market.live), "marché en mouvement": len(market.moved)})
+        except Exception:
+            log.exception("Bourse indisponible : Pinnacle seul")
+            status["étapes"]["bourse"] = "erreur"
+    fetched, light = {}, set()                  # `light` : relevées sans Pinnacle, la bourse donnant déjà le juste prix
     # 2. tableaux complets PulseScore : 4 requêtes par compétition, budget réparti sur le mois
     if ps_key:
         ps = PS(con, ps_key)
@@ -1694,14 +1836,16 @@ def run(out: Path, live: dict | None = None) -> dict:
         for lg in early + [x for x in due(con, q_mins, "ps") if x not in early]:
             budget = ps.budget_today()
             reserve = prematch_reserve(con, q_mins, "ps", utcnow())
-            if budget < len(BOOKS):
+            books = ps_books(con, idx, lg, market.live, utcnow())
+            if budget < len(books):
                 status["étapes"]["PulseScore"] = "crédits du jour utilisés"
-                break
-            if not ps_allowed(lg, q_mins, reserve, budget, len(BOOKS)) and not (lg in early and morning_allowed(reserve, budget, len(BOOKS))):
+                continue
+            if not ps_allowed(lg, q_mins, reserve, budget, len(books)) and not (lg in early and morning_allowed(reserve, budget, len(books))):
                 status["étapes"]["PulseScore"] = "crédits gardés pour les relevés d'avant-match"
                 continue
             try:
-                fetched[lg] = fetch_league(con, ps, idx, lg)
+                light |= set() if SHARP_BOOK in books else {lg}
+                fetched[lg] = fetch_league(con, ps, idx, lg, books)
             except Exception as e:
                 fetched[lg] = f"erreur : {type(e).__name__}"
             db.kv_set(con, f"c_last:ps:{lg}", utcnow().isoformat())
@@ -1710,7 +1854,8 @@ def run(out: Path, live: dict | None = None) -> dict:
         status["PulseScore"] = {"utilisées ce mois": ps.used(), "limite": PS_MONTHLY}
     # 3. 1N2 lu directement sur Unibet et Winamax (sans quota) : sert à voir les cotes bouger entre deux relevés
     direct_quotes, moved, resync = [], {}, set()
-    synced = {lg for lg, r in fetched.items() if isinstance(r, dict) and not str(r.get(SHARP_BOOK, "erreur")).startswith("erreur")}
+    # compétitions relues à l'instant : avec Pinnacle, ou Betclic seul si la bourse donne déjà le juste prix
+    synced = {lg for lg, r in fetched.items() if isinstance(r, dict) and not str(r.get("betclic" if lg in light else SHARP_BOOK, "erreur")).startswith("erreur")}
     try:
         got, rep = fetch_direct(con, mins, os.environ.get("APIFY_TOKEN", ""))
         direct_quotes, moved = direct_moves(con, idx, got)
@@ -1742,18 +1887,21 @@ def run(out: Path, live: dict | None = None) -> dict:
         status["The Odds API"] = {"crédits restants": db.kv_get(con, "oddsapi_remaining")}
     if direct_quotes:
         save_events(con, idx)       # matchs découverts sur Unibet (compétitions sans autre source)
-        n = store_direct(con, direct_quotes, moved, synced)
+        n = store_direct(con, direct_quotes, moved, synced, market.live)
         status["étapes"]["relevés directs"] = {"matchs lus": len(direct_quotes) // 3, "enregistrés": n,
                                                "matchs dont une cote a bougé": len(moved)}
     # 4 bis. tous les types de paris d'Unibet, page de chaque match proche (sans quota)
     for name, fn in (("Unibet complet", fetch_unibet_full), ("Betclic complet", fetch_betclic_full),
                      ("Winamax complet", fetch_winamax_full)):
         try:
-            status["étapes"][name] = fn(con, idx, utcnow())
+            status["étapes"][name] = fn(con, idx, utcnow(), market)
         except Exception as e:
             log.exception("%s en échec", name)
             status["étapes"][name] = f"erreur {type(e).__name__}"
     status["étapes"]["relevés"] = fetched or "rien à relever pour l'instant"
+    if _on("BOURSE") and (new := {k: e for k, e in idx.events.items() if k not in known}):      # matchs découverts pendant ce passage
+        save_events(con, idx)
+        status["étapes"]["bourse (nouveaux matchs)"] = bourse.refresh(con, new, utcnow()).get("matchs")
 
     try:        # un match n'est rangé dans un championnat que si ses deux équipes y jouent (membres.py)
         status["étapes"]["matchs hors championnat écartés"] = membres.purge(con, idx, utcnow())
@@ -1767,6 +1915,10 @@ def run(out: Path, live: dict | None = None) -> dict:
     except Exception:
         log.exception("Réexamen des paris non vérifiables en échec")
     learning.close(con, utcnow())
+    try:
+        status["étapes"]["prix de clôture gardés"] = cloture.run(con, utcnow())
+    except Exception:
+        log.exception("Prix de clôture en échec")
     pending = {r["event"] for r in db.rows(
         con, "SELECT event FROM c_track WHERE settled_at IS NULL AND start < ? UNION SELECT event FROM c_picks"
              " WHERE result IS NULL AND start < ? UNION SELECT event FROM c_statpicks WHERE settled_at IS NULL AND start < ?",
@@ -1832,9 +1984,9 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["statpicks"], stat_mps = [], om_mps
     # outil « Évaluer une cote boostée » (grilles de scores, buteurs) et fiches statistiques des équipes
     all_mps = res.pop("_mps", {})
-    try:            # onglet « Combinés » : combinés et My Match de paris Stats sûrs, sur les 3 prochains jours de match
+    try:            # onglet « Combinés » : combinés et My Match aux sélections les mieux payées, sur les 3 prochains jours de match
         res.update(combines.daily(om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
-                                  sharp_ref, om_imps, all_mps, utcnow()))
+                                  om_imps, all_mps, utcnow()))
         combines.record(con, res["combines"], utcnow())
         status["étapes"]["combinés"] = len(res["combines"])
         status["étapes"]["My Match"] = len(res["mymatch"])
@@ -1871,9 +2023,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         log.exception("Fiches équipes en échec")
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
-    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
-                   and learning.verifiable(b.market, b.period, b.league)
-                   and not getattr(b, "boost", False)]      # une cote boostée n'est pas un pari « À jouer » (onglet Cotes boostées)
+    res["play"] = playable(res)
     # onglet Stats : la liste du jour, au meilleur prix, figée à 9 h (`prix`)
     try:
         res["top"], res["liste"] = prix.daily(con, om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
@@ -1883,6 +2033,11 @@ def run(out: Path, live: dict | None = None) -> dict:
     except Exception:
         log.exception("Liste du jour en échec")
         res.setdefault("top", []), res.setdefault("liste", {})
+    try:            # où jouer un freebet, bookmaker par bookmaker (onglet Cotes boostées)
+        res["freebets"] = prix.freebets(om_quotes, om_events, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS), om_imps, utcnow())
+    except Exception:
+        log.exception("Freebets en échec")
+        res["freebets"] = []
     seen_info, n_pick = (res["liste"] or {}).pop("info", {}), Counter(c["event"] for c in res["top"])
     res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(), "n": n_pick[k],
                             **(seen_info.get(k) or {"ref": None, "best": None})}

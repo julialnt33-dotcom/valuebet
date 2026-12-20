@@ -82,6 +82,7 @@ class Implied:
     fit_error: float
     n_targets: int
     params: tuple = ()
+    live: bool = False       # tirée du prix de la bourse en temps réel (`bourse`)
 
     def matrix(self, period: str) -> np.ndarray | None:
         return {"FULL_TIME": self.ft, "FIRST_HALF": self.fh, "SECOND_HALF": self.sh}.get(period)
@@ -200,44 +201,92 @@ def build(params) -> Implied:
     return Implied(fh=fh, sh=sh, ft=ft, lam=(lh1, la1, lh - lh1, la - la1), fit_error=0.0, n_targets=0, params=tuple(x))
 
 
-def fit(sharp: dict) -> Implied | None:
-    """Ajuste les intensités par mi-temps sur les prix Pinnacle sans marge d'un match."""
-    tg = _targets(sharp)
-    ft_t = [t for t in tg if t[0] == "FULL_TIME"]
-    fh_t = [t for t in tg if t[0] == "FIRST_HALF"]
-    if not any(t[1][0] == "MATCH_RESULT" for t in ft_t) or len(ft_t) < 4:
+def _functional(key: tuple) -> tuple | None:
+    """Un pari comme somme de cases de la grille des scores : (période, cases gagnantes, cases perdantes ou None). La chance vaut
+    gagnant, ou gagnant / (gagnant + perdant) pour un pari remboursable. Même règlement que `prob`, calculé une fois par pari."""
+    market, period, line, outcome = key
+    d, g = _I - _J, _I + _J
+    L = float(line) if line not in ("", None) else None
+    one = lambda mask: (period, mask.astype(float).ravel(), None)
+    if market == "MATCH_RESULT":
+        m = {"HOME": d > 0, "DRAW": d == 0, "AWAY": d < 0}.get(outcome)
+        return one(m) if m is not None else None
+    if market == "BOTH_TEAMS_TO_SCORE":
+        m = {"YES": (_I > 0) & (_J > 0), "NO": (_I == 0) | (_J == 0)}.get(outcome)
+        return one(m) if m is not None else None
+    if market == "DRAW_NO_BET":
+        x, L = {"HOME": d, "AWAY": -d}.get(outcome), 0.0
+    elif market == "ASIAN_HANDICAP" and L is not None:
+        x = {"HOME": d, "AWAY": -d}.get(outcome)
+    elif market in ("OVER_UNDER", "HOME_OVER_UNDER", "AWAY_OVER_UNDER") and L is not None:
+        x = {"OVER_UNDER": g, "HOME_OVER_UNDER": _I, "AWAY_OVER_UNDER": _J}[market]
+        x, L = (x, -L) if outcome == "OVER" else (-x, L) if outcome == "UNDER" else (None, L)
+    else:
         return None
+    if x is None:
+        return None
+    subs = [L] if round((L * 4) % 4) in (0, 2) else [L - 0.25, L + 0.25]
+    win, lose = np.zeros((N, N)), np.zeros((N, N))
+    for s in subs:
+        win += (x + s > 1e-9) / len(subs)
+        lose += (x + s < -1e-9) / len(subs)
+    return period, win.ravel(), lose.ravel()
 
-    def build(x):
-        lh, la, rho = math.exp(x[0]), math.exp(x[1]), math.tanh(x[2]) * 0.25
+
+_FACT = np.array([math.factorial(k) for k in range(N)], float)
+
+
+def _pois_fast(lam: float) -> np.ndarray:
+    lam = max(lam, 1e-4)
+    p = math.exp(-lam) * lam ** _G / _FACT
+    p[-1] += max(0.0, 1 - p.sum())
+    return p
+
+
+def fit(sharp: dict, start: tuple | None = None) -> Implied | None:
+    """Ajuste les intensités par mi-temps sur les prix sans marge d'un match (`start` : paramètres d'un ajustement précédent).
+
+    Deux lois de Poisson indépendantes s'additionnent en une loi de Poisson : la grille du match se calcule directement, et chaque
+    pari est une somme de cases préparée d'avance. Environ 20 fois plus rapide qu'en recomposant les deux mi-temps à chaque essai."""
+    tg = [(t, f) for t in _targets(sharp) if (f := _functional(t[1])) is not None]
+    full = [t for t, _ in tg if t[0] == "FULL_TIME"]
+    half = any(t[0] == "FIRST_HALF" for t, _ in tg)
+    if not any(t[1][0] == "MATCH_RESULT" for t in full) or len(full) < 4:
+        return None
+    # cases gagnantes et perdantes de tous les paris, empilées : mi-temps dans la première moitié du vecteur, match dans la seconde
+    cells, k = N * N, len(tg)
+    win, lose, push = np.zeros((k, 2 * cells)), np.zeros((k, 2 * cells)), np.zeros(k, bool)
+    for i, (_, (period, w, l)) in enumerate(tg):
+        a = cells if period == "FULL_TIME" else 0
+        win[i, a:a + cells] = w
+        if l is not None:
+            lose[i, a:a + cells], push[i] = l, True
+    goal, weight = np.array([t[2] for t, _ in tg]), np.array([t[3] for t, _ in tg])
+
+    def probs(x):
+        lh, la, rho = math.exp(min(x[0], 2.5)), math.exp(min(x[1], 2.5)), math.tanh(x[2]) * 0.25
         s1h, s1a = 1 / (1 + math.exp(-x[3])), 1 / (1 + math.exp(-x[4]))
-        lh1, la1 = lh * s1h, la * s1a
-        lh2, la2 = lh - lh1, la - la1
-        fh, sh = _matrix(lh1, la1), _matrix(lh2, la2)
-        ft = _convolve(fh, sh)
-        if rho:                                       # correction des petits scores sur le match entier
-            adj = _matrix(lh, la, rho) / np.maximum(_matrix(lh, la), 1e-15)
-            ft = ft * adj
+        ft = np.outer(_pois_fast(lh), _pois_fast(la))
+        if rho:                                       # correction des petits scores sur le match entier (Dixon-Coles)
+            ft[0, 0] *= max(0.0, 1 - lh * la * rho)
+            ft[0, 1] *= max(0.0, 1 + lh * rho)
+            ft[1, 0] *= max(0.0, 1 + la * rho)
+            ft[1, 1] *= max(0.0, 1 - rho)
             ft /= ft.sum()
-        return Implied(fh=fh, sh=sh, ft=ft, lam=(lh1, la1, lh2, la2), fit_error=0.0, n_targets=len(tg),
-                       params=tuple(float(v) for v in x))
+        v = np.concatenate([np.outer(_pois_fast(lh * s1h), _pois_fast(la * s1a)).ravel(), ft.ravel()])
+        w = win @ v
+        return np.where(push, w / np.maximum(w + lose @ v, 1e-9), w)
 
     def loss(x):
-        imp = build(x)
-        err = 0.0
-        for _, key, p, w in tg:
-            q = prob(imp, *key)
-            if q is not None:
-                err += w * (q - p) ** 2
         # a priori faible : part de 1re mi-temps proche de 45 % si la 1re mi-temps n'est pas cotée
-        prior = 0.0 if fh_t else 0.5 * ((x[3] - _logit(FH_SHARE)) ** 2 + (x[4] - _logit(FH_SHARE)) ** 2)
-        return err + 1e-3 * prior + 1e-3 * x[2] ** 2
+        prior = 0.0 if half else 0.5 * ((x[3] - _logit(FH_SHARE)) ** 2 + (x[4] - _logit(FH_SHARE)) ** 2)
+        return float((weight * (probs(x) - goal) ** 2).sum()) + 1e-3 * prior + 1e-3 * x[2] ** 2
 
-    x0 = np.array([math.log(1.45), math.log(1.15), -0.2, _logit(FH_SHARE), _logit(FH_SHARE)])
+    x0 = np.array(start if start else [math.log(1.45), math.log(1.15), -0.2, _logit(FH_SHARE), _logit(FH_SHARE)], float)
     r = minimize(loss, x0, method="Nelder-Mead", options={"maxiter": 1200, "xatol": 1e-4, "fatol": 1e-9})
-    imp = build(r.x)
-    errs = [(prob(imp, *key) - p) ** 2 for _, key, p, _ in tg if prob(imp, *key) is not None]
-    imp.fit_error = math.sqrt(sum(errs) / len(errs)) if errs else 1.0
+    imp = build(tuple(float(v) for v in r.x))
+    imp.n_targets = k
+    imp.fit_error = float(np.sqrt(np.mean((probs(r.x) - goal) ** 2)))
     return imp if imp.fit_error <= MAX_FIT_ERROR else None
 
 

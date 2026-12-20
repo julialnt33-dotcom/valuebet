@@ -1,4 +1,4 @@
-"""Combinés du jour : sélections sûres chez un même bookmaker, une par match, classées sur la croissance de la bankroll."""
+"""Combinés du jour : sélections les mieux payées chez un même bookmaker, une par match, classées sur leur retour attendu."""
 import json
 from datetime import datetime, timedelta
 
@@ -7,37 +7,48 @@ from valuebet import cloud, combines, db, implied
 NOW = datetime(2026, 12, 14, 10)
 
 
-def leg(ev, book="betclic", odds=2.0, p=0.56, low=0.54, solid=True, label="Résultat : 1", pin=None, h=18):
+def leg(ev, book="betclic", odds=2.0, ret=0.96, label="Résultat : 1", pin=None, h=18, p=None, low=None):
+    low = ret / odds if low is None else low
+    p = low + 0.005 if p is None else p
     return {"event": ev, "match": f"{ev} – X", "league": "soccer_france_ligue_one", "start": (NOW + timedelta(hours=h)).isoformat(),
             "label": label, "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "HOME", "odds": odds, "prob": p,
-            "prob_low": low, "pinnacle": pin, "type": "résultat", "model": "OddsMaker", "book": book, "solid": solid, "wild": False,
-            "score": combines.growth(low, odds)[0]}
+            "prob_low": low, "pinnacle": pin, "type": "résultat", "ref": "bourse", "book": book, "ret": round(odds * low, 4),
+            "min_odds": round(combines.LEG_FLOOR / low, 2), "fetched_at": NOW.isoformat()}
 
 
-def test_combos_use_only_sure_bets_one_per_match_at_one_bookmaker():
-    cands = [leg("A"), leg("B", odds=2.1), leg("C", odds=1.9, p=0.6, low=0.57), leg("D", solid=False, p=0.7, low=0.6),
-             leg("A", label="Plus de 2,5 buts"), leg("E", book="winamax", odds=2.0), leg("F", book="unibet-fr", odds=1.2, p=0.7, low=0.6)]
+def test_combos_use_the_best_paid_bets_one_per_match_at_one_bookmaker():
+    cands = [leg("A", ret=0.98), leg("B", odds=2.1, ret=0.97), leg("C", odds=1.9), leg("D", ret=0.90), leg("A", label="Plus de 2,5 buts"),
+             leg("E", book="winamax"), leg("F", book="unibet-fr", odds=1.2)]
     out = combines.build(cands, NOW)
     assert out and all(len(c["legs"]) >= 2 for c in out)
     for c in out:
         evs = [l["event"] for l in c["legs"]]
         assert len(set(evs)) == len(evs) and "D" not in evs and c["book"] == "betclic"     # une seule sélection par match, chez un bookmaker
-        assert abs(c["odds"] - __import__("math").prod(l["odds"] for l in c["legs"])) < 0.02 and 0 < c["stake_pct"] <= 0.01
-        assert c["value_low"] > 0
-    assert out[0]["growth"] == max(c["growth"] for c in out)
+        assert abs(c["odds"] - __import__("math").prod(l["odds"] for l in c["legs"])) < 0.02
+        # aucun avantage réel : pour le plaisir, petite mise, et jamais sous le retour minimum
+        assert c["ret"] >= combines.COMBO_FLOOR and c["fun"] and c["stake_pct"] == combines.FUN_STAKE and 1 < c["min_odds"] <= c["odds"]
+    assert {l["event"] for l in out[0]["legs"]} == {"A", "B"} and out[0]["ret"] == max(c["ret"] for c in out)      # la mieux payée d'abord
     json.dumps(out)
 
 
-def test_no_combo_without_two_sure_bets_at_the_same_bookmaker():
+def test_combo_with_a_real_edge_comes_first_with_a_kelly_stake():
+    out = combines.build([leg("A", ret=1.04), leg("B", ret=1.03), leg("C", ret=0.99), leg("D", ret=0.98)], NOW)
+    assert not out[0]["fun"] and combines.FUN_STAKE <= out[0]["stake_pct"] <= combines.MAX_STAKE and out[0]["value_low"] > 0
+    assert out[0]["min_odds"] < out[0]["odds"] and out[0]["min_odds"] * out[0]["prob_low"] >= 1
+
+
+def test_no_combo_without_two_well_paid_bets_at_the_same_bookmaker():
     assert combines.build([leg("A"), leg("B", book="winamax")], NOW) == []
-    assert combines.build([leg("A", p=0.45, low=0.40), leg("B", p=0.45, low=0.40)], NOW) == []          # sans avantage prudent
+    assert combines.build([leg("A", ret=0.85), leg("B", ret=0.99)], NOW) == []                        # trop loin du juste prix
+    assert combines.build([leg("A", odds=1.3, ret=0.98), leg("B", odds=1.3, ret=0.98)], NOW) == []    # cote totale trop petite : autant jouer simple
 
 
 def test_mymatch_prices_linked_bets_on_the_score_grid():
     imp = implied.build((0.75, 0.45, 0.85, 0.55, 0.0))
     ev = {"m1": {"home": "Lens", "away": "Nice", "league": "soccer_france_ligue_one", "start": NOW + timedelta(hours=8)}}
     out = combines.mymatch(ev, {"m1": imp}, {}, [], NOW)
-    assert out and all(x["lift"] > 1.02 and 0.2 <= x["prob"] <= 0.7 and x["min_odds"] > x["fair"] for x in out)
+    assert out and all(x["lift"] > 1.02 and 0.2 <= x["prob"] <= 0.7 and x["min_odds"] > 0.95 * x["fair"] for x in out)
+    assert combines.mymatch(ev, {}, {"m1": _mp()}, [], NOW) == []          # sans prix du marché : nos statistiques seules ne suffisent pas
     win_over = next((x for x in out if x["label"] == "Lens gagne et plus de 2,5 buts dans le match"), None)
     if win_over:
         ft = imp.ft
@@ -83,34 +94,35 @@ def test_joint_chance_of_bets_on_one_match_matches_the_score_grid():
     assert both > mp.prob("MATCH_RESULT", "FULL_TIME", "", "HOME") * mp.prob("MATCH_RESULT", "FIRST_HALF", "", "HOME") * 1.2
 
 
-def _sl(ev, label, market, outcome, line="", odds=2.2, p=0.5, low=0.48, book="betclic", period="FULL_TIME"):
-    c = leg(ev, book=book, odds=odds, p=p, low=low, label=label)
+def _sl(ev, label, market, outcome, line="", p=0.5, ret=0.96, book="betclic", period="FULL_TIME"):
+    c = leg(ev, book=book, odds=round(ret / (p - 0.005), 2), p=p, low=p - 0.005, label=label)
     c.update(market=market, outcome=outcome, line=line, period=period)
     return c
 
 
-def test_mymatch_from_sure_stats_bets_uses_the_true_joint_chance():
-    mp = _mp()
+def test_mymatch_from_well_paid_bets_uses_the_true_joint_chance():
+    imp = implied.build((0.45, 0.10, -0.1, -0.2, -0.2))
     ev = {"m1": {"home": "Lens", "away": "Nice", "league": "soccer_france_ligue_one", "start": NOW + timedelta(hours=8)}}
-    ph, po = mp.prob("MATCH_RESULT", "FULL_TIME", "", "HOME"), mp.prob("OVER_UNDER", "FULL_TIME", "2.5", "OVER")
-    p15 = mp.prob("OVER_UNDER", "FULL_TIME", "1.5", "OVER")
-    cands = [_sl("m1", "Lens", "MATCH_RESULT", "HOME", odds=round(1.12 / ph, 2), p=ph, low=ph - 0.02),
-             _sl("m1", "Plus de 2,5 buts", "OVER_UNDER", "OVER", "2.5", odds=round(1.12 / po, 2), p=po, low=po - 0.02),
-             _sl("m1", "Plus de 1,5 buts", "OVER_UNDER", "OVER", "1.5", odds=round(1.1 / p15, 2), p=p15, low=p15 - 0.02),   # même type que +2,5
-             _sl("m1", "Handicap", "ASIAN_HANDICAP", "HOME", "-1.0", odds=3.0, p=0.4, low=0.38)]           # pas dans les My Match
-    out = combines.stats_mymatch(cands, ev, {"m1": mp}, NOW)
-    assert out and out[0]["from_stats"] and out[0]["book"] == "betclic"
-    x = next(x for x in out if "Lens" in {l["label"] for l in x["legs"]})
+    P = lambda m, l, o: float(implied.prob(imp, m, "FULL_TIME", l, o))
+    cands = [_sl("m1", "Lens", "MATCH_RESULT", "HOME", p=P("MATCH_RESULT", "", "HOME")),
+             _sl("m1", "Plus de 2,5 buts", "OVER_UNDER", "OVER", "2.5", p=P("OVER_UNDER", "2.5", "OVER")),
+             _sl("m1", "Plus de 1,5 buts", "OVER_UNDER", "OVER", "1.5", p=P("OVER_UNDER", "1.5", "OVER"), ret=0.95),   # même type que +2,5
+             _sl("m1", "Handicap", "ASIAN_HANDICAP", "HOME", "-1.0", p=0.4, ret=0.99),                        # pas dans les My Match
+             _sl("m1", "Nice marque", "AWAY_OVER_UNDER", "OVER", "0.5", p=P("AWAY_OVER_UNDER", "0.5", "OVER"), ret=0.85)]    # mal payé
+    out = combines.price_mymatch(cands, ev, {"m1": imp}, NOW)
+    assert out and out[0]["from_price"] and out[0]["book"] == "betclic"
+    x = out[0]
     legs = [c for c in cands if c["label"] in {l["label"] for l in x["legs"]}]
-    assert abs(x["prob"] - combines.joint(mp, legs)) < 1e-3 and x["lift"] > 1.0 and x["min_odds"] > x["fair"]
+    assert abs(x["prob"] - combines.joint(combines.Grid(imp), legs)) < 2e-3 and x["lift"] > 1.0
+    assert abs(x["min_odds"] * x["prob_low"] - 0.97) < 0.01                      # 97 % du juste prix, comme la liste de Stats
     assert len([y for y in out if {l["market"] for l in y["legs"]} == {"MATCH_RESULT", "OVER_UNDER"}]) == 1     # +1,5 ou +2,5 : une seule fois
-    assert all("Handicap" not in x["label"] and not {"Plus de 1,5 buts", "Plus de 2,5 buts"} <= {l["label"] for l in x["legs"]} for x in out)
+    assert all(not {"Handicap", "Nice marque"} & {l["label"] for l in x["legs"]} for x in out)
     json.dumps(out)
 
 
 def test_combos_stay_varied_and_show_leg_checks_and_other_books():
-    cands = [leg(e, label=l, odds=2.0 + i / 50, p=0.56, low=0.54) for e in "AB" for i, l in enumerate(("Résultat : 1", "Plus de 2,5", "Les deux marquent", "Double chance"))]
-    cands += [leg("A", book="winamax", odds=1.95, label="Double chance"), leg("B", book="winamax", odds=1.98, label="Double chance")]
+    cands = [leg(e, label=l, odds=2.0 + i / 50, ret=0.95 + i / 200) for e in "AB" for i, l in enumerate(("Résultat : 1", "Plus de 2,5", "Les deux marquent", "Double chance"))]
+    cands += [leg("A", book="winamax", odds=1.95, ret=0.94, label="Double chance"), leg("B", book="winamax", odds=1.98, ret=0.94, label="Double chance")]
     out = combines.build(cands, NOW)
     assert 0 < len(out) <= combines.SAME_SET              # toujours les 2 mêmes matchs : 2 combinés au plus
     for c in out:

@@ -258,9 +258,10 @@ def _label(text: str, period: str) -> str:
     return text
 
 
-COMPETITION = re.compile(r'href="(?:https://www\.unibet\.fr)?/paris-football/([a-z0-9\-]+/[a-z0-9\-]+)(?:["#?])')
+COMPETITION = re.compile(r'href="(?:https://www\.unibet\.fr)?/paris-football/([a-z0-9\-]+/[a-z0-9\-]+)(?:["#?/])')
 
 
 def competitions(page: str) -> set[str]:
-    """Chemins « pays/compétition » cités par une page Unibet (accueil football, page d'un pays, d'une compétition)."""
+    """Chemins « pays/compétition » cités par une page Unibet (accueil football, page d'un pays, d'une compétition), directement ou
+    par le lien d'un de leurs matchs."""
     return {m[1] for m in COMPETITION.finditer(page)}
