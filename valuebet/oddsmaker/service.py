@@ -28,14 +28,15 @@ log = logging.getLogger("valuebet.oddsmaker")
 
 # Réglage choisi par le test sur le passé (réglé sur 2016-2018, 7 championnats) ; il évolue ensuite seul chaque semaine.
 DEFAULT_CFG = {"half_life": 240.0, "alpha": 0.5, "l2": 0.06, "promo": -0.15, "window_days": 900.0}
-# Poids a priori du modèle face au marché, par type de pari, d'après le test sur la saison 2018-2019 (jamais vue
-# pendant le réglage). Résultat du match : le marché fait mieux et le modèle n'apporte rien au mélange → poids
-# minime. Nombre de buts : le mélange marché + 20 % de modèle bat le marché seul → poids plus élevé. Le reste
-# n'a pas de cotes historiques pour le mesurer : poids prudent, que l'auto-contrôle ajustera en conditions réelles.
+# Poids a priori du modèle face au marché, par type de pari. Test du 20 décembre 2026 sur 12 442 matchs (août 2024 à décembre
+# 2026, modèle entraîné sur le seul passé) : ajouté au marché, le modèle n'améliore ni le résultat (log loss 0,5808 sans lui,
+# 0,5817 avec 20 %) ni le plus/moins 2,5 (0,6748 contre 0,6752), ni les handicaps. Poids minimes. Le premier test, sur la seule
+# saison 2018-2019, donnait 20 % sur les buts. Mi-temps, scores et déroulé viennent du même modèle de buts et n'ont pas de cotes
+# historiques pour le mesurer : même prudence. L'auto-contrôle les ajuste en conditions réelles, au rythme des matchs.
 PRIOR_WEIGHTS: dict[str, float] = {
-    "résultat · match": 0.03, "handicaps et écarts · match": 0.05, "buts · match": 0.20,
-    "résultat · 1re mi-temps": 0.10, "buts · 1re mi-temps": 0.15, "scores et combinés · match": 0.10,
-    "déroulé du match · match": 0.12, "tirs · match": 0.25,
+    "résultat · match": 0.02, "handicaps et écarts · match": 0.02, "buts · match": 0.05,
+    "résultat · 1re mi-temps": 0.05, "buts · 1re mi-temps": 0.05, "scores et combinés · match": 0.05,
+    "déroulé du match · match": 0.05, "tirs · match": 0.25,
 }
 BACKTEST = {
     "saison": "2018-2019", "championnats": ["Ligue 1", "Ligue 2", "Premier League", "Championship", "Liga",
@@ -46,11 +47,11 @@ BACKTEST = {
                                 "marché + 20 % OddsMaker": 0.6770},
     "log_loss_mi_temps": {"OddsMaker": 1.0453, "fréquences seules": 1.0750},
     "apport_des_tirs": {"1N2 sans les tirs": 1.0023, "plus/moins 2,5 sans les tirs": 0.6924},
-    "phrase": ("Saison 2018-2019, 2 735 matchs jamais vus pendant le réglage. OddsMaker fait nettement mieux que "
-               "l'ancien modèle de buts (résultat 1,000 contre 1,008 ; plus/moins 2,5 buts 0,683 contre 0,698), "
-               "surtout grâce aux tirs. Il reste moins précis que le marché sur le résultat du match (0,987) : il n'y "
-               "a donc presque pas de poids. Sur le nombre de buts, l'ajouter au marché améliore la précision : il y "
-               "a un vrai poids. Ailleurs, son poids est décidé par ses résultats réels."),
+    "phrase": ("Saison 2018-2019, 2 735 matchs jamais vus pendant le réglage : OddsMaker fait mieux que l'ancien modèle de buts "
+               "(résultat 1,000 contre 1,008 ; plus/moins 2,5 buts 0,683 contre 0,698), mais moins bien que le marché (0,987 et "
+               "0,678). Test refait en décembre 2026 sur 12 442 matchs, d'août 2024 à décembre 2026 : ajouté au marché, il "
+               "n'améliore ni le résultat ni le nombre de buts. Son poids face à Pinnacle est donc de 2 à 5 %, et ne montera "
+               "que si ses résultats réels le justifient sur beaucoup de matchs."),
 }
 TUNE_EVERY_DAYS = 7
 TUNE_BUDGET_S = 240     # le réglage hebdomadaire ne doit pas retarder les relevés de cotes de plus de 4 min
