@@ -1,8 +1,8 @@
 """Le juste prix en temps réel : la bourse Smarkets, relue à chaque passage, réunie avec Pinnacle.
 
 Pourquoi (tests du 20 décembre 2026, `claude/valuebet-modele-ideal.md`) :
-- Sur 7 332 matchs passés, le prix d'une bourse (Betfair) est aussi précis que celui de Pinnacle, et la moyenne des deux fait au
-  moins aussi bien (log loss 0,9888 partout). Pinnacle était lu 3 ou 4 fois par jour (quota), la bourse l'est tous les quarts d'heure.
+- Sur 7 332 matchs passés, le prix d'une bourse (Betfair) est aussi précis que celui de Pinnacle (log loss 0,9892 et 0,9888), et la
+  moyenne des deux vaut le meilleur des deux. Pinnacle était lu 3 ou 4 fois par jour (quota), la bourse l'est tous les quarts d'heure.
 - Ajouter nos statistiques au marché n'améliore rien de mesurable : ce que rapporte un pari suit son prix. Le bon levier est donc de
   comparer chaque cote au juste prix DU MOMENT, et de relire les bookmakers dès que ce prix bouge.
 
@@ -174,8 +174,14 @@ def _save(con, eid: str, p: dict, at: str) -> None:
         con.execute("INSERT OR REPLACE INTO c_bourse_h VALUES(?,?,?,?,?,?)", (eid, at, *vals))
 
 
+def solid(p: dict) -> bool:
+    """1N2 assez échangé pour servir de juste prix (écart acheteur / vendeur de `THIN` au plus)."""
+    return all(k in p and p[k][1] <= THIN for k in RES)
+
+
 def load(con, now: datetime | None = None, event: str | None = None, before: str | None = None) -> dict[str, Book]:
-    """{match: relevé}. `now` : relevés de moins de `USE_H`. `event` et `before` : dernier relevé d'un match avant son coup d'envoi."""
+    """{match: relevé}, matchs assez échangés seulement. `now` : relevés de moins de `USE_H`. `event` et `before` : dernier relevé
+    d'un match avant son coup d'envoi."""
     prepare(con)
     hist = defaultdict(list)
     for r in db.rows(con, "SELECT * FROM c_bourse_h" + (" WHERE event=?" if event else "") + " ORDER BY at", (event,) if event else ()):
@@ -184,16 +190,18 @@ def load(con, now: datetime | None = None, event: str | None = None, before: str
     for r in db.rows(con, "SELECT event, p, at FROM c_bourse WHERE p IS NOT NULL" + (" AND event=?" if event else ""), (event,) if event else ()):
         if (now is not None and r["at"] < (now - timedelta(hours=USE_H)).isoformat()) or (before is not None and r["at"] > before):
             continue
-        out[r["event"]] = Book(r["at"], {tuple(x[:4]): (x[4], x[5]) for x in json.loads(r["p"])}, hist[r["event"]])
+        p = {tuple(x[:4]): (x[4], x[5]) for x in json.loads(r["p"])}
+        if solid(p):
+            out[r["event"]] = Book(r["at"], p, hist[r["event"]])
     return out
 
 
 # ------------------------------------------------------------------ 2. prix de référence
 def trusted(eid: str, bk: Book, nv: dict) -> bool:
     """1N2 assez échangé, et proche de celui des bookmakers (sinon : match mal rapproché)."""
+    if not solid(bk.p):
+        return False
     for k in RES:
-        if k not in bk.p or bk.p[k][1] > THIN:
-            return False
         ours = [x for b, x in nv.get((eid, *k), {}).items() if b in TARGETS or b == SHARP]
         if ours and abs(bk.p[k][0] - sum(ours) / len(ours)) > WRONG:
             return False
@@ -218,7 +226,8 @@ def blend(quotes: list[Quote], exchange: dict[str, Book]) -> list[Quote]:
             pin[q.event][q.sel[1:]] = nv[q.sel][SHARP]
             pin_at[q.event] = min(pin_at.get(q.event, "9"), q.fetched_at)
     here = {q.event for q in quotes}
-    use = {eid: bk for eid, bk in exchange.items() if eid in here and trusted(eid, bk, nv)}
+    # bourse en panne depuis plus d'une heure et Pinnacle relu entre-temps : Pinnacle seul
+    use = {eid: bk for eid, bk in exchange.items() if eid in here and pin_at.get(eid, "") <= _plus(bk.at, 60) and trusted(eid, bk, nv)}
     out = [q for q in quotes if q.book != SHARP or q.event not in use]
     for eid, bk in use.items():
         d = bk.drift(pin_at[eid]) if eid in pin_at else None
