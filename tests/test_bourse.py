@@ -108,6 +108,7 @@ def test_refresh_reads_prices_once_a_pass_and_keeps_a_short_history(tmp_path):
         assert rep["appels"] == 1 and "quotes" in web2.paths[0]
     bk = bourse.load(con, NOW + timedelta(minutes=30))["e"]
     assert len(bk.hist) == 2 and bk.drift(iso()) == pytest.approx(0.03) and bk.drift(iso(0.5)) == 0 and bk.drift(iso(-5)) is None
+    assert bk.drift(iso(0.4)) == pytest.approx(0.03) and bk.drift(iso(-0.2)) == pytest.approx(0.03)      # bougé 6 minutes après la lecture : vu
 
 
 def test_a_refusal_pauses_the_exchange_and_a_rate_limit_is_respected(tmp_path):

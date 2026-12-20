@@ -61,10 +61,14 @@ class Book:
         return tuple(self.p.get(k, (None,))[0] for k in KEYS)
 
     def drift(self, since: str) -> float | None:
-        """Plus grand mouvement du marché depuis cette date (points de chance), ou None si l'historique ne remonte pas si loin."""
-        i = bisect_right([h[0] for h in self.hist], _plus(since, 10)) - 1
+        """Plus grand mouvement du marché depuis cette date (points de chance), ou None si l'historique ne remonte pas si loin.
+        Point de départ : le relevé qui précède cette date (la bourse est lue juste avant les bookmakers), jamais un plus récent, qui
+        cacherait un mouvement survenu dans les minutes suivantes."""
+        i = bisect_right([h[0] for h in self.hist], since) - 1
         if i < 0:
-            return None
+            if not self.hist or self.hist[0][0] > _plus(since, 20):
+                return None
+            i = 0
         gaps = [abs(a - b) for a, b in zip(self.now(), self.hist[i][1]) if a is not None and b is not None]
         return max(gaps) if gaps else None
 
