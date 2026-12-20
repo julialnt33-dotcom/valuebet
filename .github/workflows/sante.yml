@@ -35,4 +35,4 @@ jobs:
           PULSESCORE_KEY: ${{ secrets.PULSESCORE_KEY }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           FOOTBALL_DATA_KEY: ${{ secrets.FOOTBALL_DATA_KEY }}
-        run: python -m valuebet.sonde10 2>&1 | grep -v "Warning\|warnings.warn"
+        run: python -m valuebet.sonde7 2>&1 | grep -v "Warning\|warnings.warn"
