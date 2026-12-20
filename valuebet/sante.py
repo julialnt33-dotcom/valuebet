@@ -289,13 +289,13 @@ def today(con, now: datetime) -> list[str]:
     import time
     t0 = time.time()
     cb = combines.daily(om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
-                        sharp_ref, om_imps, all_mps, now)
+                        om_imps, all_mps, now)
     combos, mm, info = cb["combines"], cb["mymatch"], cb["combines_info"]
     combo_lines = [f"combinés ({time.time() - t0:.1f} s) : {len(combos)} ; horizon {info}",
                    *(f"  {c['book']} : {len(c['legs'])} sélections sur {len({l['event'] for l in c['legs']})} matchs, cote {c['odds']}, chance {c['prob']:.2f}, "
                      f"avantage prudent {c['value_low']:+.2f}, mise {c['stake_pct']:.4f}, cotes vieilles de {[_age(now, l['fetched_at']) for l in c['legs']]}, "
                      f"aussi chez {[a['book'] for a in c['also']]}{' (grosse cote)' if c['big'] else ''}" for c in combos),
-                   f"My Match : {len(mm)}, dont {sum(1 for x in mm if x.get('from_stats'))} faits avec des paris sûrs, "
+                   f"My Match : {len(mm)}, dont {sum(1 for x in mm if x.get('from_price'))} faits avec des paris bien payés, "
                    f"{sum(1 for x in mm if x.get('offer'))} vendus par un bookmaker",
                    *(f"  {x.get('book', '-')} : {len(x['legs']) if x.get('legs') else 2} paris, types {[l['market'] for l in x.get('legs') or []]}, chance {x['prob']:.2f}, "
                      f"cote juste {x['fair']}, à jouer dès {x['min_odds']}, cotes séparées {x.get('singles')}, lien {x['lift']}" for x in mm)]

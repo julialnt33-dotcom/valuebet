@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, bourse, combines, joueurs, membres, prix, proches, resume, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, bourse, cloture, combines, joueurs, membres, prix, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import CUPS, LEAGUES, settings
 from .sources import betclic_full, boost_pages, direct, winamax_full
@@ -959,6 +959,65 @@ def quick_boosts(out: Path, live: dict) -> bool:
         con.close()
 
 
+QUICK_MIN, QUICK_S = 120, 180        # veille d'avant-match : matchs à moins de 2 h, bourse relue toutes les 3 minutes
+
+
+def playable(res: dict) -> list:
+    """Les paris de « À jouer » : mise suffisante, résultat vérifiable, hors cotes boostées (onglet Cotes boostées)."""
+    return [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
+            and learning.verifiable(b.market, b.period, b.league) and not getattr(b, "boost", False)]
+
+
+def quick_market(out: Path) -> bool:
+    """Entre deux passages, pour les matchs à moins de 2 h : la bourse est relue, et si le marché vient de bouger (composition,
+    blessure), les pages d'Unibet et de Winamax aussi. C'est là qu'un bookmaker en retard paie trop, quelques minutes seulement :
+    un nouveau pari à jouer est notifié tout de suite. Vrai si la page est à republier."""
+    if not LIVE or not _on("BOURSE") or not (out / "data.json").exists():
+        return False
+    now = utcnow()
+    soon = {k: e for k, e in LIVE["events"].items() if now + timedelta(minutes=4) < e["start"] <= now + timedelta(minutes=QUICK_MIN)}
+    if not soon:
+        return False
+    settings.db_path = str(out / "state.db")
+    con = db.connect()
+    try:
+        if not bourse.refresh(con, soon, now, only=set(soon)).get("matchs"):
+            return False
+        idx = load_index(con)
+        idx.events = {k: e for k, e in idx.events.items() if k in soon}
+        market = Market(con, idx, now)
+        if not market.moved:
+            return False
+        read = fetch_unibet_full(con, idx, now, market).get("matchs lus", 0)
+        rep = fetch_winamax_full(con, idx, now, market)
+        read += rep.get("matchs lus", 0) + rep.get("matchs cotés (page football)", 0)
+        log.info("Marché en mouvement sur %d match(s) proche(s), %d page(s) relue(s)", len(market.moved), read)
+        if not read:
+            return False
+        res = compute(con, idx, learning.Learner(db.kv_get(con, "c_learning")))
+        _, _, quotes, imps = res["_om"]
+        LIVE["quotes"] = [q for q in LIVE["quotes"] if q.event not in soon] + quotes
+        LIVE["imps"] = {**LIVE["imps"], **imps}
+        play = playable(res)
+        learning.record(con, res["stats"] + res["errors"], play, now)
+        sent = record_picks(con, play)
+        data = json.loads((out / "data.json").read_text())
+        old = [b for b in data.get("play", []) if b.get("event") in soon]
+        new = [b.to_dict() for b in play]
+        key = lambda L: {(b["event"], b["label"], b["book"], b["odds"]) for b in L}
+        if key(old) == key(new) and not sent:
+            return False
+        data.update(play=([b for b in data.get("play", []) if b.get("event") not in soon] + new)[:15], generated_at=utcnow().isoformat() + "Z",
+                    notifs=recent_notifs(con, utcnow()))
+        tmp = out / "data.json.tmp"
+        tmp.write_text(json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":")))
+        tmp.replace(out / "data.json")
+        return True
+    finally:
+        con.commit()
+        con.close()
+
+
 def leagues_to_resync(idx: EventIndex, moved: dict[str, str]) -> set[str]:
     """Compétitions dont un match proche a vu sa cote bouger : un crédit The Odds API y est utile tout de suite."""
     end = utcnow() + timedelta(hours=DIRECT_HORIZON_H)
@@ -1038,6 +1097,9 @@ def implied_models(con, quotes: list) -> dict:
                     (ev, stamp, json.dumps(imp.params) if imp else None, imp.fit_error if imp else None))
         if imp:
             out[ev] = imp
+    for q in quotes:                      # prix de la bourse, en temps réel : plus précis qu'un relevé Pinnacle de quelques heures
+        if q.book == "ps3838" and q.err and q.event in out:
+            out[q.event].live = True
     con.execute("DELETE FROM c_implied WHERE event NOT IN (SELECT DISTINCT event FROM c_quotes)")
     con.commit()
     return out
@@ -1550,13 +1612,14 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
     out = []
     q = lambda t, sql: db.rows(con, sql + " AND start >= ? AND start < ? ORDER BY start DESC LIMIT ?",
                                (since, (now - timedelta(hours=2)).isoformat(), cap)) if t in have else []     # match terminé
-    won = {"gagné": 1, "perdu": 0, "remboursé": 0.5}
+    won, last = {"gagné": 1, "perdu": 0, "remboursé": 0.5}, cloture.table(con)
+    paid = lambda r: {"c": x} if (x := cloture.clv(last, r)) is not None else {}      # prix payé face au marché au coup d'envoi
     # demande de l'utilisateur (14 décembre) : les cotes boostées ne servent qu'à l'onglet Cotes boostées et à son verdict,
     # jamais aux résultats passés, aux gains ou pertes, aux bilans ni à l'apprentissage
     for r in q("c_picks", "SELECT * FROM c_picks WHERE COALESCE(boost, 0) = 0"):
         out.append({"t": "tenter" if r["kind"] == "tenter" else "play", "d": r["start"], "m": r["match"], "l": r["label"],
                     "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": won.get(r["result"]),
-                    **({"nv": 1} if r["result"] == "non vérifiable" else {})})
+                    **paid(r), **({"nv": 1} if r["result"] == "non vérifiable" else {})})
     # Stats : le Top du jour tel qu'il a été affiché (`c_top`, gardé depuis le 14 décembre), dans son ordre ; avant, reconstitué
     # avec les paris d'équipe passés par le Top (`c_statpicks`) et les joueurs jugés rentables ou limites (8 au plus par jour)
     base = db.kv_get(con, "joueurs_base") or {}
@@ -1587,7 +1650,7 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
             res, nv = (t["result"], t["result"] is None and bool(t["settled_at"])) if t else (None, False)
         days[r["day"]].append(({"t": "stats", "s": "joueurs" if r["of"] == "player" else "équipes", "d": r["start"], "m": r["match"],
                                 "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res,
-                                **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
+                                **(paid(r) if r["of"] != "player" else {}), **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
     old_team, old_players = defaultdict(list), defaultdict(list)     # jours d'avant le Top gardé : reconstitués
     for r in team.values():
         if r["wild"]:
@@ -1652,11 +1715,11 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "top": res.get("top", []), "liste": res.get("liste", {}), "liste_bilan": prix.bilan(con), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
-            "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
+            "freebets": res.get("freebets", []), "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
             "joueurs": res.get("joueurs", []), "joueurs_bilan": joueurs.summary(con), "joueurs_cle": bool((os.environ.get("FOOTBALL_DATA_KEY") or "").strip()),
             "summary": summary(con), "resultats": results(con, utcnow()), "passes": past_bets(con, utcnow()), "passes_combines": combines.past(con, utcnow()), "learning": learn or {}, "min_stake": PLAY_MIN_STAKE,
             "push": {"key": vapid_pub, "topic": push.topic(vapid_pub), "devices": push.count(con)} if vapid_pub else None,
-            "attribution": "Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
+            "attribution": "Juste prix : bourse Smarkets et Pinnacle · Cotes : PulseScore, The Odds API, pages publiques Unibet et Winamax · Cotes boostées : Winamax, Unibet, Coteur.com · Résultats : football-data.co.uk · Joueurs : Fantasy Premier League, football-data.org",
             "oddsmaker": {"cotes": om_pub or [], "bilan": db.kv_get(con, "om_learn") or {},
                           "version": db.kv_get(con, "om_version"), "réglage": om.config(con).to_dict(),
                           "historique": (db.kv_get(con, "om_cfg_hist") or [])[-6:],
@@ -1840,6 +1903,10 @@ def run(out: Path, live: dict | None = None) -> dict:
     except Exception:
         log.exception("Réexamen des paris non vérifiables en échec")
     learning.close(con, utcnow())
+    try:
+        status["étapes"]["prix de clôture gardés"] = cloture.run(con, utcnow())
+    except Exception:
+        log.exception("Prix de clôture en échec")
     pending = {r["event"] for r in db.rows(
         con, "SELECT event FROM c_track WHERE settled_at IS NULL AND start < ? UNION SELECT event FROM c_picks"
              " WHERE result IS NULL AND start < ? UNION SELECT event FROM c_statpicks WHERE settled_at IS NULL AND start < ?",
@@ -1905,9 +1972,9 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["statpicks"], stat_mps = [], om_mps
     # outil « Évaluer une cote boostée » (grilles de scores, buteurs) et fiches statistiques des équipes
     all_mps = res.pop("_mps", {})
-    try:            # onglet « Combinés » : combinés et My Match de paris Stats sûrs, sur les 3 prochains jours de match
+    try:            # onglet « Combinés » : combinés et My Match aux sélections les mieux payées, sur les 3 prochains jours de match
         res.update(combines.daily(om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
-                                  sharp_ref, om_imps, all_mps, utcnow()))
+                                  om_imps, all_mps, utcnow()))
         combines.record(con, res["combines"], utcnow())
         status["étapes"]["combinés"] = len(res["combines"])
         status["étapes"]["My Match"] = len(res["mymatch"])
@@ -1944,9 +2011,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         log.exception("Fiches équipes en échec")
         res["teams"] = {}
     res["small"] = [b for b in res["play"] if b.stake_pct < PLAY_MIN_STAKE]
-    res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
-                   and learning.verifiable(b.market, b.period, b.league)
-                   and not getattr(b, "boost", False)]      # une cote boostée n'est pas un pari « À jouer » (onglet Cotes boostées)
+    res["play"] = playable(res)
     # onglet Stats : la liste du jour, au meilleur prix, figée à 9 h (`prix`)
     try:
         res["top"], res["liste"] = prix.daily(con, om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
@@ -1956,6 +2021,11 @@ def run(out: Path, live: dict | None = None) -> dict:
     except Exception:
         log.exception("Liste du jour en échec")
         res.setdefault("top", []), res.setdefault("liste", {})
+    try:            # où jouer un freebet, bookmaker par bookmaker (onglet Cotes boostées)
+        res["freebets"] = prix.freebets(om_quotes, om_events, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS), om_imps, utcnow())
+    except Exception:
+        log.exception("Freebets en échec")
+        res["freebets"] = []
     seen_info, n_pick = (res["liste"] or {}).pop("info", {}), Counter(c["event"] for c in res["top"])
     res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(), "n": n_pick[k],
                             **(seen_info.get(k) or {"ref": None, "best": None})}

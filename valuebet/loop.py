@@ -81,10 +81,11 @@ def push_live(site: Path, token: str, repo: str) -> bool:
 
 
 def watch(eye, out: Path, until: float, extra: list) -> None:
-    """Jusqu'au prochain passage : suit les cotes boostées en direct. La notification part aussitôt ; le site n'est republié
-    que si « À jouer » change, 5 fois par heure au plus (GitHub Pages demande de rester sous 10 publications par heure)."""
+    """Jusqu'au prochain passage : suit les cotes boostées en direct, et le marché des matchs à moins de 2 h. La notification part
+    aussitôt ; le site n'est republié que si « À jouer » change, 5 fois par heure au plus (GitHub Pages demande de rester sous
+    10 publications par heure)."""
     from . import cloud
-    todo = False
+    todo, market_at = False, time.time() + cloud.QUICK_S
     while (left := until - time.time()) > 0:
         try:
             eye.look()
@@ -96,6 +97,12 @@ def watch(eye, out: Path, until: float, extra: list) -> None:
         except Exception:
             log.exception("Veille des cotes boostées en échec, on continue")
             time.sleep(min(30, max(0, until - time.time())))
+        if time.time() >= market_at:
+            market_at = time.time() + cloud.QUICK_S
+            try:
+                todo |= cloud.quick_market(out)
+            except Exception:
+                log.exception("Veille du marché en échec, on continue")
         extra[:] = [t for t in extra if t > time.time() - 3600]
         if todo and len(extra) < 5:
             publish(out)
