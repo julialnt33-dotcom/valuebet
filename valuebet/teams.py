@@ -49,6 +49,14 @@ ALIASES = {
     "club bruges": "club brugge", "fc bruges": "club brugge", "la gantoise": "gent", "kaa gand": "gent", "gand": "gent",
     "standard liege": "standard", "union saint gilloise": "st gilloise", "royale union saint gilloise": "st gilloise",
     "celtic glasgow": "celtic", "glasgow rangers": "rangers", "paok salonique": "paok", "aek athenes": "aek",
+    # vérifiés le 20 décembre 2026 sur les pages d'Unibet, la bourse Smarkets et les fichiers football-data.co.uk
+    "queens park r": "qpr", "queens park rangers": "qpr", "wolverhampton": "wolves", "sheff utd": "sheffield united",
+    "fortunasittard": "for sittard", "fortuna sittard": "for sittard", "spar rotterdam": "sparta rotterdam", "exce rotterdam": "excelsior",
+    "excelsior rotterdam": "excelsior", "nec": "nijmegen", "nec nimegue": "nijmegen", "nec nijmegen": "nijmegen", "ado den haag": "den haag",
+    "sporting": "sp lisbon", "sporting lisbon": "sp lisbon", "louvain": "oud heverlee leuven", "oh louvain": "oud heverlee leuven", "oh leuven": "oud heverlee leuven",
+    "st trond": "st truiden", "saint trond": "st truiden", "sint truidense": "st truiden", "sint truiden": "st truiden", "rc genk": "genk", "krc genk": "genk",
+    "hellas verone": "verona", "verone": "verona", "padoue": "padova", "modene": "modena", "modena fc 2018": "modena", "palerme": "palermo",
+    "aris salonique": "aris", "aris thessaloniki": "aris", "celta fortuna": "celta b", "rc celta fortuna": "celta b",
     "aek athens": "aek", "paok thessaloniki": "paok", "paok salonika": "paok", "olympiacos": "olympiakos", "olympiacos piraeus": "olympiakos",
     "olympiakos le piree": "olympiakos", "olympiakos piree": "olympiakos", "panathinaikos athenes": "panathinaikos",
 }
@@ -86,9 +94,9 @@ def match_team(name: str, candidates: list[str], cutoff: float = 0.78) -> str | 
 def same_team(a: str, b: str) -> bool:
     """Deux noms désignent-ils la même équipe ? (sources différentes, langues différentes)"""
     na, nb = normalize(a), normalize(b)
+    na, nb = ALIASES.get(na, na), ALIASES.get(nb, nb)
     if (set(na.split()) & _RESERVE) != (set(nb.split()) & _RESERVE):
         return False            # « Real Sociedad B » ou « Celta Fortuna » ne sont pas l'équipe première
-    na, nb = ALIASES.get(na, na), ALIASES.get(nb, nb)
     if na == nb or _core(na) == _core(nb):
         return True
     ca, cb = _core(na), _core(nb)
