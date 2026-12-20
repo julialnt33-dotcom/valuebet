@@ -467,6 +467,9 @@ def fetch_direct(con, mins: dict[str, float], token: str = "") -> tuple[dict, di
                 except Exception as e:
                     log.warning("Unibet %s : %s", lg, type(e).__name__)
                     rep["unibet-fr"] = f"erreur {type(e).__name__}"
+                    if lg not in mins:          # page retirée pendant la trêve (404) : nouvel essai dans 12 h, pas à chaque passage
+                        db.kv_set(con, f"c_last:direct-unibet-fr:{lg}", utcnow().isoformat())
+                        db.kv_set(con, f"ub_kick:{lg}", [])
                     continue
                 db.kv_set(con, f"c_last:direct-unibet-fr:{lg}", utcnow().isoformat())
                 out[("unibet-fr", lg)] = evs
