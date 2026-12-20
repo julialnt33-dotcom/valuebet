@@ -277,9 +277,14 @@ def today(con, now: datetime) -> list[str]:
     sp = stats_picks.picks(om_quotes, day_events, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
                            now, sharp_ref)
     pl, _ = joueurs.run(con, om_quotes, day_events, om_imps, all_mps, now)
-    top = stats_picks.top(sp, pl)
+    from valuebet import prix
+    top, liste = prix.daily(con, om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS), om_imps, pl, now)
+    best = sorted((v["best"] for v in liste["info"].values() if v["best"]), reverse=True)
+    demain = {k: e for k, e in om_events.items() if e["start"] < now + timedelta(hours=40)}
+    proches_, vus = prix.candidates(om_quotes, demain, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS), om_imps, now)
+    essai = prix.choose(proches_, [], stat_mps, 99)
     play = [b for b in res["play"] if b.stake_pct >= cloud.PLAY_MIN_STAKE]
-    tries, _ = cloud.tries(con, top, {(b.event, b.label) for b in play}, now)
+    tries, _ = cloud.tries(con, [dict(c, of="team") for c in sp if not c.get("wild")], {(b.event, b.label) for b in play}, now)
     from valuebet import combines
     import time
     t0 = time.time()
@@ -295,9 +300,12 @@ def today(con, now: datetime) -> list[str]:
                    *(f"  {x.get('book', '-')} : {len(x['legs']) if x.get('legs') else 2} paris, types {[l['market'] for l in x.get('legs') or []]}, chance {x['prob']:.2f}, "
                      f"cote juste {x['fair']}, à jouer dès {x['min_odds']}, cotes séparées {x.get('singles')}, lien {x['lift']}" for x in mm)]
     return [f"jour de match {jour} : {len(day_events)} matchs {dict(Counter(e['league'] for e in day_events.values()))}",
-            f"Stats, top du jour : {len(top)} paris dont {sum(c['solid'] for c in top)} sûrs, "
-            f"types {dict(Counter(c['type'].split(' · ')[0] for c in top))}, sur {len({c['event'] for c in top})} matchs",
-            f"détail des types : {dict(Counter(c['type'].split(' · ')[0] + ' / ' + str(c.get('market')) for c in top))}",
+            f"Stats, liste figée : {len(top)} paris {dict(Counter(c['added'] for c in top))}, dont {sum(c['solid'] for c in top)} au-dessus du juste prix, "
+            f"sur {len({c['event'] for c in top})} matchs ; ouverte {liste['ouverte']} à {liste['heure']}, matchs restants {liste['matchs']}, meilleurs retours {best[:6]}",
+            f"Stats, bilan de la liste figée : {prix.bilan(con)}",
+            f"Stats, essai sur les 40 prochaines heures : {len(demain)} matchs, référence {dict(Counter(v['ref'] for v in vus.values()))}, "
+            f"{len(proches_)} paris au bon prix, {len(essai)} retenus, types {dict(Counter(c['type'].split(' · ')[0] for c in essai))}, "
+            f"références {dict(Counter(c['ref'] for c in essai))}, retours {[c['ret'] for c in essai]}, cotes {[c['odds'] for c in essai]}",
             f"joueurs : {dict(Counter(p['verdict'] for p in pl))}",
             f"À jouer : {len(play)} | À tenter : {len(tries)} | cotes boostées en cours : {len(res.get('boosts') or [])}", *combo_lines]
 
