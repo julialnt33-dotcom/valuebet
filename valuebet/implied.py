@@ -82,6 +82,7 @@ class Implied:
     fit_error: float
     n_targets: int
     params: tuple = ()
+    live: bool = False       # tirée du prix de la bourse en temps réel (`bourse`)
 
     def matrix(self, period: str) -> np.ndarray | None:
         return {"FULL_TIME": self.ft, "FIRST_HALF": self.fh, "SECOND_HALF": self.sh}.get(period)

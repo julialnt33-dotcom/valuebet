@@ -30,8 +30,13 @@ log = logging.getLogger("valuebet.boosts")
 NAMES = {"betclic": "Betclic", "winamax": "Winamax", "unibet-fr": "Unibet"}
 HORIZON_D = 4
 CAP, KELLY, MIN_EDGE, MAX_EDGE, MAX_EDGE_OLD, MIN_STAKE = 0.025, 0.25, 0.02, 0.35, 1.0, 0.002
-SIGMA = {"Pinnacle": 0.10, "OddsMaker": 0.20, "Elo": 0.25, "modèle de buts": 0.25}     # comme l'outil manuel de l'onglet
-W_STATS = {"OddsMaker": 0.25, "Elo": 0.10}         # poids de nos statistiques face à Pinnacle (qui compte pour 1)
+# incertitude selon la référence, comme dans l'outil manuel de l'onglet. « marché » : bourse Smarkets et Pinnacle en temps réel. Le
+# 20 décembre 2026, la grille des scores y reproduisait les prix cotés à un demi-point près.
+SIGMA = {"marché": 0.06, "Pinnacle": 0.10, "OddsMaker": 0.20, "Elo": 0.25, "modèle de buts": 0.25}
+MARKET = ("marché", "Pinnacle")
+# poids de nos statistiques face au marché (qui compte pour 1). Ramené de 0,25 à 0,05 le 20 décembre 2026 : sur 12 442 matchs, les
+# ajouter au marché n'améliore rien de mesurable
+W_STATS = {"OddsMaker": 0.05, "Elo": 0.03}
 RESULT = {"res", "nodraw", "dc", "mrg"}            # seules conditions où le modèle Elo a été validé
 LEAGUE_WORDS = {
     # les noms les plus précis d'abord : « 2. bundesliga » avant « bundesliga », « bundesliga » et « laliga 2 » avant « liga »
@@ -493,7 +498,7 @@ def price(legs: list[dict], imps: dict, mps: dict, quotes: dict) -> dict | None:
         conds, eid = leg["conds"], leg["event"]
         quote = lambda m, k, e=eid: quotes.get((e, m, k))
         imp, mg = imps.get(eid), model_grid(mps.get(eid))
-        ref = ("Pinnacle", {"ft": np.asarray(imp.ft), "fh": np.asarray(imp.fh), "sh": np.asarray(imp.sh)}) \
+        ref = ("marché" if getattr(imp, "live", False) else "Pinnacle", {"ft": np.asarray(imp.ft), "fh": np.asarray(imp.fh), "sh": np.asarray(imp.sh)}) \
             if imp is not None and getattr(imp, "ft", None) is not None else mg
         if ref is None:
             return None
@@ -502,15 +507,15 @@ def price(legs: list[dict], imps: dict, mps: dict, quotes: dict) -> dict | None:
             return None
         src, ps, w = ref[0], None, 0.0
         player = any(c["t"] in ("pl", "pq", "por", "mine", "kpl") for c in conds)
-        if src != "Pinnacle":
+        if src not in MARKET:
             ps = p
         elif mg and mg[0] in W_STATS and not player and (mg[0] != "Elo" or getattr(mps[eid], "elo_ok", True)):
             ps = leg_prob(conds, mg[1], quote)          # deuxième avis : affiché, et pesé seulement là où il a été validé
             w = W_STATS[mg[0]] if mg[0] != "Elo" or all(c["t"] in RESULT for c in conds) else 0.0
             kinds.add(mg[0] if w else mg[0] + ", pour information")
-        if ps and (w or src != "Pinnacle"):
+        if ps and (w or src not in MARKET):
             mix = _sig((_logit(p) + w * _logit(ps)) / (1 + w))
-            gap = min(0.15, 0.25 * abs(_logit(p) - _logit(ps)))
+            gap = min(0.15, (0.05 if src in MARKET else 0.25) * abs(_logit(p) - _logit(ps)))
         else:
             mix, gap = p, 0.0
         stats = None if stats is None or not ps else stats * ps

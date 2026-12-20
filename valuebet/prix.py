@@ -61,9 +61,12 @@ def _hours(a: str, b: str) -> float:
     return abs((datetime.fromisoformat(a) - datetime.fromisoformat(b)).total_seconds()) / 3600
 
 
-def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None, now: datetime) -> tuple[list[dict], dict]:
-    """Chaque pari des matchs `events` au-dessus de FLOOR, à sa meilleure cote, et ce qu'on sait de chaque match :
+def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None, now: datetime, floor: float | None = None,
+               odds: tuple[float, float] = (MIN_ODDS, MAX_ODDS), per_book: bool = False, age_h: float = BOOK_AGE_H) -> tuple[list[dict], dict]:
+    """Chaque pari des matchs `events` au-dessus de `floor` (FLOOR par défaut), à sa meilleure cote (ou à celle de chaque bookmaker si
+    `per_book` : combinés et freebets se jouent chez un seul), et ce qu'on sait de chaque match :
     {match: {"ref": source du juste prix ou None, "best": meilleur retour attendu trouvé}}."""
+    floor = FLOOR if floor is None else floor
     quotes = [q for q in quotes if q.event in events]
     nv = no_vig(quotes)
     by_sel = defaultdict(dict)
@@ -100,58 +103,85 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
         typ = group(market, period)
         if typ.split(" · ")[0] in stats_picks.EXCLUDED:
             continue
-        ours = [q for b, q in books.items() if b in TARGETS and _hours(q.fetched_at, now.isoformat()) <= BOOK_AGE_H
+        ours = [q for b, q in books.items() if b in TARGETS and _hours(q.fetched_at, now.isoformat()) <= age_h
                 and abs(math.log(bias.get((b, market, period, _oclass(outcome)), 1.0))) <= math.log(BIAS_MAX)]
         if not ours:
             continue
-        q = max(ours, key=lambda x: x.odds)
         mp = mps.get(eid)
         pm = mp.prob(market, period, line, outcome, e["home"], e["away"]) if mp is not None and getattr(mp, "elo_ok", True) else None
         w = 0.05
         if pm is not None and not hasattr(mp, "elo") and applier is not None:
             pm, w_ = applier.adjust(market, period, pm)
             w = w_ if w_ is not None else w
-        # 1. juste prix : Pinnacle (assez récent par rapport à la cote), sinon les bookmakers entre eux
-        p, ref, gap, doubt = None, None, 0.0, 0.0
-        if eid in sharp_at:
-            direct = nv.get(sel, {}).get(SHARP)
-            t = books[SHARP].fetched_at if direct is not None else main_at.get((eid, period)) if market in ("DOUBLE_CHANCE", "DRAW_NO_BET") else None
-            gap = _hours(q.fetched_at, t or sharp_at[eid])
-            if gap <= PIN_GAP_H and (q.still or gap <= NEAR_H or move.get((eid, q.book), 1.0) <= MOVED):
-                p = direct if direct is not None else implied.derived((imps or {}).get(eid), sharp[eid], market, period, line, outcome)
-                live = eid in wide                        # prix de la bourse (`bourse.blend`), avec sa propre imprécision
-                ref = ("bourse" if live else "Pinnacle") if direct is not None else "bourse reconstituée" if live else "Pinnacle reconstitué"
-                doubt = books[SHARP].err if direct is not None else wide.get((eid, period), 0.0)
-        pin = p
-        if p is None:
-            near = [nv[sel][b] for b, x in books.items() if b in TARGETS and b in nv.get(sel, {}) and _hours(x.fetched_at, q.fetched_at) <= SAME_TIME_H]
-            if len(near) < 2 or pm is None or eid in far:
+        for q in ours if per_book else [max(ours, key=lambda x: x.odds)]:
+            # 1. juste prix : Pinnacle (assez récent par rapport à la cote), sinon les bookmakers entre eux
+            p, ref, gap, doubt = None, None, 0.0, 0.0
+            if eid in sharp_at:
+                direct = nv.get(sel, {}).get(SHARP)
+                t = books[SHARP].fetched_at if direct is not None else main_at.get((eid, period)) if market in ("DOUBLE_CHANCE", "DRAW_NO_BET") else None
+                gap = _hours(q.fetched_at, t or sharp_at[eid])
+                if gap <= max(PIN_GAP_H, age_h) and (q.still or gap <= NEAR_H or move.get((eid, q.book), 1.0) <= MOVED):
+                    p = direct if direct is not None else implied.derived((imps or {}).get(eid), sharp[eid], market, period, line, outcome)
+                    live = eid in wide                        # prix de la bourse (`bourse.blend`), avec sa propre imprécision
+                    # double chance et remboursé si nul : simple calcul à partir du 1N2, aussi précis que lui
+                    exact = direct is not None or (market in ("DOUBLE_CHANCE", "DRAW_NO_BET") and ("MATCH_RESULT", period, "", "HOME") in sharp[eid])
+                    ref = ("bourse" if live else "Pinnacle") if exact else "bourse reconstituée" if live else "Pinnacle reconstitué"
+                    doubt = books[SHARP].err if direct is not None else wide.get((eid, period), wide.get((eid, "FULL_TIME"), 0.0))
+            pin = p
+            if p is None:
+                near = [nv[sel][b] for b, x in books.items() if b in TARGETS and b in nv.get(sel, {}) and _hours(x.fetched_at, q.fetched_at) <= SAME_TIME_H]
+                if len(near) < 2 or pm is None or eid in far:
+                    continue
+                p, ref, gap, doubt = sum(near) / len(near), "bookmakers", 0.0, 0.0
+            if not 0 < p < 1:
                 continue
-            p, ref, gap, doubt = sum(near) / len(near), "bookmakers", 0.0, 0.0
-        if not 0 < p < 1:
-            continue
-        info[eid]["ref"] = ("bourse" if eid in wide else "Pinnacle") if pin is not None else info[eid]["ref"] or "bookmakers"
-        if not MIN_ODDS <= q.odds <= MAX_ODDS:
-            continue
-        # 2. chance retenue, puis retour attendu une fois retirée l'imprécision de la référence
-        prob = _sig((1 - w) * _logit(p) + w * _logit(pm)) if pm is not None else p
-        low = prob - ERR[ref] - doubt - min(ERR_AGE_MAX, ERR_PER_H * gap)
-        back = q.odds * low
-        if ref == "bookmakers" and q.odds * pm < 1:           # sans Pinnacle, il faut aussi l'accord de nos statistiques
-            continue
-        if back > TOO_GOOD:
-            continue
-        if info[eid]["best"] is None or back > info[eid]["best"]:
-            info[eid]["best"] = round(back, 4)
-        if back < FLOOR:
-            continue
-        out.append({"of": "team", "event": eid, "match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
-                    "market": market, "period": period, "line": line, "outcome": outcome, "label": q.label, "book": q.book, "book_name": TARGETS[q.book],
-                    "odds": q.odds, "prob": round(prob, 4), "prob_low": round(low, 4), "fair_odds": round(1 / prob, 2), "ret": round(back, 4),
-                    "min_odds": math.ceil(FLOOR / low * 100 - 1e-9) / 100, "ref": ref, "pinnacle": round(pin, 4) if pin is not None else None,
-                    "p_stats": round(pm, 4) if pm is not None else None, "type": typ, "fetched_at": q.fetched_at,
-                    "others": {TARGETS[b]: x.odds for b, x in books.items() if b in TARGETS and b != q.book}})
+            info[eid]["ref"] = ("bourse" if eid in wide else "Pinnacle") if pin is not None else info[eid]["ref"] or "bookmakers"
+            if not odds[0] <= q.odds <= odds[1]:
+                continue
+            # 2. chance retenue, puis retour attendu une fois retirée l'imprécision de la référence
+            prob = _sig((1 - w) * _logit(p) + w * _logit(pm)) if pm is not None else p
+            low = prob - ERR[ref] - doubt - min(ERR_AGE_MAX, ERR_PER_H * gap)
+            back = q.odds * low
+            if ref == "bookmakers" and q.odds * pm < 1:           # sans Pinnacle, il faut aussi l'accord de nos statistiques
+                continue
+            if back > TOO_GOOD:
+                continue
+            if info[eid]["best"] is None or back > info[eid]["best"]:
+                info[eid]["best"] = round(back, 4)
+            if back < floor:
+                continue
+            out.append({"of": "team", "event": eid, "match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
+                        "market": market, "period": period, "line": line, "outcome": outcome, "label": q.label, "book": q.book, "book_name": TARGETS[q.book],
+                        "odds": q.odds, "prob": round(prob, 4), "prob_low": round(low, 4), "fair_odds": round(1 / prob, 2), "ret": round(back, 4),
+                        "min_odds": math.ceil(floor / low * 100 - 1e-9) / 100, "ref": ref, "pinnacle": round(pin, 4) if pin is not None else None,
+                        "p_stats": round(pm, 4) if pm is not None else None, "type": typ, "fetched_at": q.fetched_at,
+                        "others": {TARGETS[b]: x.odds for b, x in books.items() if b in TARGETS and b != q.book}})
     return out, info
+
+
+# ------------------------------------------------------------------ où jouer un freebet
+FREE_ODDS, FREE_HOURS, FREE_SHOW = (2.5, 6.0), 72, 3
+
+
+def freebets(quotes: list, events: dict, mps: dict, applier, imps: dict | None, now: datetime) -> list[dict]:
+    """Les meilleurs paris pour un freebet (mise offerte, non rendue), bookmaker par bookmaker.
+
+    Un freebet gagnant ne paie que le bénéfice : il rapporte en moyenne (cote − 1) × chance. Sur 47 000 cotes françaises de décembre
+    2026, c'est 36 % du freebet entre 1,50 et 2 de cote, et autour de 70 % sur le meilleur pari du jour entre 3 et 6. Au-delà de 6, on
+    gagne 2 ou 3 points de plus, mais une fois sur dix seulement."""
+    near = {k: e for k, e in events.items() if e["start"] <= now + timedelta(hours=FREE_HOURS)}
+    best = defaultdict(list)
+    for c in candidates(quotes, near, mps, applier, imps, now, floor=0.0, odds=FREE_ODDS, per_book=True, age_h=12)[0]:
+        best[c["book"]].append({**{k: c[k] for k in ("event", "match", "league", "start", "label", "market", "period", "line", "outcome", "book",
+                                                     "book_name", "odds", "prob", "fetched_at", "ref")}, "free": round((c["odds"] - 1) * c["prob_low"], 4)})
+    out = []
+    for book, L in best.items():
+        seen = set()
+        for c in sorted(L, key=lambda c: -c["free"]):
+            if c["event"] not in seen and len(seen) < FREE_SHOW:
+                seen.add(c["event"])
+                out.append(c)
+    return sorted(out, key=lambda c: (list(TARGETS).index(c["book"]), -c["free"]))
 
 
 # ------------------------------------------------------------------ deux paris d'un même match : proches, opposés ?

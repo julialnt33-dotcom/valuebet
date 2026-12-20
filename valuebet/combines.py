@@ -1,35 +1,28 @@
-"""Combinés du jour (onglet « Combinés », demande de l'utilisateur du 14 décembre 2026).
+"""Combinés du jour (onglet « Combinés », demande de l'utilisateur du 14 décembre 2026 ; choix par le prix depuis le 20 décembre).
 
 Ce qui rend un combiné intéressant, ou non :
-- Sur des matchs différents, la cote d'un combiné est le produit des cotes et sa chance le produit des chances. Son
-  espérance est donc le produit des espérances : une seule sélection perdante à long terme fait baisser tout le combiné,
-  et la marge du bookmaker se multiplie avec le nombre de sélections. Un combiné n'a d'intérêt que si **chaque**
-  sélection a un avantage.
-- Mesuré sur 240 paris Stats réglés (14 décembre) : les paris « sûrs » (avantage prudent suffisant) ont rapporté
-  +37 % à mise égale (69 gagnés pour 61 prévus), les « moins sûrs » ont perdu 22 %, et l'avis de Pinnacle n'a pas
-  départagé les gagnants des perdants. Les sélections viennent donc des seuls paris « sûrs » de l'onglet Stats ; Pinnacle
-  est affiché pour information.
-- Un combiné se joue chez un seul bookmaker : toutes ses sélections sont prises chez le même, à sa cote. Une sélection
-  par match (deux paris d'un même match ne sont pas indépendants : ce sont des « My Match », traités à part).
-- Classement : croissance attendue de la bankroll avec la mise de Kelly, calculée sur la chance prudente. Ce critère
-  pèse le gain espéré contre le risque de tout perdre : il préfère en général 2 ou 3 sélections, une plus grosse cote
-  ne passant devant que si son avantage grossit plus vite que son risque. Mise conseillée : 1/4 de Kelly, 1 % au plus.
+- Sur des matchs différents, la cote d'un combiné est le produit des cotes et sa chance le produit des chances. Son retour attendu
+  est donc le produit des retours : trois sélections qui rendent 87 % chacune ne rendent que 66 % ensemble.
+- Avant le 20 décembre, les sélections venaient des paris « sûrs » selon nos seules statistiques. Elles étaient prises en moyenne
+  13 % sous le juste prix du marché ; leur bon bilan (+29 € sur 23 combinés) tenait surtout à deux jours, les 19 et 20 décembre.
+  La même règle, rejouée sur 7 665 matchs passés, perd 13 % par sélection.
+- Les sélections sont donc maintenant celles que le bookmaker paie le mieux (`prix.candidates` : cote × chance du marché), une par
+  match, toutes chez le même bookmaker. Sur 15 jours de cotes de décembre, les deux meilleures du jour rendent ensemble 91 % en
+  moyenne, contre 70 à 75 % pour un combiné pris au hasard.
+- Un combiné n'est proposé que si son retour attendu reste au-dessus de COMBO_FLOOR. Au-dessus de 1, il a un vrai avantage : mise d'un
+  quart de Kelly, 1 % de bankroll au plus. En dessous, c'est un combiné pour le plaisir, au prix le plus doux du jour : petite mise.
 
-Version 2 (14 décembre 2026, soir) : un lundi à 4 matchs, aucun pari de Stats n'était « sûr » et l'onglet restait vide.
-- Horizon : les 3 prochains jours de match (dans les 7 jours), avec des cotes relevées depuis moins de 48 h. Chaque
-  sélection affiche la cote sous laquelle elle n'est plus sûre et l'âge de sa cote : à vérifier dans l'appli.
+- Horizon : les 3 prochains jours de match (dans les 7 jours). Chaque sélection affiche la cote sous laquelle elle ne vaut plus le
+  coup et l'âge de sa cote : à vérifier dans l'appli.
 - Variété : les mêmes matchs ne reviennent pas plus de 2 fois, un match pas plus de 3 fois.
 - « Aussi chez » : la cote totale du même combiné chez les autres bookmakers, quand ils ont chaque sélection.
-- My Match faits avec les paris sûrs de Stats : quand plusieurs paris sûrs tombent sur un même match (impossible en
-  combiné), leur vraie chance commune est calculée sur la grille des scores des deux mi-temps (`joint`).
 - Les bonus combinés des bookmakers (Combo Booster, Multi+, Multi Max) ne sont pas comptés : ils démarrent à 3 à
   5 sélections, sont en partie tirés au sort ou payés en paris gratuits, et leurs conditions changent.
 
-My Match (plusieurs paris sur un même match) : les bookmakers les chiffrent à la demande, leur cote n'est pas relevée.
-Pour les principaux matchs, l'outil calcule la vraie chance de quelques associations courantes (les paris liés se
-renforcent : une équipe qui gagne marque souvent plus) sur la grille des scores (Pinnacle reconstitué, sinon nos
-statistiques), et donne la cote à partir de laquelle le jouer. Quand le bookmaker vend la même association comme un
-pari ordinaire (« résultat et total », « résultat et les deux marquent »), sa vraie cote est jugée directement.
+My Match (plusieurs paris sur un même match) : les bookmakers les chiffrent à la demande, leur cote n'est pas relevée. L'outil
+calcule la vraie chance commune sur la grille des scores du marché (deux paris liés ne se multiplient pas : une équipe qui gagne
+marque souvent plus) et donne la cote à partir de laquelle le jouer. Quand le bookmaker vend la même association comme un pari
+ordinaire (« résultat et total », « résultat et les deux marquent »), sa vraie cote est jugée directement.
 """
 from __future__ import annotations
 
@@ -45,17 +38,19 @@ import numpy as np
 
 from . import db
 from .board_engine import TARGETS
-from .stats_picks import _logit, _sig, need
 
-MAX_LEGS = 6           # aucune limite demandée : au-delà, la chance devient infime et la croissance retombe toujours
+MAX_LEGS = 6           # aucune limite demandée : c'est le retour attendu (COMBO_FLOOR) qui arrête les combinés trop longs
 POOL = 12              # meilleures sélections par bookmaker essayées (12 parmi 6 sélections au plus : 2 500 combinés)
 SHOW = 6               # combinés affichés
 PER_LEG = 2            # une même sélection dans 2 combinés affichés au plus (variété)
-KELLY, MAX_STAKE = 0.25, 0.01
-BIG_ODDS = 8.0         # un combiné « grosse cote » est ajouté s'il a un avantage et n'est pas déjà dans la liste
+PER_SIZE = 3           # au plus 3 combinés du même nombre de sélections
+KELLY, MAX_STAKE, FUN_STAKE = 0.25, 0.01, 0.0025
+LEG_FLOOR, LEG_ODDS = 0.93, (1.25, 4.0)      # retour attendu minimum et cotes d'une sélection
+COMBO_FLOOR, COMBO_MIN = 0.88, 1.9           # retour attendu et cote totale minimum d'un combiné
+BIG_ODDS, BIG_FLOOR = 8.0, 0.82              # un combiné « grosse cote » est ajouté, au prix le plus doux possible
 
 MATCH_DAYS, WITHIN_DAYS = 3, 7       # horizon : les 3 prochains jours de match, dans les 7 jours
-MAX_AGE_H = 48                       # cotes des jours suivants : relevées depuis moins de 48 h (vérifiées par l'utilisateur)
+MAX_AGE_H = 24                       # cotes des jours suivants : relevées depuis moins de 24 h, marché stable depuis (`bourse.fresh`)
 SAME_SET, PER_EVENT = 2, 3           # variété : mêmes matchs 2 fois au plus, un match dans 3 combinés au plus
 
 LEAGUE_ORDER = ["soccer_uefa_champs_league", "soccer_epl", "soccer_spain_la_liga", "soccer_italy_serie_a",
@@ -92,21 +87,22 @@ def growth(p: float, odds: float) -> tuple[float, float]:
 
 def _leg(c: dict) -> dict:
     out = {k: c.get(k) for k in ("event", "match", "league", "start", "label", "market", "period", "line", "outcome", "odds",
-                                 "prob", "prob_low", "pinnacle", "type", "model", "fetched_at", "value_low")}
-    out["min_odds"] = min_odds(c["prob_low"])           # sous cette cote, la sélection n'est plus un pari sûr
+                                 "prob", "prob_low", "pinnacle", "type", "ref", "fetched_at", "ret", "min_odds")}
+    out["value_low"] = round(c["ret"] - 1, 4)
     return out
 
 
 def build(cands: list[dict], now: datetime) -> list[dict]:
-    """Les combinés les plus intéressants du jour, à partir des paris Stats de chaque bookmaker (`candidates(per_book=True)`)."""
+    """Les combinés les mieux payés, à partir des paris de chaque bookmaker au plus près de leur juste prix
+    (`prix.candidates(per_book=True)`). Classement : retour attendu, en variant les matchs et le nombre de sélections."""
     by_book = defaultdict(list)
     for c in cands:
-        if c.get("solid") and not c.get("wild") and c["book"] in TARGETS:
+        if c["book"] in TARGETS and c["ret"] >= LEG_FLOOR and LEG_ODDS[0] <= c["odds"] <= LEG_ODDS[1]:
             by_book[c["book"]].append(c)
     found = []
     for book, L in by_book.items():
         best, per_event = [], defaultdict(int)
-        for c in sorted(L, key=lambda c: -c["score"]):        # la sélection la plus intéressante d'abord ; 2 par match au plus
+        for c in sorted(L, key=lambda c: -c["ret"]):          # la mieux payée d'abord ; 2 par match au plus
             if per_event[c["event"]] < 2:
                 per_event[c["event"]] += 1
                 best.append(c)
@@ -116,30 +112,30 @@ def build(cands: list[dict], now: datetime) -> list[dict]:
             for legs in combinations(best, n):
                 if len({c["event"] for c in legs}) < n:
                     continue
-                odds = math.prod(c["odds"] for c in legs)
-                p, low = math.prod(c["prob"] for c in legs), math.prod(c["prob_low"] for c in legs)
-                g, f = growth(low, odds)
-                if g <= 0:
+                ret, odds = math.prod(c["ret"] for c in legs), math.prod(c["odds"] for c in legs)
+                if odds < COMBO_MIN or ret < (BIG_FLOOR if odds >= BIG_ODDS else COMBO_FLOOR):
                     continue
-                found.append((g, f, book, legs, odds, p, low))
-    found.sort(key=lambda x: -x[0])
+                p, low = math.prod(c["prob"] for c in legs), math.prod(c["prob_low"] for c in legs)
+                found.append((ret, *growth(low, odds), book, legs, odds, p, low))
+    found.sort(key=lambda x: (-x[1], -x[0]))                  # avantage réel d'abord (croissance de la bankroll), puis retour attendu
     out, used, seen = [], defaultdict(int), set()
-    sets, per_ev = defaultdict(int), defaultdict(int)
+    sets, per_ev, sizes = defaultdict(int), defaultdict(int), defaultdict(int)
     quoted = defaultdict(dict)                    # (match, sélection) -> {bookmaker: cote} : le même combiné ailleurs
     for c in cands:
         if c["book"] in TARGETS:
             quoted[(c["event"], c["label"])][c["book"]] = max(c["odds"], quoted[(c["event"], c["label"])].get(c["book"], 0.0))
 
     def take(x, big=False):
-        g, f, book, legs, odds, p, low = x
+        ret, g, f, book, legs, odds, p, low = x
         key = frozenset((c["event"], c["label"]) for c in legs)        # mêmes sélections chez un autre bookmaker : déjà vu
         evs = frozenset(c["event"] for c in legs)
-        if key in seen or any(used[(c["event"], c["label"])] >= PER_LEG for c in legs):
+        if key in seen or sizes[len(legs)] >= PER_SIZE or any(used[(c["event"], c["label"])] >= PER_LEG for c in legs):
             return False
         if sets[evs] >= SAME_SET or any(per_ev[e] >= PER_EVENT for e in evs):     # pas 6 variantes sur les 2 mêmes matchs
             return False
         seen.add(key)
         sets[evs] += 1
+        sizes[len(legs)] += 1
         for e in evs:
             per_ev[e] += 1
         for c in legs:
@@ -148,12 +144,12 @@ def build(cands: list[dict], now: datetime) -> list[dict]:
         for bk in TARGETS:
             if bk != book and all(bk in quoted[(c["event"], c["label"])] for c in legs):
                 also.append({"book": bk, "book_name": TARGETS[bk], "odds": round(math.prod(quoted[(c["event"], c["label"])][bk] for c in legs), 2)})
-        pins = [c["odds"] * c["pinnacle"] for c in legs if c.get("pinnacle")]
         cid = hashlib.sha1(json.dumps([book] + sorted(f"{c['event']}|{c['label']}" for c in legs)).encode()).hexdigest()[:12]
+        fun = ret < 1
         out.append({"id": cid, "book": book, "book_name": TARGETS[book], "odds": round(odds, 2), "prob": round(p, 4), "prob_low": round(low, 4),
-                    "value": round(p * odds - 1, 4), "value_low": round(low * odds - 1, 4), "growth": round(g, 6),
-                    "stake_pct": round(min(MAX_STAKE, KELLY * f), 4), "min_odds": round(1.02 / low, 2),
-                    "pinnacle_value": round(math.prod(pins) - 1, 4) if len(pins) == len(legs) else None,
+                    "value": round(p * odds - 1, 4), "value_low": round(ret - 1, 4), "ret": round(ret, 4), "growth": round(g, 6), "fun": fun,
+                    "stake_pct": FUN_STAKE if fun else round(min(MAX_STAKE, max(FUN_STAKE, KELLY * f)), 4),
+                    "min_odds": math.ceil((BIG_FLOOR if odds >= BIG_ODDS else COMBO_FLOOR) / low * 100 - 1e-9) / 100 if fun else math.ceil(100 / low) / 100, "ref": sorted({c.get("ref") or "" for c in legs}),
                     "first_start": min(c["start"] for c in legs), "last_start": max(c["start"] for c in legs), "big": big,
                     "also": sorted(also, key=lambda a: -a["odds"]),
                     "legs": [_leg(c) for c in sorted(legs, key=lambda c: c["start"])]})
@@ -162,11 +158,11 @@ def build(cands: list[dict], now: datetime) -> list[dict]:
     for x in found:
         if len(out) >= SHOW:
             break
-        take(x)
-    if not any(c["odds"] >= BIG_ODDS for c in out):
-        for x in found:
-            if x[4] >= BIG_ODDS and take(x, big=True):
-                break
+        if x[5] < BIG_ODDS:
+            take(x)
+    for x in sorted((x for x in found if x[5] >= BIG_ODDS), key=lambda x: -x[0]):
+        if take(x, big=True):
+            break
     return out
 
 
@@ -188,14 +184,9 @@ def _ideas(home: str, away: str) -> list[tuple[str, list[dict]]]:
 
 
 def min_odds(low: float) -> float:
-    """Plus petite cote pour laquelle le pari est « sûr » (même exigence que l'onglet Stats)."""
-    o = 1.02 / low
-    for _ in range(30):
-        nxt = (1 + need(o)) / low
-        if abs(nxt - o) < 1e-4:
-            break
-        o = nxt
-    return round(o, 2)
+    """Plus petite cote qui vaut le coup : au moins 97 % du juste prix, comme dans la liste de Stats."""
+    from .prix import FLOOR
+    return math.ceil(FLOOR / low * 100 - 1e-9) / 100
 
 
 def mymatch(events: dict, imps: dict, mps: dict, quotes: list, now: datetime) -> list[dict]:
@@ -209,7 +200,7 @@ def mymatch(events: dict, imps: dict, mps: dict, quotes: list, now: datetime) ->
     rank = {lg: i for i, lg in enumerate(LEAGUE_ORDER)}
     paris = ZoneInfo("Europe/Paris")
     day = lambda d: d.replace(tzinfo=timezone.utc).astimezone(paris).date()
-    main = sorted(((eid, e) for eid, e in events.items() if e["start"] > now + timedelta(minutes=5) and (eid in (imps or {}) or eid in (mps or {}))),
+    main = sorted(((eid, e) for eid, e in events.items() if e["start"] > now + timedelta(minutes=5) and eid in (imps or {})),      # prix du marché connu
                   key=lambda x: (day(x[1]["start"]), rank.get(x[1]["league"], 99), x[1]["start"]))[:MYMATCH_MATCHES]
     out = []
     for eid, e in main:
@@ -237,7 +228,7 @@ def mymatch(events: dict, imps: dict, mps: dict, quotes: list, now: datetime) ->
                 if books:
                     bk, o = max(books.items(), key=lambda x: x[1])
                     offer = {"book": bk, "book_name": TARGETS[bk], "odds": o, "value_low": round(pr["low"] * o - 1, 4),
-                             "good": pr["low"] * o - 1 >= need(o)}
+                             "good": pr["low"] * o >= 1}
             best.append({"event": eid, "match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
                          "label": label, "prob": round(pr["p"], 4), "prob_low": round(pr["low"], 4), "fair": round(1 / pr["p"], 2),
                          "min_odds": min_odds(pr["low"]), "lift": round(lift, 3), "source": pr["source"], "offer": offer})
@@ -247,7 +238,7 @@ def mymatch(events: dict, imps: dict, mps: dict, quotes: list, now: datetime) ->
     return out[:MAX_MYMATCH]
 
 
-# ------------------------------------------------------------------ My Match faits avec les paris sûrs de Stats
+# ------------------------------------------------------------------ My Match faits avec les paris les mieux payés
 # Paris qu'on retrouve dans les My Match des bookmakers et qui ne peuvent pas être remboursés (lignes en ,5).
 MM_KIND = {("MATCH_RESULT", "FULL_TIME"): "résultat", ("DOUBLE_CHANCE", "FULL_TIME"): "résultat",
            ("MATCH_RESULT", "FIRST_HALF"): "résultat 1re mi-temps", ("HALF_TIME_RESULT", "FULL_TIME"): "résultat 1re mi-temps",
@@ -306,44 +297,48 @@ def joint(mp, legs: list[dict], cache: dict | None = None) -> float | None:
     return win / mass if mass > 0 else None
 
 
-def stats_mymatch(cands: list[dict], events: dict, mps: dict, now: datetime) -> list[dict]:
-    """My Match de 2 ou 3 paris sûrs de Stats sur un même match, chez un même bookmaker (cotes de ce bookmaker).
+class Grid:
+    """Grille des scores de chaque mi-temps selon le marché (`implied`), au format attendu par `joint`."""
 
-    Chaque pari, joué seul, paie plus que sa chance prudente : un My Match chiffré par le bookmaker à partir de ses propres
-    cotes garde en principe ces avantages. Sa vraie chance vient de la grille des scores (les paris liés ne se multiplient
-    pas), corrigée comme chaque pari de Stats ; la chance prudente garde la marge d'erreur de chaque pari. Le bookmaker
-    calcule sa cote à la demande : l'utilisateur la compare à la cote minimale affichée."""
+    def __init__(self, imp):
+        self.m1, self.m2 = np.asarray(imp.fh), np.asarray(imp.sh)
+
+
+def price_mymatch(cands: list[dict], events: dict, imps: dict, now: datetime) -> list[dict]:
+    """My Match de 2 ou 3 paris bien payés sur un même match, chez un même bookmaker.
+
+    La vraie chance commune vient de la grille des scores du marché (les paris liés ne se multiplient pas), recalée sur le prix direct
+    de chaque pari. Le bookmaker calcule sa cote à la demande : l'utilisateur la compare à la cote minimale affichée."""
+    from . import implied
     pool = defaultdict(list)
     for c in cands:
-        if c.get("solid") and not c.get("wild") and c["book"] in TARGETS and mm_kind(c) and c["event"] in mps:
+        if c["ret"] >= LEG_FLOOR and c["book"] in TARGETS and mm_kind(c) and c["event"] in imps:
             pool[(c["event"], c["book"])].append(c)
-    found, cache = [], {}
+    found, cache, grids = [], {}, {}
     for (eid, book), L in pool.items():
-        e, mp = events.get(eid), mps[eid]
+        e = events.get(eid)
         if e is None or e["start"] <= now + timedelta(minutes=5):
             continue
-        L = sorted(L, key=lambda c: -c["score"])[:8]
+        grid = grids.setdefault(eid, Grid(imps[eid]))
+        L = sorted(L, key=lambda c: -c["ret"])[:8]
         for n in range(2, MM_LEGS + 1):
             for legs in combinations(L, n):
                 if len({mm_kind(c) for c in legs}) < n:
                     continue
-                pj = joint(mp, legs, cache)
-                raw = [mp.prob(c["market"], c.get("period") or "FULL_TIME", c.get("line") or "", c.get("outcome") or "", e["home"], e["away"]) for c in legs]
-                if pj is None or None in raw or pj <= 0:
+                pj = joint(grid, legs, cache)
+                raw = [implied.prob(imps[eid], c["market"], c.get("period") or "FULL_TIME", c.get("line") or "", c.get("outcome") or "") for c in legs]
+                if pj is None or any(not r for r in raw) or pj <= 0:
                     continue
-                p = min(0.99, pj * math.prod(c["prob"] / r for c, r in zip(legs, raw)))     # corrections apprises de chaque pari
+                p = min(0.99, pj * math.prod(c["prob"] / r for c, r in zip(legs, raw)))
                 if p >= 0.95 * min(c["prob"] for c in legs):                                  # un pari contient l'autre : sans intérêt
                     continue
-                low = p * math.prod(c["prob_low"] / c["prob"] for c in legs)
-                singles = math.prod(c["odds"] for c in legs)
-                est = singles * math.prod(c["prob"] for c in legs) / p        # cote d'un My Match calculé sans marge en plus
-                g, f = growth(low, est)
-                if g <= 0 or not 0.08 <= p <= 0.85:
+                if not 0.08 <= p <= 0.85:
                     continue
-                found.append((g, book, eid, legs, p, low, singles))
+                found.append((math.prod(c["ret"] for c in legs), book, eid, legs, p, p * math.prod(c["prob_low"] / c["prob"] for c in legs),
+                              math.prod(c["odds"] for c in legs)))
     found.sort(key=lambda x: -x[0])
     out, seen, per_match = [], set(), defaultdict(int)
-    for g, book, eid, legs, p, low, singles in found:
+    for ret, book, eid, legs, p, low, singles in found:
         key = frozenset((mm_kind(c), c.get("outcome")) for c in legs)      # même idée à une autre ligne ou un autre bookmaker : déjà vue
         if (eid, key) in seen or per_match[eid] >= MM_PER_MATCH:
             continue
@@ -351,30 +346,33 @@ def stats_mymatch(cands: list[dict], events: dict, mps: dict, now: datetime) -> 
         per_match[eid] += 1
         e = events[eid]
         out.append({"event": eid, "match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
-                    "book": book, "book_name": TARGETS[book], "from_stats": True,
+                    "book": book, "book_name": TARGETS[book], "from_price": True,
                     "label": " + ".join(c["label"] for c in legs), "legs": [_leg(c) for c in legs],
                     "prob": round(p, 4), "prob_low": round(low, 4), "fair": round(1 / p, 2), "min_odds": min_odds(low),
-                    "singles": round(singles, 2), "lift": round(p / math.prod(c["prob"] for c in legs), 3), "growth": round(g, 6)})
+                    "singles": round(singles, 2), "lift": round(p / math.prod(c["prob"] for c in legs), 3), "ret": round(ret, 4)})
         if len(out) >= MM_SHOW:
             break
     return out
 
 
-def daily(events: dict, quotes: list, stat_mps: dict, applier, sharp_ref, imps: dict, all_mps: dict, now: datetime) -> dict:
-    """Tout l'onglet Combinés : combinés de paris sûrs, My Match faits avec les paris sûrs, et My Match courants des
-    principaux matchs, sur les prochains jours de match."""
-    from . import stats_picks
+def daily(events: dict, quotes: list, stat_mps: dict, applier, imps: dict, all_mps: dict, now: datetime) -> dict:
+    """Tout l'onglet Combinés : combinés et My Match faits avec les paris les mieux payés, et My Match courants des principaux
+    matchs, sur les prochains jours de match."""
+    from . import prix
     evs = horizon(events, now)
-    cands = stats_picks.candidates(quotes, evs, stat_mps, applier, now, sharp_ref, per_book=True, max_age_h=MAX_AGE_H)
+    cands, info = prix.candidates(quotes, evs, stat_mps, applier, imps, now, floor=LEG_FLOOR, odds=LEG_ODDS, per_book=True, age_h=MAX_AGE_H)
     combos = build(cands, now)
-    mm_stats = stats_mymatch(cands, evs, stat_mps, now)
-    taken = {x["event"] for x in mm_stats}
+    mm = price_mymatch(cands, evs, imps or {}, now)
+    taken = {x["event"] for x in mm}
     ideas = [x for x in mymatch(evs, imps, all_mps, quotes, now) if x["event"] not in taken or (x["offer"] or {}).get("good")]
     paris = ZoneInfo("Europe/Paris")
     days = sorted({e["start"].replace(tzinfo=timezone.utc).astimezone(paris).date().isoformat() for e in evs.values()})
-    return {"combines": combos, "mymatch": mm_stats + ideas[:max(0, MAX_MYMATCH - len(mm_stats))],
-            "combines_info": {"jours": days, "matchs": len(evs), "sûrs": len({(c["event"], c["label"]) for c in cands if c["solid"] and not c["wild"]}),
-                              "matchs_sûrs": len({c["event"] for c in cands if c["solid"] and not c["wild"]})}}
+    best = defaultdict(float)
+    for c in cands:
+        best[c["event"]] = max(best[c["event"]], c["ret"])
+    return {"combines": combos, "mymatch": mm + ideas[:max(0, MAX_MYMATCH - len(mm))],
+            "combines_info": {"jours": days, "matchs": len(evs), "matchs_payés": len(best), "jugés": sum(v["ref"] is not None for v in info.values()),
+                              "meilleurs": sorted((round(v, 3) for v in best.values()), reverse=True)[:5]}}
 
 
 # ------------------------------------------------------------------ suivi, pour Progrès
@@ -448,9 +446,10 @@ def past(con, now: datetime, days: int = 30) -> list[dict]:
     """Combinés proposés dont le premier match a commencé (30 derniers jours), du plus récent au plus ancien, pour Progrès.
     d : coup d'envoi du premier match ; o : cote ; p : chance calculée ; r : 1 passé, 0 perdu, None en attente ;
     g : gain pour 1 € misé (remboursement d'une sélection compris) ; a : jour reconstitué ; legs : sélections et résultats."""
+    from . import cloture
     from .boosts import NAMES
     _columns(con)
-    out = []
+    out, last = [], cloture.table(con)
     for r in db.rows(con, "SELECT * FROM c_combos WHERE COALESCE(first_start, day) >= ? ORDER BY COALESCE(first_start, day) DESC",
                      ((now - timedelta(days=days)).isoformat()[:10],)):
         legs = json.loads(r["legs"] or "[]")
@@ -463,6 +462,7 @@ def past(con, now: datetime, days: int = 30) -> list[dict]:
         out.append({"id": r["id"], "d": first, "b": NAMES.get(r["book"], TARGETS.get(r["book"], r["book"])), "o": r["odds"],
                     "p": r["prob"], "r": r["result"], "g": None if r["result"] is None else round((r["payout"] or 0) - 1, 4),
                     **({"a": 1} if not r["shown"] else {}),
+                    "c": round(math.prod(1 + x for x in cl) - 1, 4) if (cl := [cloture.clv(last, l) for l in legs]) and None not in cl else None,
                     "legs": [{"m": l.get("match"), "l": l.get("label"), "o": l.get("odds"), "d": l.get("start"), "r": l.get("r")}
                              for l in legs]})
     return out

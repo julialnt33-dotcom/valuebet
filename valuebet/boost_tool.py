@@ -35,7 +35,7 @@ def _grid(m) -> list | None:
 def grids(imp, mp) -> tuple[str, dict] | None:
     """Grilles du match : Pinnacle reconstitué en priorité, sinon OddsMaker ou Elo."""
     if imp is not None and getattr(imp, "ft", None) is not None:
-        return "Pinnacle", {"ft": _grid(imp.ft), "fh": _grid(imp.fh), "sh": _grid(imp.sh)}
+        return "marché" if getattr(imp, "live", False) else "Pinnacle", {"ft": _grid(imp.ft), "fh": _grid(imp.fh), "sh": _grid(imp.sh)}
     if mp is not None and hasattr(mp, "m1"):
         return ("Elo" if hasattr(mp, "elo") else "OddsMaker"), {"ft": _grid(mp.ft), "fh": _grid(mp.m1), "sh": _grid(mp.m2)}
     if isinstance(mp, np.ndarray):
