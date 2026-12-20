@@ -60,6 +60,11 @@ def test_price_is_judged_on_pinnacle_not_on_our_model():
     books = trio("e", "betclic", (2.12, 3.30, 3.50)) + trio("e", "winamax", (1.95, 3.50, 3.90))
     assert all(c["ref"] == "bookmakers" for c in prix.candidates(old + books, ev, {"e": MP(0.55)}, None, None, NOW)[0])
     assert prix.candidates(old + books, ev, {}, None, None, NOW)[0] == []
+    # 5 h d'écart et un 1N2 qui a glissé : le marché a bougé entre les deux relevés, ce n'est pas un bon prix
+    moved = trio("e", "ps3838", (1.95, 3.60, 4.20), NOW - timedelta(hours=5)) + trio("e", "betclic", (2.12, 3.30, 3.30))
+    assert prix.candidates(moved, ev, {"e": MP(0.55)}, None, None, NOW)[0] == []
+    still = trio("e", "ps3838", (1.95, 3.60, 4.20), NOW - timedelta(hours=5)) + trio("e", "betclic", (2.02, 3.40, 3.95))
+    assert [c["outcome"] for c in prix.candidates(still, ev, {}, None, None, NOW)[0]] == ["HOME"]
     # cote trop belle (pari mal reconnu) ou trop grosse : jamais dans la liste
     assert not [c for c in prix.candidates(trio("e", "ps3838", (1.95, 3.60, 4.20)) + trio("e", "betclic", (2.60, 3.60, 4.60)), ev, {}, None, None, NOW)[0]
                 if c["odds"] > prix.MAX_ODDS or c["ret"] > prix.TOO_GOOD]
