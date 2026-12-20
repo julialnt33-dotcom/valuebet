@@ -48,6 +48,10 @@ PER_MATCH, PER_DAY, EXTRA = 2, 10, 5
 SAME, OPPOSITE = 0.35, -0.20         # corrélation entre deux paris d'un même match
 OPEN_H = 9                           # heure de Paris de la liste du jour
 BOOK_AGE_H, PIN_GAP_H, SAME_TIME_H = 8, 8, 3
+# Deux relevés à plus de 2 h d'écart : si le 1N2 du bookmaker n'est plus à 2 points de celui de Pinnacle, c'est que le marché a
+# bougé entre les deux (compositions, blessures), pas que le bookmaker paie trop. Constat du 20 décembre : 32 « bons prix » d'un
+# coup sur les 5 matchs du soir, avec un Pinnacle de l'après-midi.
+NEAR_H, MOVED = 2, 0.02
 ERR = {"Pinnacle": 0.0, "Pinnacle reconstitué": 0.008, "bookmakers": 0.012}      # imprécision de la référence (points de chance)
 ERR_PER_H, ERR_AGE_MAX = 0.002, 0.015                                            # … et de son âge par rapport à la cote
 
@@ -72,6 +76,11 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
             sharp_at[sel[0]] = max(sharp_at.get(sel[0], ""), b[SHARP].fetched_at)
             if SHARP in nv.get(sel, {}):
                 sharp[sel[0]][sel[1:]] = nv[sel][SHARP]
+    move = defaultdict(float)                             # (match, bookmaker) -> plus grand écart de son 1N2 avec celui de Pinnacle
+    for sel, probs in nv.items():
+        if sel[1] == "MATCH_RESULT" and sel[2] == "FULL_TIME" and SHARP in probs:
+            for b, x in probs.items():
+                move[(sel[0], b)] = max(move[(sel[0], b)], abs(x - probs[SHARP]))
     far = stats_picks._incoherent(quotes, events, mps)
     info = {eid: {"ref": None, "best": None} for eid in events}
     out = []
@@ -99,7 +108,7 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
         if eid in sharp_at:
             direct = nv.get(sel, {}).get(SHARP)
             gap = _hours(q.fetched_at, books[SHARP].fetched_at if direct is not None else sharp_at[eid])
-            if gap <= PIN_GAP_H:
+            if gap <= PIN_GAP_H and (gap <= NEAR_H or move.get((eid, q.book), 1.0) <= MOVED):
                 p = direct if direct is not None else implied.derived((imps or {}).get(eid), sharp[eid], market, period, line, outcome)
                 ref = "Pinnacle" if direct is not None else "Pinnacle reconstitué"
         pin = p
