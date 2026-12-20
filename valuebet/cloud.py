@@ -34,7 +34,7 @@ import requests
 
 from . import board_engine, db, learning, pipeline, push
 from .oddsmaker import service as om, tracker as om_tracker, stretch as om_stretch
-from . import stats_picks, stats_track, elo, boost_tool, boosts, combines, joueurs, membres, proches, resume, team_stats
+from . import stats_picks, stats_track, elo, boost_tool, boosts, combines, joueurs, membres, prix, proches, resume, team_stats
 from .boards import EventIndex, Quote, _utc, event_quotes
 from .config import CUPS, LEAGUES, settings
 from .sources import betclic_full, boost_pages, direct, winamax_full
@@ -341,6 +341,27 @@ def ps_allowed(lg: str, mins: dict[str, float], reserve: list[str], budget: int,
     if lg in reserve and mins.get(lg, 1e9) <= PRE_MIN:
         return cost * (reserve.index(lg) + 1) <= budget
     return cost * (len(reserve) + 1) <= budget
+
+
+MORNING = (7.75, 9.25)       # heure de Paris : la liste du jour est figée à 9 h (`prix`), avec des cotes fraîches
+
+
+def morning(con, mins: dict[str, float], source: str, now: datetime) -> list[str]:
+    """Juste avant la liste du jour : compétitions qui jouent aujourd'hui et dont les cotes ont plus de 3 h."""
+    here = now.replace(tzinfo=timezone.utc).astimezone(_paris())
+    if not MORNING[0] <= here.hour + here.minute / 60 < MORNING[1]:
+        return []
+    out = []
+    for lg, m in sorted(mins.items(), key=lambda kv: kv[1]):
+        last = db.kv_get(con, f"c_last:{source}:{lg}")
+        if (here + timedelta(minutes=m)).date() == here.date() and (last is None or now - datetime.fromisoformat(last) >= timedelta(hours=3)):
+            out.append(lg)
+    return out
+
+
+def morning_allowed(reserve: list[str], budget: int, cost: int) -> bool:
+    """Le relevé du matin peut prendre jusqu'à la moitié des crédits réservés à l'avant-match."""
+    return budget - cost >= cost * (len(reserve) // 2)
 
 
 def due(con, mins: dict[str, float], source: str) -> list[str]:
@@ -1339,7 +1360,7 @@ def settle(con, scores: dict) -> int:
     return n
 
 
-TRY_STAKE, TRY_PER_DAY, TRY_FLOOR = 0.005, 5, 0.92
+TRY_STAKE, TRY_PER_DAY, TRY_FLOOR = 0.005, 5, 0.97
 TRY_STOP_N, TRY_STOP_ROI = 40, -0.10
 
 
@@ -1354,12 +1375,11 @@ def try_record(con) -> dict:
 
 
 def tries(con, top: list[dict], played: set, now: datetime) -> tuple[list[dict], dict]:
-    """Paris « À tenter » : sûrs selon nos statistiques (avantage prudent suffisant) et que Pinnacle ne contredit pas trop
-    (sa chance donne au moins 92 % de la mise en retour, soit une perte de 8 % au plus à ses yeux). Constat du 9 décembre :
-    les paris Stats que Pinnacle donnait perdants de plus de 5 % ont fini à l'équilibre (+0,9 % sur 46 paris). Leur avantage n'est pas confirmé par le marché : mise fixe de
-    0,5 % de bankroll, 5 nouveaux par jour au plus, notifiés, suivis à part. Demande de l'utilisateur du 9 décembre 2026,
-    après des jours sans pari « À jouer ». Constat ce jour-là : les paris de l'onglet Stats gagnaient autant que prévu
-    (46 % pour 47 %, rendement +1,8 % sur 41 paris). Ils s'arrêtent seuls après 40 paris si le rendement passe sous −10 %."""
+    """Paris « À tenter » : sûrs selon nos statistiques (avantage prudent suffisant), et au plus 3 % sous le juste prix de Pinnacle.
+    Mise fixe de 0,5 % de bankroll, 5 nouveaux par jour au plus, notifiés, suivis à part (demande de l'utilisateur du 9 décembre
+    2026, après des jours sans pari « À jouer »). Ils s'arrêtent seuls après 40 paris si le rendement passe sous −10 %.
+    Tolérance ramenée de 8 % à 3 % le 20 décembre 2026 : sur 12 442 matchs, ce qu'un pari rapporte suit son prix face au marché,
+    et un désaccord entre nos statistiques et le marché se règle en faveur du marché."""
     st = try_record(con)
     if st["arrêt"]:
         return [], st
@@ -1567,7 +1587,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "tenter": res.get("tenter", []), "tenter_bilan": res.get("tenter_bilan", {}),
             "combines": res.get("combines", []), "mymatch": res.get("mymatch", []), "combines_info": res.get("combines_info", {}),
             "notifs": recent_notifs(con, utcnow()),
-            "top": res.get("top", []), "history": recent,
+            "top": res.get("top", []), "liste": res.get("liste", {}), "liste_bilan": prix.bilan(con), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
@@ -1670,13 +1690,14 @@ def run(out: Path, live: dict | None = None) -> dict:
     # 2. tableaux complets PulseScore : 4 requêtes par compétition, budget réparti sur le mois
     if ps_key:
         ps = PS(con, ps_key)
-        for lg in due(con, q_mins, "ps"):
+        early = morning(con, q_mins, "ps", utcnow())
+        for lg in early + [x for x in due(con, q_mins, "ps") if x not in early]:
             budget = ps.budget_today()
             reserve = prematch_reserve(con, q_mins, "ps", utcnow())
             if budget < len(BOOKS):
                 status["étapes"]["PulseScore"] = "crédits du jour utilisés"
                 break
-            if not ps_allowed(lg, q_mins, reserve, budget, len(BOOKS)):
+            if not ps_allowed(lg, q_mins, reserve, budget, len(BOOKS)) and not (lg in early and morning_allowed(reserve, budget, len(BOOKS))):
                 status["étapes"]["PulseScore"] = "crédits gardés pour les relevés d'avant-match"
                 continue
             try:
@@ -1705,11 +1726,12 @@ def run(out: Path, live: dict | None = None) -> dict:
         per_day = max(0, (remaining - 40) / days_left)
         spent = db.kv_get(con, f"oa_day:{now:%Y-%m-%d}", 0)
         todo = due(con, q_mins, "oa")
-        todo = [lg for lg in q_mins if lg in resync] + [lg for lg in todo if lg not in resync]
+        early = morning(con, q_mins, "oa", utcnow())                # 1N2 des 4 bookmakers, relevé ensemble, pour la liste de 9 h
+        todo = early + [lg for lg in q_mins if lg in resync and lg not in early] + [lg for lg in todo if lg not in resync and lg not in early]
         for lg in todo:
             if spent + 1 > per_day:
                 break
-            if not ps_allowed(lg, q_mins, prematch_reserve(con, q_mins, "oa", utcnow()), int(per_day - spent), 1):
+            if lg not in early and not ps_allowed(lg, q_mins, prematch_reserve(con, q_mins, "oa", utcnow()), int(per_day - spent), 1):
                 continue        # crédit gardé pour le 1N2 d'avant-match d'une compétition qui joue plus tard
             fetched[f"{lg} (1N2)"] = fetch_oddsapi(con, idx, lg, oa_key)
             if not fetched[f"{lg} (1N2)"].startswith("erreur"):
@@ -1843,7 +1865,7 @@ def run(out: Path, live: dict | None = None) -> dict:
         res["joueurs"] = []
     try:
         shown = {b.event for b in res["stats"][:30] + res["errors"][:30] + res["play"]} | \
-                {c["event"] for c in res.get("statpicks", [])} | {x["event"] for x in res["boost"]} | {x["event"] for x in res["boosts"] if x["event"]}
+                {c["event"] for c in res.get("statpicks", [])} | {r["event"] for r in db.rows(con, "SELECT DISTINCT event FROM c_top WHERE start > ?", (utcnow().isoformat(),))} | {x["event"] for x in res["boost"]} | {x["event"] for x in res["boosts"] if x["event"]}
         res["teams"] = team_stats.profiles(con, om_events, shown, utcnow())
     except Exception:
         log.exception("Fiches équipes en échec")
@@ -1852,22 +1874,22 @@ def run(out: Path, live: dict | None = None) -> dict:
     res["play"] = [b for b in res["play"] if b.stake_pct >= PLAY_MIN_STAKE and getattr(b, "market", "") not in learning.UNSETTLEABLE
                    and learning.verifiable(b.market, b.period, b.league)
                    and not getattr(b, "boost", False)]      # une cote boostée n'est pas un pari « À jouer » (onglet Cotes boostées)
-    # onglet Stats : une vingtaine de paris des matchs du jour, équipes et joueurs ensemble
-    res["top"] = stats_picks.top(res.get("statpicks") or [], res.get("joueurs") or [])
+    # onglet Stats : la liste du jour, au meilleur prix, figée à 9 h (`prix`)
     try:
-        stats_track.record(con, [c for c in res["top"] if c["of"] == "team"] + [c for c in res.get("statpicks") or [] if c.get("wild")], utcnow())
-        stats_track.snapshot(con, res["top"], utcnow())          # le Top tel qu'affiché, pour Progrès
+        res["top"], res["liste"] = prix.daily(con, om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
+                                              om_imps, res.get("joueurs") or [], utcnow())
+        status["étapes"]["liste du jour"] = {"paris": len(res["top"]), "dont ajouts": res["liste"]["ajouts"]}
+        stats_track.record(con, [c for c in res.get("statpicks") or [] if c.get("wild")], utcnow())      # écarts énormes : suivis, non proposés
     except Exception:
-        log.exception("Suivi de l'onglet Stats en échec")
-    n_pick = defaultdict(int)
-    for c in res["top"]:
-        n_pick[c["event"]] += 1
-    kind = lambda mp: None if mp is None else ("Elo" if getattr(mp, "elo_ok", True) else "Elo non validé") if hasattr(mp, "elo") else "OddsMaker"
-    res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(),
-                            "model": kind(om_mps.get(k)), "n": n_pick[k],
-                            "far": k in stats_picks.LAST_INCOHERENT} for k, e in sorted(day_events.items(), key=lambda x: x[1]["start"])]
+        log.exception("Liste du jour en échec")
+        res.setdefault("top", []), res.setdefault("liste", {})
+    seen_info, n_pick = (res["liste"] or {}).pop("info", {}), Counter(c["event"] for c in res["top"])
+    res["stats_matchs"] = [{"match": f"{e['home']} – {e['away']}", "league": e["league"], "start": e["start"].isoformat(), "n": n_pick[k],
+                            **(seen_info.get(k) or {"ref": None, "best": None})}
+                           for k, e in sorted(om_events.items(), key=lambda x: x[1]["start"]) if k in seen_info]
     try:            # « À tenter » : petite mise sur les paris sûrs selon nos stats que Pinnacle ne contredit pas
-        res["tenter"], res["tenter_bilan"] = tries(con, res["top"], {(b.event, b.label) for b in res["play"]}, utcnow())
+        res["tenter"], res["tenter_bilan"] = tries(con, [dict(c, of="team") for c in res.get("statpicks") or [] if not c.get("wild")],
+                                                   {(b.event, b.label) for b in res["play"]}, utcnow())
         status["étapes"]["à tenter"] = len(res["tenter"])
     except Exception:
         log.exception("Paris « À tenter » en échec")

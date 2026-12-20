@@ -33,8 +33,11 @@ CREATE TABLE IF NOT EXISTS om_pred (event TEXT, market TEXT, period TEXT, line T
   PRIMARY KEY (event, market, period, line, outcome));
 CREATE INDEX IF NOT EXISTS om_pred_start ON om_pred(start);
 """
-PRIOR_W = 0.15          # poids a priori du modèle dans le mélange (celui de ValueBet avant tout apprentissage)
-SHRINK_N = 150          # nombre de paris « fictifs » au poids a priori : le poids appris bouge lentement
+PRIOR_W = 0.05          # poids a priori du modèle dans le mélange, pour les types de paris sans réglage propre
+# Le poids appris se compte en MATCHS, pas en paris : sur un match, des dizaines de paris suivis gagnent ou perdent ensemble.
+# Compté en paris (150 « fictifs »), il était monté à 0,5 après 83 matchs, alors que le test sur 12 442 matchs (20 décembre 2026)
+# donne un poids proche de zéro. 1 500 matchs « fictifs » au poids a priori : il faut une vraie saison pour s'en éloigner.
+SHRINK_MATCHES = 1500
 MIN_N_CUT = 150         # paris vérifiés avant de pouvoir couper un type de pari
 CUT_GAP = 0.015         # coupure si la log loss du modèle dépasse celle du marché d'au moins 0,015…
 CAL_PRIOR_SD = 0.15     # écart-type a priori de la correction de calibration (logit)
@@ -274,9 +277,10 @@ def fit(con, prior: dict | None = None) -> dict:
                                             for r in both], yb))   # mélange en log-cotes, comme ValueBet
         w0 = prior.get(g, PRIOR_W)
         n = len(both)
-        weight = (n * (w_star if w_star is not None else w0) + SHRINK_N * w0) / (n + SHRINK_N)
+        m = len({r["event"] for r in both})
+        weight = (m * (w_star if w_star is not None else w0) + SHRINK_MATCHES * w0) / (m + SHRINK_MATCHES)
         cut = n >= MIN_N_CUT and w_star is not None and w_star <= 0.0 and ll_m is not None and ll_m - ll_k > CUT_GAP
-        out[g] = {"n": len(rr), "n_marché": n, "réussite": round(sum(ys) / len(ys), 3), "prévue": round(sum(pm) / len(pm), 3),
+        out[g] = {"n": len(rr), "n_marché": n, "n_matchs": m, "réussite": round(sum(ys) / len(ys), 3), "prévue": round(sum(pm) / len(pm), 3),
                   "ll_modèle": round(ll_m, 4) if ll_m is not None else None,
                   "ll_marché": round(ll_k, 4) if ll_k is not None else None,
                   "poids_optimal": round(float(w_star), 2) if w_star is not None else None,

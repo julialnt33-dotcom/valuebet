@@ -264,30 +264,28 @@ def test_past_bets_that_can_never_be_settled_are_not_pending(tmp_path):
     assert "Tennis" not in P
 
 
-def test_stats_top_is_kept_as_shown_and_listed_in_order(tmp_path):
+def test_daily_list_is_frozen_and_listed_in_order(tmp_path):
     from valuebet import joueurs, stats_track
     con = db.connect(str(tmp_path / "top.db"))
     con.executescript(cloud.SCHEMA), boosts.prepare(con), con.executescript(stats_track.SCHEMA), con.executescript(joueurs.SCHEMA)
-    t0 = datetime(2026, 12, 13, 10)
-    early, late = "2026-12-13T14:00:00", "2026-12-13T19:00:00"
-    mk = lambda ev, lab, start, vl, solid, of="team", **k: {"event": ev, "label": lab, "match": f"{ev} – X", "league": "soccer_france_ligue_one",
-                                                          "start": start, "book": "betclic", "odds": 2.0, "prob": 0.55, "value": 0.1,
-                                                          "value_low": vl, "solid": solid, "of": of, "market": "MATCH_RESULT",
-                                                          "period": "FULL_TIME", "line": "", "outcome": "HOME", "type": "résultat", "pinnacle": 0.5,
-                                                          "wild": False, **k}
-    first = [mk("A", "Résultat : 1", early, 0.05, True), mk("B", "Résultat : 2", late, 0.02, False), mk("C", "Résultat : N", late, 0.01, False)]
-    stats_track.record(con, first, t0)
-    stats_track.snapshot(con, first, t0)
-    # 15 h : le match A a commencé ; C sort du Top, D y entre ; la cote de B a bougé
-    second = [dict(first[1], odds=2.2), mk("D", "Plus de 2,5 buts", late, 0.08, True)]
-    stats_track.record(con, second, t0 + timedelta(hours=5))
-    stats_track.snapshot(con, second, t0 + timedelta(hours=5))
-    con.execute("UPDATE c_statpicks SET result=1, settled_at='2026-12-13T23:00:00' WHERE event IN ('A','D')")
-    con.execute("UPDATE c_statpicks SET result=0, settled_at='2026-12-13T23:00:00' WHERE event='B'")
-    P = [x for x in cloud.past_bets(con, datetime(2026, 12, 14, 12)) if x["t"] == "stats"]
-    got = sorted((x["k"], x["m"], x["o"], x["r"]) for x in P)
-    assert got == [(1, "D – X", 2.0, 1), (2, "A – X", 2.0, 1), (3, "B – X", 2.2, 0)]      # C retiré avant son match ; ordre du Top
-    assert not any(x.get("a") for x in P)
+    stats_track.prepare(con), stats_track.prepare(con)                       # colonnes ajoutées une seule fois
+    t0, day = datetime(2026, 12, 21, 8), "2026-12-21"
+    mk = lambda ev, lab, ret, odds=2.0, start="2026-12-21T19:00:00": {
+        "event": ev, "label": lab, "match": f"{ev} – X", "league": "soccer_france_ligue_one", "start": start, "book": "betclic", "odds": odds, "prob": 0.5,
+        "ret": ret, "of": "team", "market": "MATCH_RESULT", "period": "FULL_TIME", "line": "", "outcome": "HOME", "type": "résultat · match", "pinnacle": 0.5, "min_odds": 1.94}
+    assert stats_track.freeze(con, day, [mk("A", "Résultat : 1", 0.98), mk("B", "Résultat : 2", 1.02)], "liste", t0) == 2
+    # plus tard, la cote de A a bougé et un pari s'ajoute : A garde sa cote, rien n'est retiré
+    assert stats_track.freeze(con, day, [mk("A", "Résultat : 1", 1.05, odds=2.2), mk("D", "Plus de 2,5 buts", 1.01)], "ajout", t0 + timedelta(hours=5)) == 1
+    L = stats_track.frozen(con, day)
+    assert [(x["event"], x["odds"], x["added"]) for x in L] == [("B", 2.0, "liste"), ("D", 2.0, "ajout"), ("A", 2.0, "liste")]
+    assert L[0]["solid"] and not L[2]["solid"] and L[0]["min_odds"] == 1.94 and L[0]["r"] is None
+    con.execute("UPDATE c_statpicks SET result=1, settled_at='2026-12-21T23:00:00' WHERE event IN ('A','D')")
+    con.execute("UPDATE c_statpicks SET result=0, settled_at='2026-12-21T23:00:00' WHERE event='B'")
+    P = [x for x in cloud.past_bets(con, datetime(2026, 12, 22, 12)) if x["t"] == "stats"]
+    assert sorted((x["k"], x["m"], x["o"], x["r"]) for x in P) == [(1, "B – X", 2.0, 0), (2, "D – X", 2.0, 1), (3, "A – X", 2.0, 1)]
+    from valuebet import prix
+    assert prix.bilan(con)["réglés"] == 3 and prix.bilan(con)["bénéfice_unités"] == 1.0
+    assert stats_track.summary(con)["liste du jour"]["tous"]["gagnés"] == 2 and stats_track.summary(con)["normaux"]["tous"]["suivis"] == 0
 
 
 def test_earlier_days_rebuilt_like_the_top(tmp_path):
