@@ -126,7 +126,8 @@ def candidates(quotes: list, events: dict, mps: dict, applier, imps: dict | None
                     # double chance et remboursé si nul : simple calcul à partir du 1N2, aussi précis que lui
                     exact = direct is not None or (market in ("DOUBLE_CHANCE", "DRAW_NO_BET") and ("MATCH_RESULT", period, "", "HOME") in sharp[eid])
                     ref = ("bourse" if live else "Pinnacle") if exact else "bourse reconstituée" if live else "Pinnacle reconstitué"
-                    doubt = books[SHARP].err if direct is not None else wide.get((eid, period), wide.get((eid, "FULL_TIME"), 0.0))
+                    doubt = books[SHARP].err if direct is not None else wide.get((eid, period), wide.get((eid, "FULL_TIME"), 0.0)) \
+                        + (0.0 if exact else max(0.0, getattr((imps or {}).get(eid), "fit_error", 0.0) - 0.003))
             pin = p
             if p is None:
                 near = [nv[sel][b] for b, x in books.items() if b in TARGETS and b in nv.get(sel, {}) and _hours(x.fetched_at, q.fetched_at) <= SAME_TIME_H]
