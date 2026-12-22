@@ -35,6 +35,24 @@ def test_error_boost_and_stake():
     assert play and play[0].book == "winamax" and 0 < play[0].stake_pct <= 0.025
 
 
+def test_play_keeps_three_unrelated_bets_per_match():
+    """« À jouer » : résultat, buts et buteurs peuvent cohabiter, trois paris au plus par match."""
+    events, quotes = {}, []
+    odds = {"betclic": 2.0, "unibet-fr": 1.98, "winamax": 2.02, "ps3838": 2.08}
+    for n in range(6):
+        eid = f"m{n}"
+        events[eid] = {"home": f"A{n}", "away": f"B{n}", "start": NOW + timedelta(hours=2), "league": "soccer_epl"}
+        for book, v in odds.items():
+            good = 2.5 if n == 0 and book == "winamax" else v
+            for market, line, a, b in (("DRAW_NO_BET", "", "HOME", "AWAY"), ("OVER_UNDER", "2.5", "OVER", "UNDER")):
+                quotes += [Quote(eid, book, market, "FULL_TIME", line, a, f"{market} {a}", good, T),
+                           Quote(eid, book, market, "FULL_TIME", line, b, f"{market} {b}", 1.75, T)]
+            for who in ("x", "y"):
+                quotes.append(Quote(eid, book, "ANYTIME_GOALSCORER", "FULL_TIME", "", who, f"Buteur : {who}", 3.6 if good == 2.5 else v, T))
+    groups = [be._corr_group(b.market, b.outcome) for b in be.evaluate(quotes, events, {}, NOW, {})["play"] if b.event == "m0"]
+    assert len(groups) == 3 == len(set(groups))
+
+
 def test_systematic_bias_is_not_an_error():
     """Un bookmaker ×2 sur TOUS les matchs : pari défini autrement, pas une erreur."""
     events, quotes = {}, []

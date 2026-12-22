@@ -59,7 +59,7 @@ prédictions et mesure sa propre qualité dans le temps.
 - Retrait de marge par la méthode « power » (les grosses cotes perdent plus de marge).
 - Dispersion habituelle des cotes par type de pari, bookmaker et niveau de cote : elle augmente l'incertitude des paris jugés sur les autres bookmakers seuls, et un boost doit être inhabituel pour ce bookmaker (écart d'au moins 3 fois sa dispersion habituelle).
 - Erreurs classées par avantage pondéré par la chance de gagner ; cotes au-delà de 20 ignorées pour les erreurs.
-- Au plus 2 paris par match, jamais deux de la même famille (résultat, buts, même joueur, score).
+- Au plus 3 paris par match (2 avant le 22 décembre 2026), jamais deux de la même famille (résultat, buts, même joueur, score).
 - Plafond de 10 % par jour calculé sur la journée entière ; un pari déjà conseillé n'est jamais renotifié chez un autre bookmaker ; l'heure du relevé figure dans la notification.
 - Apprentissage : sans Pinnacle, la cote d'avant-match peut faire baisser la confiance d'un type de pari, mais seuls de vrais résultats peuvent l'augmenter.
 - Un relevé en échec ne vide plus les cotes du bookmaker.

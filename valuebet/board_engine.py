@@ -31,6 +31,7 @@ BOOST_RATIO = 1.30          # +30 % au-dessus de la meilleure cote des autres bo
 MAX_ODDS_ERRORS = 20        # au-delà, les bookmakers fixent des cotes de principe (scores fantaisistes…)
 MAX_DISPERSION = 1.30       # les autres bookmakers doivent s'accorder (cote max / cote min) pour servir de référence
 BIAS_MAX = 1.12            # écart habituel toléré entre un bookmaker et les autres sur un type de pari
+PER_MATCH = 3               # « À jouer » : paris au plus par match (2 jusqu'au 22 décembre 2026, demande de l'utilisateur)
 MAX_AGE_H = 8               # au-delà, une cote n'est plus présentée comme jouable
 SAME_TIME_H = 2             # pour comparer deux bookmakers, leurs cotes doivent avoir été relevées à < 2 h d'écart
 
@@ -476,9 +477,9 @@ def evaluate(quotes: list[Quote], events: dict, matrices: dict, now: datetime, c
     play, per_match, total = [], defaultdict(list), cfg.get("day_used", 0.0)
     for b in sorted(pool.values(), key=lambda b: -_score(b)):
         g = _corr_group(b.market, b.outcome)
-        if len(per_match[b.event]) >= 2 or g in per_match[b.event] or "score" in per_match[b.event] \
+        if len(per_match[b.event]) >= PER_MATCH or g in per_match[b.event] or "score" in per_match[b.event] \
                 or (per_match[b.event] and g == "score") or any(p.event == b.event and p.label == b.label for p in play):
-            continue        # au plus 2 paris par match, jamais deux paris qui dépendent du même événement
+            continue        # au plus PER_MATCH paris par match, jamais deux paris qui dépendent du même événement
         stake = min(cap, _kelly(p_low(b), b.odds, frac) * b.trust)
         known = (b.event, b.label) in cfg.get("already", set())     # déjà conseillé : sa mise est déjà comptée
         if not known:

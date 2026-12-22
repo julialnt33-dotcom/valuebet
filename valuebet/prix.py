@@ -16,8 +16,8 @@ Règle :
    Pinnacle sans marge s'il est récent, sinon moyenne sans marge d'au moins deux bookmakers, si nos statistiques sont d'accord.
 2. Retour attendu = cote × chance prudente (la chance, moins l'imprécision de la référence et de son âge). Un pari entre dans
    la liste à partir de 0,97 ; au-dessus de 1, il paie plus que le juste prix.
-3. Deux paris au plus par match, jamais deux qui dépendent du même scénario ni deux qui s'opposent (mesuré sur la grille des
-   scores : `corr`). Demande de l'utilisateur, 20 décembre 2026.
+3. Trois paris au plus par match (deux jusqu'au 22 décembre 2026), jamais deux qui dépendent du même scénario ni deux qui
+   s'opposent (mesuré sur la grille des scores : `corr`). Demandes de l'utilisateur, 20 et 22 décembre 2026.
 4. La liste du jour est figée (cote comprise) à 9 h. Ensuite, un pari n'est ajouté que s'il paie plus que le juste prix, ou si
    son match n'avait pas encore de cotes à 9 h. Rien n'est retiré : Progrès compte exactement ce qui a été proposé (avant, les
    paris retirés avant leur match disparaissaient du bilan). Demande de l'utilisateur, 20 décembre 2026.
@@ -44,7 +44,7 @@ PARIS = ZoneInfo("Europe/Paris")
 FLOOR, GREAT = 0.97, 1.00            # retour attendu minimum : à 9 h (ou à la première analyse du match), puis pour un ajout
 TOO_GOOD = 1.12                      # au-delà, presque toujours un pari mal reconnu : laissé à « À jouer », qui a ses contrôles
 MIN_ODDS, MAX_ODDS = 1.20, 4.0
-PER_MATCH, PER_DAY, EXTRA = 2, 10, 5
+PER_MATCH, PER_DAY, EXTRA = 3, 10, 5
 SAME, OPPOSITE = 0.35, -0.20         # corrélation entre deux paris d'un même match
 OPEN_H = 9                           # heure de Paris de la liste du jour
 BOOK_AGE_H, PIN_GAP_H, SAME_TIME_H = 8, 8, 3

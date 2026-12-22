@@ -1,4 +1,4 @@
-"""Onglet Stats : le prix d'abord, 2 paris au plus par match (ni proches ni opposés), liste figée à 9 h."""
+"""Onglet Stats : le prix d'abord, 3 paris au plus par match (ni proches ni opposés), liste figée à 9 h."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -45,6 +45,13 @@ def test_same_scenario_and_opposite_bets_are_not_paired():
     assert not prix.fits(bet("HALF_TIME_RESULT", "HOME", period="FIRST_HALF"), [win])
     L = prix.choose([win, over, bet("BOTH_TEAMS_TO_SCORE", "YES"), bet("MATCH_RESULT", "AWAY", ev="f", ret=0.99)], [], {}, 10)
     assert [c["event"] for c in L].count("e") <= 2 and L[0]["event"] == "f"
+
+
+def test_three_bets_per_match_at_most(monkeypatch):
+    monkeypatch.setattr(prix, "corr", lambda *a: 0.0)                  # paris sans lien : seule la limite par match joue
+    bets = [bet("OVER_UNDER", "OVER", str(k + 0.5), ret=1 - k / 100) for k in range(5)]
+    assert prix.choose(bets, [], {}, 10) == bets[:3]
+    assert prix.choose(bets[2:], bets[:2], {}, 10) == bets[2:3]        # les paris déjà figés comptent
 
 
 def test_price_is_judged_on_pinnacle_not_on_our_model():
