@@ -65,6 +65,8 @@ python -m valuebet.oddsmaker.tune F1 E0 SP1 --debut 2025-08-01 --fin 2026-06-30 
   (`SAME`, `OPPOSITE` et `corr` dans `prix.py` ; familles dans `board_engine.py`).
 - La liste Stats est figée à 9 h, cote comprise. Ensuite, un ajout seulement s'il paie plus que le juste
   prix ou si le match n'avait pas encore de cotes. Rien n'est retiré.
+- Sous la liste, « Les plus intéressants du jour » : 5 paris au plus, juste sous le seuil (retour attendu d'au moins 0,95),
+  mêmes règles de match, figés, comptés dans Progrès avec leur propre bilan. Le seuil de la liste (0,97) ne bouge pas.
 - Ne jamais remplir une liste avec des paris moins bons pour atteindre un nombre. Une liste vide est acceptable.
 - Buteurs : seulement s'ils sont vraiment intéressants.
 - Aucune compétition importante oubliée, Coupe de France comprise. Ne pas écarter un match parce que son
