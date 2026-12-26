@@ -30,7 +30,7 @@ def compose(con, now_utc: datetime, leagues: dict) -> str | None:
         first = datetime.fromisoformat(ev[0]["start"]).replace(tzinfo=timezone.utc).astimezone(PARIS)
         lines.append(f"Aujourd'hui : {_s(len(ev), 'match')} ({', '.join(f'{leagues.get(k, k)} {n}' for k, n in by.items())}), à partir de {first:%H h %M}.")
     if db.rows(con, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='c_top'"):       # la liste du jour de l'onglet Stats
-        n = db.rows(con, "SELECT COUNT(*) n FROM c_top WHERE day=?", (here.date().isoformat(),))[0]["n"]
+        n = db.rows(con, "SELECT COUNT(*) n FROM c_top WHERE day=? AND COALESCE(added, '') <> 'proche'", (here.date().isoformat(),))[0]["n"]
         if n:
             lines.append(f"Stats : ta liste du jour est prête, {_s(n, 'pari')} au meilleur prix.")
     a, b = _utc(day - timedelta(days=1)), _utc(day)

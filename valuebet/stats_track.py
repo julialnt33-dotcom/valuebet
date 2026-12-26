@@ -37,7 +37,7 @@ def paris_day(start: str) -> str:
 def prepare(con) -> None:
     con.executescript(SCHEMA + TOP_SCHEMA)
     have = {r["name"] for r in db.rows(con, "PRAGMA table_info(c_top)")}
-    for col in ("added", "extra"):              # « liste » (9 h), « ajout » (plus tard), « avant » (ancienne règle) ; détail affiché
+    for col in ("added", "extra"):              # « liste » (9 h), « ajout » (plus tard), « avant » (ancienne règle), « proche » (sous le seuil) ; détail affiché
         if col not in have:
             con.execute(f"ALTER TABLE c_top ADD COLUMN {col} TEXT")
 
@@ -80,7 +80,7 @@ def frozen(con, day: str) -> list[dict]:
                                "line", "outcome", "type", "seen_at", "added")}
         out.append({**x, "book_name": TARGETS.get(r["book"], r["book"]), **json.loads(r["extra"] or "{}"), "solid": bool(r["solid"]),
                     "r": res.get((r["event"], r["label"])), "value_low": r["value_low"]})
-    return sorted(out, key=lambda x: (not x["solid"], -(x["value_low"] if x["value_low"] is not None else -9)))
+    return sorted(out, key=lambda x: (x["added"] == "proche", not x["solid"], -(x["value_low"] if x["value_low"] is not None else -9)))
 
 
 def record(con, items: list, now: datetime) -> int:
@@ -130,6 +130,9 @@ def summary(con) -> dict:
     prepare(con)                       # liste figée (depuis le 20 décembre 2026) : bilan à part, l'ancienne règle garde le sien
     new = {(r["event"], r["label"]) for r in db.rows(con, "SELECT event, label FROM c_top WHERE added IN ('liste', 'ajout')")}
     out["liste du jour"] = {"tous": _block([r for r in rows if (r["event"], r["label"]) in new])}
+    near = {(r["event"], r["label"]) for r in db.rows(con, "SELECT event, label FROM c_top WHERE added = 'proche'")} - new
+    out["les plus intéressants"] = {"tous": _block([r for r in rows if (r["event"], r["label"]) in near])}
+    new |= near
     rows = [r for r in rows if (r["event"], r["label"]) not in new]
     for name, keep in (("normaux", lambda r: r["wild"] == 0 and not ucl(r)),
                        ("au-delà de 35 %", lambda r: r["wild"] == 1 and not ucl(r)),

@@ -21,6 +21,11 @@ Règle :
 4. La liste du jour est figée (cote comprise) à 9 h. Ensuite, un pari n'est ajouté que s'il paie plus que le juste prix, ou si
    son match n'avait pas encore de cotes à 9 h. Rien n'est retiré : Progrès compte exactement ce qui a été proposé (avant, les
    paris retirés avant leur match disparaissaient du bilan). Demande de l'utilisateur, 20 décembre 2026.
+5. « Les plus intéressants du jour » (demande de l'utilisateur, 26 décembre 2026) : une section à part, sous la liste, avec les paris
+   juste sous le seuil. Le seuil de la liste ne change pas. Constat de ce jour-là : 30 matchs, 1 seul pari dans la liste, et les
+   meilleurs suivants entre 0,95 et 0,96. Retour attendu d'au moins 0,95, 5 paris au plus, jamais complétés avec moins bon ; mêmes
+   règles de prix, de match et de corrélation, liste comprise. Figés eux aussi, comptés dans Progrès, avec leur propre bilan (`proche`).
+   Coût attendu : jusqu'à 5 centimes par euro misé. À retirer si le bilan ou le prix au coup d'envoi montre pire.
 """
 from __future__ import annotations
 
@@ -45,6 +50,7 @@ FLOOR, GREAT = 0.97, 1.00            # retour attendu minimum : à 9 h (ou à la
 TOO_GOOD = 1.12                      # au-delà, presque toujours un pari mal reconnu : laissé à « À jouer », qui a ses contrôles
 MIN_ODDS, MAX_ODDS = 1.20, 4.0
 PER_MATCH, PER_DAY, EXTRA = 3, 10, 5
+NEAR_FLOOR, NEAR_MAX = 0.95, 5      # « Les plus intéressants du jour » : juste sous le seuil de la liste, à part
 SAME, OPPOSITE = 0.35, -0.20         # corrélation entre deux paris d'un même match
 OPEN_H = 9                           # heure de Paris de la liste du jour
 BOOK_AGE_H, PIN_GAP_H, SAME_TIME_H = 8, 8, 3
@@ -281,7 +287,7 @@ def daily(con, events: dict, quotes: list, mps: dict, applier, imps: dict, playe
         # jour de la mise en service : ce qui était déjà affiché est gardé tel quel, sans nouvelle liste
         old = stats_track.adopt(con, day)
         seen = {"day": day, "events": sorted(set(today) | old) if old else []}
-    info, at = {}, opening(here, min((e["start"] for e in today.values()), default=None))
+    cands, info, at = [], {}, opening(here, min((e["start"] for e in today.values()), default=None))
     if today:
         cands, info = candidates(quotes, today, mps, applier, imps, now)
         for p in players:
@@ -290,13 +296,21 @@ def daily(con, events: dict, quotes: list, mps: dict, applier, imps: dict, playe
                               "type": "buteurs et passeurs", "label": p["label"], "fair_odds": p.get("fair")})
         if here >= at:
             vus, kept = set(seen["events"]), stats_track.frozen(con, day)
-            n = sum(1 for x in kept if x["added"] != "ajout")
+            n, plus = sum(x["added"] in ("liste", "avant") for x in kept), sum(x["added"] == "ajout" for x in kept)
             new = choose([c for c in cands if c["event"] not in vus], kept, mps, PER_DAY - n)
-            late = choose([c for c in cands if c["event"] in vus and c["ret"] >= GREAT], kept + new, mps, EXTRA - (len(kept) - n))
+            late = choose([c for c in cands if c["event"] in vus and c["ret"] >= GREAT], kept + new, mps, EXTRA - plus)
             stats_track.freeze(con, day, new, "liste", now)
             stats_track.freeze(con, day, late, "ajout", now)
-            seen["events"] = sorted(vus | {k for k, v in info.items() if v["ref"]})
+            judged = {k for k, v in info.items() if v["ref"]}
+            seen["events"] = sorted(vus | judged)
+            # juste sous le seuil : chaque match est jugé une seule fois, à sa première analyse, une fois la liste servie
+            old = set(seen.get("near", []))
+            near = [c for c in candidates(quotes, today, mps, applier, imps, now, floor=NEAR_FLOOR)[0] if c["event"] not in old]
+            near = choose(near, kept + new + late, mps, NEAR_MAX - sum(x["added"] == "proche" for x in kept))
+            stats_track.freeze(con, day, near, "proche", now)
+            seen["near"] = sorted(old | judged)
     db.kv_set(con, "stats_vus", seen)
+    great = {(c["event"], c["label"], c["book"]): c["odds"] for c in cands if c["ret"] >= GREAT}
     live = {}
     for q in quotes:
         live[(q.event, q.market, q.period or "", q.line or "", q.outcome or "", q.book)] = q.odds
@@ -304,6 +318,7 @@ def daily(con, events: dict, quotes: list, mps: dict, applier, imps: dict, playe
     for x in stats_track.frozen(con, day):
         cur = live.get((x["event"], x["market"], x["period"] or "", x["line"] or "", x["outcome"] or "", x["book"]))
         x["low_now"] = cur if cur and x.get("min_odds") and cur < x["min_odds"] - 1e-9 else None      # cote tombée sous le minimum
+        x["up_now"] = great.get((x["event"], x["label"], x["book"])) if x["added"] == "proche" else None      # paie maintenant plus que le juste prix
         x["started"] = x["start"] <= now.isoformat()
         out.append(x)
     for i, x in enumerate(out, 1):
@@ -314,11 +329,11 @@ def daily(con, events: dict, quotes: list, mps: dict, applier, imps: dict, playe
     return out, state
 
 
-def bilan(con, days: int = 30) -> dict:
-    """Résultat de la liste figée depuis sa mise en service, à mise égale (affiché dans Stats et le bilan de santé)."""
+def bilan(con, added: tuple = ("liste", "ajout")) -> dict:
+    """Résultat de la liste figée (ou des paris « proche ») depuis la mise en service, à mise égale (Stats et bilan de santé)."""
     stats_track.prepare(con)
     rows = [json.loads(json.dumps(r)) for r in db.rows(con, "SELECT t.odds, t.prob, s.result FROM c_top t JOIN c_statpicks s ON s.event=t.event AND s.label=t.label "
-                                                            "AND s.book=t.book WHERE t.added IN ('liste','ajout') AND t.of='team'")]
+                                                            f"AND s.book=t.book WHERE t.added IN ({','.join('?' * len(added))}) AND t.of='team'", added)]
     done = [r for r in rows if r["result"] is not None]
     gain = sum((r["odds"] - 1) if r["result"] == 1 else -1 if r["result"] == 0 else 0 for r in done)
     return {"suivis": len(rows), "réglés": len(done), "gagnés": sum(r["result"] == 1 for r in done), "prévus": round(sum(r["prob"] for r in done), 1),

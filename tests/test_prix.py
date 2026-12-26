@@ -137,3 +137,32 @@ def test_morning_refresh_before_the_list(tmp_path):
     assert cloud.morning(con, mins, "ps", t + timedelta(hours=2)) == [] and cloud.morning(con, mins, "ps", t - timedelta(hours=2)) == []
     assert cloud.morning_allowed(["a", "b", "c", "d"], 16, 4) and cloud.morning_allowed(["a", "b", "c", "d"], 12, 4)
     assert not cloud.morning_allowed(["a", "b", "c", "d"], 8, 4) and cloud.morning_allowed(["a"], 4, 4) and not cloud.morning_allowed([], 3, 4)
+
+
+def test_best_bets_just_under_the_threshold_are_shown_apart(tmp_path):
+    """26 décembre 2026 : 5 paris au plus juste sous le seuil, à part, sans toucher à la liste ni la compléter avec moins bon."""
+    con = base(tmp_path)
+    ev = {k: v for i, e in enumerate("abcdefgh") for k, v in game(e, 10 + i / 4).items()}
+    pin = lambda e, at=NOW: trio(e, "ps3838", (1.95, 3.60, 4.20), at)
+    odds = {"a": 2.02, "b": 1.91, "c": 1.91, "d": 1.91, "e": 1.91, "f": 1.91, "g": 1.91, "h": 1.80}
+    q = [x for e, o in odds.items() for x in pin(e) + trio(e, "betclic", (o, 3.0, 3.4))]
+    L, st = prix.daily(con, ev, q, {}, None, None, [], NOW)
+    assert [x["event"] for x in L if x["added"] == "liste"] == ["a"] and L[0]["event"] == "a"          # la liste garde son seuil
+    near = [x for x in L if x["added"] == "proche"]
+    assert len(near) == 5 and "h" not in {x["event"] for x in near} and st["ajouts"] == 0
+    assert all(prix.NEAR_FLOOR <= x["ret"] < prix.FLOOR and x["min_odds"] <= x["odds"] for x in near)
+    # plus tard : rien ne bouge, un pari proche ne prend pas la place d'un ajout, et une cote montée est signalée
+    t = NOW + timedelta(hours=3)
+    free = next(e for e in "bcdefg" if e not in {x["event"] for x in near})
+    up = near[0]["event"]
+    q = [x for e in (free, up) for x in pin(e, t) + trio(e, "betclic", (2.10, 3.0, 3.4), t)]
+    M, st = prix.daily(con, ev, q, {}, None, None, [], t)
+    assert [(x["event"], x["odds"]) for x in M if x["added"] == "proche"] == [(x["event"], x["odds"]) for x in near]
+    assert [x["event"] for x in M if x["added"] == "ajout"] == [free] and st["ajouts"] == 1
+    assert {x["event"]: x["up_now"] for x in M if x["up_now"]} == {up: 2.10}
+    assert prix.bilan(con)["suivis"] == 2 and prix.bilan(con, ("proche",))["suivis"] == 5
+
+
+def test_no_best_bets_when_prices_are_bad(tmp_path):
+    q = trio("a", "ps3838", (1.95, 3.60, 4.20)) + trio("a", "betclic", (1.80, 3.0, 3.4))
+    assert prix.daily(base(tmp_path), game("a"), q, {}, None, None, [], NOW)[0] == []

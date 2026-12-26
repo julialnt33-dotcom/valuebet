@@ -1655,8 +1655,8 @@ def past_bets(con, now: datetime, days: int = 30, cap: int = 1500) -> list[dict]
             res, nv = (t["result"], t["result"] is None and bool(t["settled_at"])) if t else (None, False)
         days[r["day"]].append(({"t": "stats", "s": "joueurs" if r["of"] == "player" else "équipes", "d": r["start"], "m": r["match"],
                                 "l": r["label"], "b": names.get(r["book"], r["book"]), "o": r["odds"], "p": r["prob"], "r": res,
-                                **(paid(r) if r["of"] != "player" else {}), **({"n": 1} if r["added"] in ("liste", "ajout") else {}),
-                                **({"nv": 1} if nv else {})}, (not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
+                                **(paid(r) if r["of"] != "player" else {}), **({"n": 1} if r["added"] in ("liste", "ajout") else {"q": 1} if r["added"] == "proche" else {}),
+                                **({"nv": 1} if nv else {})}, (r["added"] == "proche", not r["solid"], -(r["value_low"] if r["value_low"] is not None else -9))))
     old_team, old_players = defaultdict(list), defaultdict(list)     # jours d'avant le Top gardé : reconstitués
     for r in team.values():
         if r["wild"]:
@@ -1718,7 +1718,7 @@ def export(con, res: dict, out: Path, status: dict, learn: dict | None = None, v
             "play": pack(res["play"], 15), "small": len(res.get("small", [])), "tenter": res.get("tenter", []), "tenter_bilan": res.get("tenter_bilan", {}),
             "combines": res.get("combines", []), "mymatch": res.get("mymatch", []), "combines_info": res.get("combines_info", {}),
             "notifs": recent_notifs(con, utcnow()),
-            "top": res.get("top", []), "liste": res.get("liste", {}), "liste_bilan": prix.bilan(con), "history": recent,
+            "top": res.get("top", []), "liste": res.get("liste", {}), "liste_bilan": prix.bilan(con), "proches_bilan": prix.bilan(con, ("proche",)), "history": recent,
             "statpicks": res.get("statpicks", []), "statpicks_jour": res.get("jour"), "stats_matchs": res.get("stats_matchs", []), "statpicks_fix": db.kv_get(con, "om_stretch") or {},
             "statpicks_bilan": stats_track.summary(con), "boost": res.get("boost", []),
             "freebets": res.get("freebets", []), "boosts": res.get("boosts", []), "boosts_bilan": boosts.summary(con), "boosts_detail": boosts.breakdown(con), "teams": res.get("teams", {}),
@@ -2028,7 +2028,7 @@ def run(out: Path, live: dict | None = None) -> dict:
     try:
         res["top"], res["liste"] = prix.daily(con, om_events, om_quotes, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS),
                                               om_imps, res.get("joueurs") or [], utcnow())
-        status["étapes"]["liste du jour"] = {"paris": len(res["top"]), "dont ajouts": res["liste"]["ajouts"]}
+        status["étapes"]["liste du jour"] = {"paris": len(res["top"]), "dont ajouts": res["liste"]["ajouts"], "dont juste sous le seuil": sum(x["added"] == "proche" for x in res["top"])}
         stats_track.record(con, [c for c in res.get("statpicks") or [] if c.get("wild")], utcnow())      # écarts énormes : suivis, non proposés
     except Exception:
         log.exception("Liste du jour en échec")

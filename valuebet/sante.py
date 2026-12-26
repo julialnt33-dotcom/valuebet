@@ -317,6 +317,7 @@ def today(con, now: datetime) -> list[str]:
             f"Stats, liste figée : {len(top)} paris {dict(Counter(c['added'] for c in top))}, dont {sum(c['solid'] for c in top)} au-dessus du juste prix, "
             f"sur {len({c['event'] for c in top})} matchs ; ouverte {liste['ouverte']} à {liste['heure']}, matchs restants {liste['matchs']}, meilleurs retours {best[:6]}",
             f"Stats, bilan de la liste figée : {prix.bilan(con)}",
+            f"Stats, bilan des plus intéressants (juste sous le seuil) : {prix.bilan(con, ('proche',))}",
             f"Stats, essai sur les 40 prochaines heures : {len(demain)} matchs, référence {dict(Counter(v['ref'] for v in vus.values()))}, "
             f"{len(proches_)} paris au bon prix, {len(essai)} retenus, types {dict(Counter(c['type'].split(' · ')[0] for c in essai))}, "
             f"références {dict(Counter(c['ref'] for c in essai))}, retours {[c['ret'] for c in essai]}, cotes {[c['odds'] for c in essai]}",
