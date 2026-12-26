@@ -21,11 +21,12 @@ Règle :
 4. La liste du jour est figée (cote comprise) à 9 h. Ensuite, un pari n'est ajouté que s'il paie plus que le juste prix, ou si
    son match n'avait pas encore de cotes à 9 h. Rien n'est retiré : Progrès compte exactement ce qui a été proposé (avant, les
    paris retirés avant leur match disparaissaient du bilan). Demande de l'utilisateur, 20 décembre 2026.
-5. « Les plus intéressants du jour » (demande de l'utilisateur, 26 décembre 2026) : une section à part, sous la liste, avec les paris
-   juste sous le seuil. Le seuil de la liste ne change pas. Constat de ce jour-là : 30 matchs, 1 seul pari dans la liste, et les
-   meilleurs suivants entre 0,95 et 0,96. Retour attendu d'au moins 0,95, 5 paris au plus, jamais complétés avec moins bon ; mêmes
-   règles de prix, de match et de corrélation, liste comprise. Figés eux aussi, comptés dans Progrès, avec leur propre bilan (`proche`).
-   Coût attendu : jusqu'à 5 centimes par euro misé. À retirer si le bilan ou le prix au coup d'envoi montre pire.
+5. « Les plus intéressants du jour » : une section à part, sous la liste, du meilleur au moins bon retour attendu. Le seuil de la
+   liste ne change pas. Demandes de l'utilisateur du 26 décembre 2026 : 5 paris d'abord, puis entre 15 et 25 le même jour.
+   Jusqu'à 25 paris à 0,94 ou plus ; s'il y en a moins de 15, complétés par les meilleurs suivants, jamais sous 0,90. 2 paris au plus
+   par match, liste comprise : une place reste libre pour un ajout de la liste. Figés, comptés dans Progrès, bilan à part (`proche`).
+   Mesuré ce jour-là : 30 matchs, 6 paris à 0,95 ou plus, 18 à 0,94 (moyenne 0,949) ; le lendemain, 18 matchs, 8 paris à 0,94 et 15
+   en descendant à 0,91 (moyenne 0,937). Coût attendu : 5 à 6 centimes par euro misé, 10 au pire.
 """
 from __future__ import annotations
 
@@ -50,7 +51,8 @@ FLOOR, GREAT = 0.97, 1.00            # retour attendu minimum : à 9 h (ou à la
 TOO_GOOD = 1.12                      # au-delà, presque toujours un pari mal reconnu : laissé à « À jouer », qui a ses contrôles
 MIN_ODDS, MAX_ODDS = 1.20, 4.0
 PER_MATCH, PER_DAY, EXTRA = 3, 10, 5
-NEAR_FLOOR, NEAR_MAX = 0.95, 5      # « Les plus intéressants du jour » : juste sous le seuil de la liste, à part
+# « Les plus intéressants du jour » : jusqu'à NEAR_MAX à NEAR_FLOOR ou plus, puis complétés jusqu'à NEAR_MIN sans passer sous NEAR_LOW
+NEAR_FLOOR, NEAR_LOW, NEAR_MIN, NEAR_MAX, NEAR_PER_MATCH = 0.94, 0.90, 15, 25, 2
 SAME, OPPOSITE = 0.35, -0.20         # corrélation entre deux paris d'un même match
 OPEN_H = 9                           # heure de Paris de la liste du jour
 BOOK_AGE_H, PIN_GAP_H, SAME_TIME_H = 8, 8, 3
@@ -235,9 +237,9 @@ def corr(a: dict, b: dict, mp=None) -> float | None:
     return float((da * db_ * w).sum() / s) if s > 1e-12 else 1.0
 
 
-def fits(c: dict, mine: list[dict], mp=None) -> bool:
+def fits(c: dict, mine: list[dict], mp=None, per_match: int | None = None) -> bool:
     """Ce pari peut-il s'ajouter à ceux déjà retenus sur le même match ?"""
-    if len(mine) >= PER_MATCH:
+    if len(mine) >= (per_match or PER_MATCH):
         return False
     for x in mine:
         if "player" in (c.get("of"), x.get("of")):
@@ -250,7 +252,7 @@ def fits(c: dict, mine: list[dict], mp=None) -> bool:
     return True
 
 
-def choose(cands: list[dict], taken: list[dict], mps: dict, limit: int) -> list[dict]:
+def choose(cands: list[dict], taken: list[dict], mps: dict, limit: int, per_match: int | None = None) -> list[dict]:
     """Les meilleurs retours attendus d'abord, en respectant les paris déjà retenus (`taken`)."""
     per = defaultdict(list)
     for x in taken:
@@ -259,7 +261,7 @@ def choose(cands: list[dict], taken: list[dict], mps: dict, limit: int) -> list[
     for c in sorted(cands, key=lambda c: -c["ret"]):
         if len(out) >= limit:
             break
-        if fits(c, per[c["event"]], mps.get(c["event"])):
+        if fits(c, per[c["event"]], mps.get(c["event"]), per_match):
             per[c["event"]].append(c)
             out.append(c)
     return out
@@ -303,12 +305,15 @@ def daily(con, events: dict, quotes: list, mps: dict, applier, imps: dict, playe
             stats_track.freeze(con, day, late, "ajout", now)
             judged = {k for k, v in info.items() if v["ref"]}
             seen["events"] = sorted(vus | judged)
-            # juste sous le seuil : chaque match est jugé une seule fois, à sa première analyse, une fois la liste servie
-            old = set(seen.get("near", []))
-            near = [c for c in candidates(quotes, today, mps, applier, imps, now, floor=NEAR_FLOOR)[0] if c["event"] not in old]
-            near = choose(near, kept + new + late, mps, NEAR_MAX - sum(x["added"] == "proche" for x in kept))
+            # sous le seuil : les bons prix de chaque match à sa première analyse, puis de quoi arriver à NEAR_MIN si possible
+            old, taken, have = set(seen.get("interet", [])), kept + new + late, sum(x["added"] == "proche" for x in kept)
+            pool = candidates(quotes, today, mps, applier, imps, now, floor=NEAR_LOW)[0]
+            for c in pool:              # cote minimum : ne pas sortir de la tranche de prix où le pari a été choisi
+                c["min_odds"] = math.ceil((NEAR_FLOOR if c["ret"] >= NEAR_FLOOR else NEAR_LOW) / c["prob_low"] * 100 - 1e-9) / 100
+            near = choose([c for c in pool if c["event"] not in old and c["ret"] >= NEAR_FLOOR], taken, mps, NEAR_MAX - have, NEAR_PER_MATCH)
+            near += choose(pool, taken + near, mps, NEAR_MIN - have - len(near), NEAR_PER_MATCH)
             stats_track.freeze(con, day, near, "proche", now)
-            seen["near"] = sorted(old | judged)
+            seen["interet"] = sorted(old | judged)
     db.kv_set(con, "stats_vus", seen)
     great = {(c["event"], c["label"], c["book"]): c["odds"] for c in cands if c["ret"] >= GREAT}
     live = {}
