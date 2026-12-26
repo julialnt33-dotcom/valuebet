@@ -297,6 +297,16 @@ def today(con, now: datetime) -> list[str]:
     demain = {k: e for k, e in om_events.items() if e["start"] < now + timedelta(hours=40)}
     proches_, vus = prix.candidates(om_quotes, demain, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS), om_imps, now)
     essai = prix.choose(proches_, [], stat_mps, 99)
+    kept_ = prix.stats_track.frozen(con, prix._local(now).date().isoformat())
+    for hrs in (12, 36):
+        ev_ = {k: e for k, e in om_events.items() if now + timedelta(hours=hrs - 24 if hrs > 12 else 0) <= e["start"] < now + timedelta(hours=hrs)}
+        for fl in (0.95, 0.94, 0.93, 0.92, 0.91, 0.90, 0.88, 0.85):
+            cs, _ = prix.candidates(om_quotes, ev_, stat_mps, om_tracker.Applier(db.kv_get(con, "om_learn"), om.PRIOR_WEIGHTS), om_imps, now, floor=fl)
+            for pm in (2, 3):
+                prix.PER_MATCH = pm
+                c25 = prix.choose(cs, [], stat_mps, 25)
+                print(f"SONDE {hrs}h {len(ev_)} matchs seuil {fl} max/match {pm} : {len(cs)} paris, {len(c25)} retenus, moyenne {sum(c['ret'] for c in c25) / max(1, len(c25)):.4f}, moyenne des 15 premiers {sum(c['ret'] for c in c25[:15]) / max(1, len(c25[:15])):.4f}, le 15e {c25[14]['ret'] if len(c25) > 14 else None}, dernier {c25[-1]['ret'] if c25 else None}")
+    prix.PER_MATCH = 3
     play = [b for b in res["play"] if b.stake_pct >= cloud.PLAY_MIN_STAKE]
     tries, _ = cloud.tries(con, [dict(c, of="team") for c in sp if not c.get("wild")], {(b.event, b.label) for b in play}, now)
     from valuebet import combines
